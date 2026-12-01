@@ -1,7 +1,8 @@
 // Native launch/open URL router (Capacitor `appUrlOpen` + `getLaunchUrl`).
 //
-// Two carriers reach the APK this way: the `signet-grant://` scheme and
-// verified https://mysignet.app App Links (AndroidManifest.xml claims `/pair`
+// Three carriers reach the APK this way: the `signet-grant://` scheme, the
+// `nostrconnect://` scheme (signers conventionally claim it; the OS may show a
+// chooser) and verified https://mysignet.app App Links (AndroidManifest.xml claims `/pair`
 // and the exact root path `/`; /.well-known/assetlinks.json vouches for the
 // signing cert). Pairing keeps its existing parser. A Sign-in-with-Signet URL
 // (`/?auth=1&challenge=…`) is NOT parsed here beyond validation: it is handed
@@ -58,6 +59,8 @@ export type NativeUrlAction =
   | { type: 'contacts-pair-v2'; request: PairingRequestV2 }
   | { type: 'sign-in'; href: string }
   | { type: 'root-carrier'; href: string }
+  /** A raw `nostrconnect://` invitation from another app (custom-scheme VIEW intent). Validated later by `parseNostrConnectURI`. */
+  | { type: 'nostrconnect'; uri: string }
   /** `https://mysignet.app/#keep-invite=1&k=…&g=…[&p=…][&n=…]` (fragment): ask to open the Keep's invite screen pre-filled. */
   | { type: 'keep-invite'; invite: KeepInviteRoute }
   /** A `keep-invite` link that is malformed. Refused: it must NOT fall through to `root-carrier` or sign-in. */
@@ -134,6 +137,10 @@ function parseKeepInvite(params: URLSearchParams): KeepInviteRoute | null {
 export function routeNativeUrl(url: string): NativeUrlAction {
   if (typeof url !== 'string' || url.length === 0 || url.length > QR_MAX_PAYLOAD_SIZE) return { type: 'none' };
   const raw = url.trim();
+
+  // A raw `nostrconnect://` invitation. The scheme is matched case-insensitively and folded to lowercase (the parser
+  // wants it lowercase); everything after it is passed on untouched for `parseNostrConnectURI` to validate.
+  if (/^nostrconnect:\/\//i.test(raw)) return { type: 'nostrconnect', uri: `nostrconnect://${raw.slice('nostrconnect://'.length)}` };
 
   // A Keep invite link, checked before anything else that reads the root-path query: whatever it holds, it is
   // either this route or refused, never pairing, sign-in or a root carrier. It lives in the URL fragment (like a

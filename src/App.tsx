@@ -11604,10 +11604,14 @@ function AppContent() {
    * directly, bypassing `window.location`. Returns whether it found and
    * consumed a nostrconnect request.
    */
-  const consumeNostrConnectUrl = useCallback((search: string, cameByIntent = false): boolean => {
-    const params = new URLSearchParams(search);
-    const uri = params.get('nostrconnect');
-    if (!uri) return false;
+  /**
+   * The one place a nostrconnect invitation (from `?nostrconnect=`, or a raw
+   * `nostrconnect://` link the OS hands the APK) becomes a pending connect
+   * request and the approve-connect screen. Validation stays in
+   * `parseNostrConnectURI`. `callbackParam` is only ever present for the web
+   * carrier. Returns false when the invitation does not parse.
+   */
+  const openNostrConnectRequest = useCallback((uri: string, callbackParam: string | null, cameByIntent: boolean): boolean => {
     const request = parseNostrConnectURI(uri);
     if (!request) return false;
 
@@ -11616,10 +11620,7 @@ function AppContent() {
     // against the inner nostrconnect metadata's appUrl. A rejected
     // callback drops silently — pairing still succeeds; the user just
     // lands on home instead of being bounced.
-    const callback = parseCallback(params.get('callback'), request.appUrl);
-
-    // Clear the URL before routing so a page refresh doesn't re-trigger.
-    window.history.replaceState({ page: 'home' }, '', window.location.pathname);
+    const callback = parseCallback(callbackParam, request.appUrl);
 
     connectCameByIntentRef.current = cameByIntent;
     setPendingConnectRequest(request);
@@ -11627,6 +11628,16 @@ function AppContent() {
     navigateReplace('approve-connect');
     return true;
   }, [navigateReplace]);
+
+  const consumeNostrConnectUrl = useCallback((search: string, cameByIntent = false): boolean => {
+    const params = new URLSearchParams(search);
+    const uri = params.get('nostrconnect');
+    if (!uri) return false;
+    if (!openNostrConnectRequest(uri, params.get('callback'), cameByIntent)) return false;
+    // Clear the URL so a page refresh doesn't re-trigger.
+    window.history.replaceState({ page: 'home' }, '', window.location.pathname);
+    return true;
+  }, [openNostrConnectRequest]);
 
   useEffect(() => {
     consumeNostrConnectUrl(window.location.search);
@@ -11736,6 +11747,12 @@ function AppContent() {
         // A malformed Keep invite link is refused like any other mysignet.app link that holds nothing to open.
         setNativeLinkNothingToOpen(true);
         return;
+      case 'nostrconnect':
+        // A raw `nostrconnect://` link from another app on this phone: the same pipeline as the web carrier, and the
+        // calling app is returned to once the request is answered. A link that does not parse is refused aloud.
+        // No URL to clear: there is no query on the WebView location for this carrier.
+        if (!openNostrConnectRequest(action.uri, null, true)) setNativeLinkNothingToOpen(true);
+        return;
       case 'root-carrier': {
         let search = '';
         try { search = new URL(action.href).search; } catch { return; }
@@ -11758,7 +11775,7 @@ function AppContent() {
         if (isUnactionableMysignetLink(url, action)) setNativeLinkNothingToOpen(true);
         return;
     }
-  }, [consumeUrlAuthRequest, navigateReplace, consumeVerifyUrl, consumeAddDependantUrl, consumeAppPermissionUrl, consumeNostrConnectUrl, holdKeepInvite]);
+  }, [consumeUrlAuthRequest, navigateReplace, consumeVerifyUrl, consumeAddDependantUrl, consumeAppPermissionUrl, consumeNostrConnectUrl, openNostrConnectRequest, holdKeepInvite]);
 
   // Deduplicate the launch/event copies while reviewing a request, but allow
   // the app to reopen its same still-valid link after an unlock was cancelled.

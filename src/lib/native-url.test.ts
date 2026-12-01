@@ -158,6 +158,26 @@ describe('routeNativeUrl', () => {
     expect(routeNativeUrl('https://mysignet.app/about?verify=abc')).toEqual({ type: 'none' });
   });
 
+  it('routes a raw nostrconnect:// link as its own action, leaving validation to the parser', () => {
+    const uri = `nostrconnect://${'a'.repeat(64)}?relay=wss%3A%2F%2Fnos.lol&secret=abc&name=HiveTalk`;
+    expect(routeNativeUrl(uri)).toEqual({ type: 'nostrconnect', uri });
+    expect(routeNativeUrl(`  ${uri}  `)).toEqual({ type: 'nostrconnect', uri });
+    // Not valid, but not this router's job to say so.
+    expect(routeNativeUrl('nostrconnect://nonsense')).toEqual({ type: 'nostrconnect', uri: 'nostrconnect://nonsense' });
+  });
+
+  it('accepts the nostrconnect scheme in any case and hands on a lowercase scheme', () => {
+    const rest = `${'a'.repeat(64)}?relay=wss%3A%2F%2Fnos.lol&secret=Abc`;
+    expect(routeNativeUrl(`NOSTRCONNECT://${rest}`)).toEqual({ type: 'nostrconnect', uri: `nostrconnect://${rest}` });
+  });
+
+  it('a nostrconnect-looking https link is unchanged: root carrier on our host, nothing elsewhere', () => {
+    const href = 'https://mysignet.app/?nostrconnect=nostrconnect%3A%2F%2Fabc';
+    expect(routeNativeUrl(href)).toEqual({ type: 'root-carrier', href });
+    expect(routeNativeUrl('https://evil.example/?nostrconnect=nostrconnect%3A%2F%2Fabc')).toEqual({ type: 'none' });
+    expect(routeNativeUrl('nostrconnect:abc')).toEqual({ type: 'none' });
+  });
+
   it('does nothing for garbage', () => {
     expect(routeNativeUrl('')).toEqual({ type: 'none' });
     expect(routeNativeUrl('not a url')).toEqual({ type: 'none' });
