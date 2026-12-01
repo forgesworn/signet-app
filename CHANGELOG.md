@@ -3,6 +3,10 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## Unreleased
+
+- Nostr Connect links and QR codes from other apps now open My Signet, and connection requests that ask for permissions My Signet doesn't support are no longer refused
+
 ## 0.32.0
 
 - Card backdrops work on your dependants' cards and on the child's own phone. A backdrop you set on a dependant's card is sent to their phone, encrypted on the way, and shows there as "Set by your guardian"; the child can pick their own, which wins. Backdrops are not encrypted on either phone and show while the app is locked

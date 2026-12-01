@@ -29,6 +29,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="signet-grant" />
             </intent-filter>
+            <!-- Nostr Connect invitations from other apps. Signers conventionally
+                 claim this scheme, so a chooser is expected here, unlike the
+                 verified App Links below. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nostrconnect" />
+            </intent-filter>
             <!-- Verified Android App Links (the OS checks
                  /.well-known/assetlinks.json against the signing cert, so these
                  open THIS app exclusively with no chooser — a custom scheme can't
