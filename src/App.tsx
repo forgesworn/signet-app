@@ -11707,6 +11707,7 @@ function AppContent() {
     void requestAuth({ purpose: 'unlock-app' });
   }, [keepInviteLink.waitingForUnlock, identityLoading, prefsLoading, identity, isPairedChild, encryptionKey, pendingEncryptionKey, showAuthPrompt, requestAuth]);
   const lastNativeAppPermissionUrlRef = useRef<string | null>(null);
+  const lastNativeConnectUrlRef = useRef<string | null>(null);
   const launchUrlReadRef = useRef(false);
   const handleNativeUrl = useCallback((url: string) => {
     if (!url || lastNativeUrlRef.current === url) return;
@@ -11751,7 +11752,8 @@ function AppContent() {
         // A raw `nostrconnect://` link from another app on this phone: the same pipeline as the web carrier, and the
         // calling app is returned to once the request is answered. A link that does not parse is refused aloud.
         // No URL to clear: there is no query on the WebView location for this carrier.
-        if (!openNostrConnectRequest(action.uri, null, true)) setNativeLinkNothingToOpen(true);
+        if (openNostrConnectRequest(action.uri, null, true)) lastNativeConnectUrlRef.current = url;
+        else setNativeLinkNothingToOpen(true);
         return;
       case 'root-carrier': {
         let search = '';
@@ -11763,7 +11765,7 @@ function AppContent() {
           return;
         }
         // An App Link means another app launched us for this pairing.
-        consumeNostrConnectUrl(search, true);
+        if (consumeNostrConnectUrl(search, true)) lastNativeConnectUrlRef.current = url;
         return;
       }
       case 'none':
@@ -11785,6 +11787,18 @@ function AppContent() {
       lastNativeAppPermissionUrlRef.current = null;
     }
   }, [pendingAppPermissionRequest]);
+
+  // The same for a nostrconnect link: once its request has been answered, or the
+  // approve screen was left (a cancelled unlock goes home with the request still
+  // set), the calling app may send the identical link again and must be heard.
+  useEffect(() => {
+    if ((!pendingConnectRequest || page !== 'approve-connect')
+      && lastNativeConnectUrlRef.current !== null
+      && lastNativeUrlRef.current === lastNativeConnectUrlRef.current) {
+      lastNativeUrlRef.current = null;
+      lastNativeConnectUrlRef.current = null;
+    }
+  }, [pendingConnectRequest, page]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
