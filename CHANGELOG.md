@@ -5,7 +5,7 @@ section for the version being published (`release_notes` in zapstore.yaml).
 
 ## Unreleased
 
-- When your Heartwood refuses this phone (its pairing was removed, or the Heartwood is full), My Signet now says so instead of "Signer unavailable", and no longer searches other relays for it
+- When your Heartwood refuses this phone (its pairing was removed, or the Heartwood is full), My Signet now says so instead of "Signer unavailable", and no longer searches other relays for it. Pairing screens say why a connection code was refused instead of "Connection failed"
 - Nostr Connect links and QR codes from other apps now open My Signet, and connection requests that ask for permissions My Signet doesn't support are no longer refused
 
 ## 0.32.0

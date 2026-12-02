@@ -690,7 +690,7 @@ describe('BunkerSigningBackend connect refusals', () => {
     const err = await reconnectResending().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SignerRefusedError);
     expect((err as SignerRefusedError).reason).toBe('unpaired');
-    expect((err as SignerRefusedError).message).toBe('unauthorised');
+    expect((err as SignerRefusedError).deviceMessage).toBe('unauthorised');
   });
 
   it('names a full device and a full client list', async () => {
