@@ -39,6 +39,7 @@ interface Props {
   status: SignerStatus;
   key: string | null;
   mode?: string;
+  refused?: boolean;
   operator?: RecoveryOperatorState;
 }
 const NO_OPERATOR: RecoveryOperatorState = { loading: false, credential: null, client: null };
@@ -49,6 +50,7 @@ let reload: Mock<(key?: string) => Promise<void>>;
 function mount(initial: Props) {
   return renderHook((p: Props) => useSignerLinkRecovery({
     signerStatus: p.status,
+    signerRefused: p.refused,
     signingMode: p.mode ?? 'bunker',
     encryptionKey: p.key,
     operator: p.operator ?? NO_OPERATOR,
@@ -95,6 +97,24 @@ describe('useSignerLinkRecovery', () => {
     // every probe got the stored client secret and the link's master
     expect(m.probeCalls.length).toBeGreaterThan(0);
     expect(m.probeCalls.every(c => c.secret === SECRET && c.master === MASTER)).toBe(true);
+  });
+
+  it('starts no search while the Heartwood has refused this phone', async () => {
+    const h = mount({ status: 'connecting', key: 'K1', refused: true });
+    h.rerender({ status: 'unavailable', key: 'K1', refused: true });
+    await flush();
+    expect(m.prefs).not.toHaveBeenCalled();
+    expect(m.probeCalls).toHaveLength(0);
+    expect(m.swap).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('the manual Retry still just reruns the reconnect while refused', async () => {
+    const h = mount({ status: 'unavailable', key: 'K1', refused: true });
+    await flush();
+    act(() => { h.result.current.onManualRetry(); });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(m.probeCalls).toHaveLength(0);
   });
 
   it('runs once per unlock, however often it re-renders', async () => {

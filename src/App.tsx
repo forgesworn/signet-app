@@ -430,6 +430,7 @@ import { buildOwnerPersonaRoutes } from './lib/persona-bunker-routes';
 import { resolveDependantRouteSlots } from './lib/dependant-route-slots';
 import { resolveGuardianBackend, assertSigningIdentity, approvalGuardianPubkeys, approvalDependantSignable, isImportedGuardianPersona } from './lib/guardian-signing';
 import { backendsTargetId } from './lib/backends-target';
+import { signerRefusalReason, signerRefusalCopy, type SignerRefusalReason } from './lib/signer-refusal';
 import { BunkerBackendRouter, createRouterWithRetry, routedSignerUnavailableMessage, resolveNpBunkerBackend, resolveSlotBunkerBackend, resolveServerTransportBackend } from './lib/bunker-router';
 import { addDependantRequestAllowed, childSiteAppId, buildChildDirectRoutes, childCarouselFilter, childAllowedPersonas, childDirectRelayPreferences, childDirectStubIdentity, childDirectWithheldSlots, childOwnActsBackend, childSignInBackend, escalationsAvailable, gatedSigningBackend, signInBunkerHandoff, isDirectChildInstall, legacyRailIdentity, childSignerKind, type ChildGateOutcome } from './lib/child-bunker';
 import { useChildConnectStall } from './hooks/useChildConnectStall';
@@ -1567,6 +1568,14 @@ function AppContent() {
   // Bunker backend state (Heartwood NIP-46 remote signer)
   const [bunkerBackend, setBunkerBackend] = useState<BunkerSigningBackend | null>(null);
   const [signerStatus, setSignerStatus] = useState<'connected' | 'connecting' | 'unavailable' | null>(null);
+  // Set when the Heartwood ANSWERED the unlock/retry `connect` with a refusal
+  // (pairing removed, storage full, no free slots) rather than going quiet.
+  // Only meaningful while `signerStatus === 'unavailable'` (read it through
+  // `signerRefusal`); the effect below drops a stale value on the next status
+  // change (lock, retry, connect, disconnect).
+  const [signerRefusalRaw, setSignerRefusalRaw] = useState<SignerRefusalReason | null>(null);
+  const signerRefusal: SignerRefusalReason | null = signerStatus === 'unavailable' ? signerRefusalRaw : null;
+  useEffect(() => { if (signerStatus !== 'unavailable') setSignerRefusalRaw(null); }, [signerStatus]);
   // Per-slot routing over the Heartwood pairing (family-bunker §11.1.3).
   // Null when no bunker is connected OR the signer is not Heartwood-capable.
   const [bunkerRouter, setBunkerRouter] = useState<BunkerBackendRouter | null>(null);
@@ -1593,6 +1602,8 @@ function AppContent() {
   bunkerRouterRef.current = bunkerRouter;
   const signerStatusRef = useRef(signerStatus);
   signerStatusRef.current = signerStatus;
+  const signerRefusalRef = useRef(signerRefusal);
+  signerRefusalRef.current = signerRefusal;
   const routerProbeStateRef = useRef(routerProbeState);
   routerProbeStateRef.current = routerProbeState;
   // Relays from the QR of each key held as its own identity on a Heartwood
@@ -6050,7 +6061,11 @@ function AppContent() {
               // discard its result instead of reviving a superseded router.
               startRouterProbe(bunker, clientSecret);
             })
-            .catch(() => { if (attemptIsCurrent()) setSignerStatus('unavailable'); });
+            .catch((err: unknown) => {
+              if (!attemptIsCurrent()) return;
+              setSignerRefusalRaw(signerRefusalReason(err));
+              setSignerStatus('unavailable');
+            });
         }).catch(() => { if (attemptIsCurrent()) setSignerStatus(null); });
         return;
       }
@@ -8373,6 +8388,7 @@ function AppContent() {
 	          signingMode: preferences.signingMode,
 	          signerStatus,
 	          routerProbeState,
+	          refusal: signerRefusal,
 	        }),
 	      };
 	    }
@@ -8509,7 +8525,7 @@ function AppContent() {
       if (nameFromRelay) await updateDisplayName(slotTarget, nameFromRelay);
     }
     return { ok: true };
-	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, routerProbeState, childDirect, isPairedChild, askRelayProfileChoice]);
+	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, signerRefusal, routerProbeState, childDirect, isPairedChild, askRelayProfileChoice]);
 
   /**
    * Phase 2F shared retract helper. Mirror of `publishPersonaProfile`:
@@ -8671,8 +8687,11 @@ function AppContent() {
       // before the async probe so a stale/out-of-order resolution discards
       // its result instead of reviving a superseded router.
       startRouterProbe(bunker, clientSecret);
-    } catch {
-      if (signerAttemptGenRef.current === retryGen) setSignerStatus('unavailable');
+    } catch (err) {
+      if (signerAttemptGenRef.current === retryGen) {
+        setSignerRefusalRaw(signerRefusalReason(err));
+        setSignerStatus('unavailable');
+      }
     }
   }, [encryptionKey, bunkerBackend, bunkerRouter]);
 
@@ -8723,6 +8742,7 @@ function AppContent() {
   // the logic in `signer-relay-recovery.ts`.
   const { searching: signerSearching, onManualRetry: handleManualRetryConnect } = useSignerLinkRecovery({
     signerStatus,
+    signerRefused: signerRefusal !== null,
     signingMode: preferences.signingMode,
     encryptionKey,
     operator: heartwoodOperator,
@@ -8903,6 +8923,7 @@ function AppContent() {
     signingMode: preferences.signingMode,
     signerStatus: signerStatusRef.current,
     routerProbeState: routerProbeStateRef.current,
+    refusal: signerRefusalRef.current,
   }), [preferences.signingMode]);
 
   const assertApprovalStillPending = useCallback((request: AuthRequest | LoginRequest) => {
@@ -12052,7 +12073,7 @@ function AppContent() {
       </div>
     ) : (
       <div style={{ background: 'var(--danger-light)', padding: '8px 16px', textAlign: 'center', fontSize: 14, color: 'var(--danger)' }}>
-        {signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
+        {signerRefusal ? signerRefusalCopy(signerRefusal) : signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
         <button onClick={handleManualRetryConnect} disabled={signerSearching} className="btn btn-ghost" style={{ marginLeft: 8, fontSize: 14, padding: '2px 8px' }}>
           Retry
         </button>

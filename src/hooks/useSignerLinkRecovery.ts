@@ -38,6 +38,10 @@ export interface RecoveryOperatorState {
 
 export interface UseSignerLinkRecoveryArgs {
   signerStatus: SignerStatus;
+  /** The Heartwood answered the reconnect with a refusal (pairing removed,
+   *  storage full, no free slots). It is reachable, so other relays cannot
+   *  help: no search is started. */
+  signerRefused?: boolean;
   signingMode: string | undefined;
   encryptionKey: string | null;
   operator: RecoveryOperatorState;
@@ -97,6 +101,7 @@ function waitForOperator(
 
 export function useSignerLinkRecovery(args: UseSignerLinkRecoveryArgs): UseSignerLinkRecoveryReturn {
   const { signerStatus, signingMode, encryptionKey } = args;
+  const signerRefused = args.signerRefused === true;
   const [searching, setSearching] = useState(false);
 
   // Live values for the long-running recovery (re-read, never captured).
@@ -141,6 +146,7 @@ export function useSignerLinkRecovery(args: UseSignerLinkRecoveryArgs): UseSigne
 
   useEffect(() => {
     if (signerStatus !== 'unavailable') return;
+    if (signerRefused) return;
     if (signingMode !== 'bunker') return;
     if (!encryptionKey) return;
     if (statusGenRef.current !== genRef.current) return;
@@ -167,7 +173,7 @@ export function useSignerLinkRecovery(args: UseSignerLinkRecoveryArgs): UseSigne
       retry: () => retryRef.current(),
       onRunning: (running) => { if (guardRef.current === guard) setSearching(running); },
     }, guard);
-  }, [signerStatus, signingMode, encryptionKey]);
+  }, [signerStatus, signerRefused, signingMode, encryptionKey]);
 
   const onManualRetry = useCallback(() => {
     if (guardRef.current.running) return;

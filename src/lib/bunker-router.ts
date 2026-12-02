@@ -1,4 +1,5 @@
 import { BunkerSigningBackend, BunkerRequestTimeoutError, CARD_REQUEST_TIMEOUT_MS } from './signing-backend';
+import { signerRefusalCopy, type SignerRefusalReason } from './signer-refusal';
 import type { DecryptingSigningBackend, StampedSigningCalls } from './signing-backend';
 import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import { schnorr } from '@noble/curves/secp256k1.js';
@@ -307,6 +308,8 @@ export function routedSignerUnavailableMessage(input: {
   signingMode: string | undefined;
   signerStatus: 'connected' | 'connecting' | 'unavailable' | null;
   routerProbeState: RouterProbeState | null;
+  /** Set when the Heartwood answered the reconnect with a named refusal. */
+  refusal?: SignerRefusalReason | null;
 }): string {
   if (!input.unlocked) return 'Unlock Signet to sign as this persona — your signer reconnects after unlock.';
   if (input.signingMode === 'bunker') {
@@ -314,6 +317,7 @@ export function routedSignerUnavailableMessage(input: {
       return 'Connecting to your signer. Try again in a moment.';
     }
     if (input.signerStatus !== 'connected') {
+      if (input.refusal) return signerRefusalCopy(input.refusal);
       return 'Your signer is not reachable right now. Check it is online, then try again.';
     }
     if (input.routerProbeState === 'probing' || input.routerProbeState === 'retrying') {
