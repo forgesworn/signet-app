@@ -54,6 +54,17 @@ describe('signerRefusalCopy', () => {
     expect(signerRefusalCopy('unpaired')).toBe("Your Heartwood doesn't recognise this phone any more. Pair this phone with it again.");
   });
 
+  it('the signer variant says "signer" and never names a Heartwood', () => {
+    for (const r of ['unpaired', 'storage-full', 'storage-fault', 'capacity'] as const) {
+      const copy = signerRefusalCopy(r, 'signer');
+      expect(copy).toMatch(/signer/);
+      expect(copy).not.toMatch(/Heartwood/i);
+      expect(copy).not.toBe(signerRefusalCopy(r, 'heartwood'));
+      expect(signerRefusalCopy(r)).toBe(signerRefusalCopy(r, 'heartwood'));
+    }
+    expect(signerRefusalCopy('unpaired', 'signer')).toBe("Your signer doesn't recognise this phone any more. Pair this phone with it again.");
+  });
+
   it('shows first-connect copy as the message and keeps the device text aside', () => {
     const err = new SignerRefusedError('unpaired', 'unauthorised');
     expect(err.message).toBe(signerRefusalConnectCopy('unpaired'));

@@ -310,6 +310,8 @@ export function routedSignerUnavailableMessage(input: {
   routerProbeState: RouterProbeState | null;
   /** Set when the Heartwood answered the reconnect with a named refusal. */
   refusal?: SignerRefusalReason | null;
+  /** Names the paired device in the refusal copy; 'heartwood' when omitted. */
+  refusalDevice?: 'heartwood' | 'signer';
 }): string {
   if (!input.unlocked) return 'Unlock Signet to sign as this persona — your signer reconnects after unlock.';
   if (input.signingMode === 'bunker') {
@@ -317,7 +319,7 @@ export function routedSignerUnavailableMessage(input: {
       return 'Connecting to your signer. Try again in a moment.';
     }
     if (input.signerStatus !== 'connected') {
-      if (input.refusal) return signerRefusalCopy(input.refusal);
+      if (input.refusal) return signerRefusalCopy(input.refusal, input.refusalDevice);
       return 'Your signer is not reachable right now. Check it is online, then try again.';
     }
     if (input.routerProbeState === 'probing' || input.routerProbeState === 'retrying') {

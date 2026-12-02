@@ -346,7 +346,7 @@ import {
 import { useExtraHeartwoodOperators } from './hooks/useExtraHeartwoodOperators';
 import type { HeartwoodMgmtClient } from './lib/heartwood-mgmt';
 import { useSignerLinkRecovery } from './hooks/useSignerLinkRecovery';
-import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS } from './lib/signing-backend';
+import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS, BunkerPubkeyMismatchError } from './lib/signing-backend';
 import { deriveRailKeypair, publishSnapshot, revokeCompanionGrant, SNAPSHOT_D_TAG } from './lib/companion-rail';
 import { ACK_KIND, buildPairingAckContent, parsePairingRequest } from './lib/companion-pair';
 import { routeNativeUrl, contactInviteFromNativeUrl, isUnactionableMysignetLink, NATIVE_LINK_NOTHING_TO_OPEN_COPY } from './lib/native-url';
@@ -431,6 +431,8 @@ import { resolveDependantRouteSlots } from './lib/dependant-route-slots';
 import { resolveGuardianBackend, assertSigningIdentity, approvalGuardianPubkeys, approvalDependantSignable, isImportedGuardianPersona } from './lib/guardian-signing';
 import { backendsTargetId } from './lib/backends-target';
 import { signerRefusalReason, signerRefusalCopy, type SignerRefusalReason } from './lib/signer-refusal';
+import { checkRepairCode, refusalDeviceKind, RepairCodeError } from './lib/signer-repair';
+import { RepairSignerSheet } from './components/RepairSignerSheet';
 import { BunkerBackendRouter, createRouterWithRetry, routedSignerUnavailableMessage, resolveNpBunkerBackend, resolveSlotBunkerBackend, resolveServerTransportBackend } from './lib/bunker-router';
 import { addDependantRequestAllowed, childSiteAppId, buildChildDirectRoutes, childCarouselFilter, childAllowedPersonas, childDirectRelayPreferences, childDirectStubIdentity, childDirectWithheldSlots, childOwnActsBackend, childSignInBackend, escalationsAvailable, gatedSigningBackend, signInBunkerHandoff, isDirectChildInstall, legacyRailIdentity, childSignerKind, type ChildGateOutcome } from './lib/child-bunker';
 import { useChildConnectStall } from './hooks/useChildConnectStall';
@@ -1575,6 +1577,21 @@ function AppContent() {
   // change (lock, retry, connect, disconnect).
   const [signerRefusalRaw, setSignerRefusalRaw] = useState<SignerRefusalReason | null>(null);
   const signerRefusal: SignerRefusalReason | null = signerStatus === 'unavailable' ? signerRefusalRaw : null;
+  // Whether the refused device is known to be a Heartwood — picks "Your
+  // Heartwood" or "Your signer" in the refusal copy.
+  const refusalDevice = refusalDeviceKind({
+    bunkerUri: preferences.bunkerUri,
+    naturalPersonPubkey: identity?.naturalPerson.publicKey,
+    heartwoodOwnerStyle: preferences.heartwoodOwnerStyle,
+  });
+  const refusalDeviceRef = useRef(refusalDevice);
+  refusalDeviceRef.current = refusalDevice;
+  const [repairSheetOpen, setRepairSheetOpen] = useState(false);
+  // Pair again is only for a refused pairing: a reconnect, a lock or any other
+  // state closes the sheet, so it never reopens over a working signer.
+  useEffect(() => { if (signerRefusal !== 'unpaired') setRepairSheetOpen(false); }, [signerRefusal]);
+  // The repair's candidate connection, so a lock can close it mid-attempt.
+  const repairCandidateRef = useRef<BunkerSigningBackend | null>(null);
   useEffect(() => { if (signerStatus !== 'unavailable') setSignerRefusalRaw(null); }, [signerStatus]);
   // Per-slot routing over the Heartwood pairing (family-bunker §11.1.3).
   // Null when no bunker is connected OR the signer is not Heartwood-capable.
@@ -5826,6 +5843,8 @@ function AppContent() {
       // the next unlock never sees a stale value.
       signerAttemptGenRef.current++;
       setSignerStatus(null);
+      repairCandidateRef.current?.destroy();
+      repairCandidateRef.current = null;
       if (bunkerBackend) {
         bunkerBackend.destroy();
         setBunkerBackend(null);
@@ -8389,6 +8408,7 @@ function AppContent() {
 	          signerStatus,
 	          routerProbeState,
 	          refusal: signerRefusal,
+	          refusalDevice,
 	        }),
 	      };
 	    }
@@ -8525,7 +8545,7 @@ function AppContent() {
       if (nameFromRelay) await updateDisplayName(slotTarget, nameFromRelay);
     }
     return { ok: true };
-	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, signerRefusal, routerProbeState, childDirect, isPairedChild, askRelayProfileChoice]);
+	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, signerRefusal, refusalDevice, routerProbeState, childDirect, isPairedChild, askRelayProfileChoice]);
 
   /**
    * Phase 2F shared retract helper. Mirror of `publishPersonaProfile`:
@@ -8750,6 +8770,64 @@ function AppContent() {
     retryConnect: () => retryConnectRef.current(),
   });
 
+  // "Pair this phone again": the signer dropped this phone's pairing, so take a
+  // fresh code for the SAME signer and reconnect under the EXISTING client
+  // secret (the operator key's policy push and the device slot both key off
+  // that client pubkey). The live backend, state and stored URI stay exactly
+  // as they were until the new pairing has answered. Throws on any failure.
+  const handleRepairSigner = useCallback(async (newUri: string): Promise<void> => {
+    if (!encryptionKey) throw new Error('Unlock Signet first.');
+    if (isPairedChild || preferences.signingMode !== 'bunker') throw new Error("Couldn't pair this phone. Try again.");
+    const key = encryptionKey;
+    const stored = (await getPreferences(key)).bunkerUri;
+    // nostr-tools reads only a lower-case signer key; a code typed or scanned
+    // in upper case is the same key.
+    newUri = newUri.trim().replace(/^bunker:\/\/([0-9a-fA-F]{64})/, (_m, hex: string) => `bunker://${hex.toLowerCase()}`);
+    const check = checkRepairCode(newUri, stored ?? '');
+    if (!check.ok) throw new RepairCodeError(check.reason);
+    const clientSecret = await loadBunkerSecret(key);
+    if (!clientSecret) throw new Error("Couldn't pair this phone. Try again.");
+
+    // Read, don't bump: a failed repair must leave the live attempt untouched.
+    // Any newer attempt (retry, lock) changes this and cancels the swap.
+    const attemptGen = signerAttemptGenRef.current;
+    const candidate = new BunkerSigningBackend(clientSecret);
+    repairCandidateRef.current?.destroy();
+    repairCandidateRef.current = candidate;
+    try {
+      await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, undefined, true);
+      // Identity pin: the signer must answer as the key the stored pairing
+      // already names (a Heartwood answers as its master, the code's own key)
+      // or as this identity's own key (a generic signer such as nsec.app
+      // signs as the user, not as its signer key). Anything else is refused.
+      const answered = candidate.activePublicKeyHex.toLowerCase();
+      const allowed = [check.signerPubkey, identity?.naturalPerson.publicKey?.toLowerCase()].filter(Boolean);
+      if (!allowed.includes(answered)) throw new BunkerPubkeyMismatchError(check.signerPubkey, answered);
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
+      // Same encrypted-at-rest path as pairing (savePreferences encrypts bunkerUri).
+      await savePreferences({ ...(await getPreferences(key)), signingMode: 'bunker', bunkerUri: newUri }, key);
+      await reloadPreferences(key);
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
+    } catch (err) {
+      candidate.destroy();
+      if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
+      throw err;
+    }
+    if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
+    signerAttemptGenRef.current++;
+    bunkerRouterGenRef.current++;
+    if (bunkerRouter) {
+      bunkerRouter.destroy();
+      setBunkerRouter(null);
+    }
+    setRouterProbeState(null);
+    if (bunkerBackend) bunkerBackend.destroy();
+    setBunkerBackend(candidate);
+    setSignerRefusalRaw(null);
+    setSignerStatus('connected');
+    startRouterProbe(candidate, clientSecret);
+  }, [encryptionKey, isPairedChild, preferences.signingMode, bunkerRouter, bunkerBackend, reloadPreferences, startRouterProbe, identity]);
+
   const handleApproveVerification = useCallback(() => {
     if (!pendingVerifyRequest) return;
     const credToUse = pickCredential(credentials, pendingVerifyRequest, Math.floor(Date.now() / 1000));
@@ -8924,6 +9002,7 @@ function AppContent() {
     signerStatus: signerStatusRef.current,
     routerProbeState: routerProbeStateRef.current,
     refusal: signerRefusalRef.current,
+    refusalDevice: refusalDeviceRef.current,
   }), [preferences.signingMode]);
 
   const assertApprovalStillPending = useCallback((request: AuthRequest | LoginRequest) => {
@@ -12073,10 +12152,15 @@ function AppContent() {
       </div>
     ) : (
       <div style={{ background: 'var(--danger-light)', padding: '8px 16px', textAlign: 'center', fontSize: 14, color: 'var(--danger)' }}>
-        {signerRefusal ? signerRefusalCopy(signerRefusal) : signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
+        {signerRefusal ? signerRefusalCopy(signerRefusal, refusalDevice) : signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
         <button onClick={handleManualRetryConnect} disabled={signerSearching} className="btn btn-ghost" style={{ marginLeft: 8, fontSize: 14, padding: '2px 8px' }}>
           Retry
         </button>
+        {signerRefusal === 'unpaired' && (
+          <button onClick={() => setRepairSheetOpen(true)} className="btn btn-primary" style={{ marginLeft: 8, fontSize: 14, padding: '2px 8px' }}>
+            Pair again
+          </button>
+        )}
       </div>
     )
   ) : null;
@@ -12417,7 +12501,7 @@ function AppContent() {
       onLater={keepInviteLink.decline}
     />
   ) : null;
-  const authOverlay = relayProfileOverlay ?? (showAuthPrompt ? (
+  const authOverlayBase = relayProfileOverlay ?? (showAuthPrompt ? (
     <div
       style={{ position: 'fixed', inset: 0, zIndex: Z.overlay, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={(e) => { if (e.target === e.currentTarget) handleContextualAuthDeclined(); }}
@@ -12431,6 +12515,20 @@ function AppContent() {
       </div>
     </div>
   ) : keepInviteOverlay);
+
+  // "Pair this phone again" sheet — owner bunker mode only, opened from the
+  // signer banner. Rides with authOverlay so it shows on every page.
+  const authOverlay = (
+    <>
+      {authOverlayBase}
+      <RepairSignerSheet
+        open={repairSheetOpen && signerRefusal === 'unpaired' && !!encryptionKey && !isPairedChild && preferences.signingMode === 'bunker'}
+        onClose={() => setRepairSheetOpen(false)}
+        onRepair={handleRepairSigner}
+        device={refusalDevice}
+      />
+    </>
+  );
 
   // NIP-46 bunker server approval UI (Phase 2).
   // Rendered alongside authOverlay on every page so inbound sign_event
