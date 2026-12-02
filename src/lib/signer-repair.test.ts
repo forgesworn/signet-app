@@ -55,7 +55,7 @@ describe('checkRepairCode', () => {
   });
   it('has copy for both failures', () => {
     expect(repairCheckCopy('invalid')).toBe("That isn't a pairing code. Paste or scan the bunker:// code your signer shows.");
-    expect(repairCheckCopy('different-signer')).toBe('That code is for a different signer or identity. Make the code on the Heartwood this phone was paired with, for the same identity.');
+    expect(repairCheckCopy('different-signer')).toBe('That code is for a different signer or identity. Make the code on the signer this phone was paired with, for the same identity.');
   });
 });
 
@@ -85,7 +85,7 @@ describe('repairErrorCopy', () => {
     expect(repairErrorCopy(new RepairCodeError('different-signer'))).toBe(repairCheckCopy('different-signer'));
   });
   it('explains a different identity', () => {
-    expect(repairErrorCopy(new BunkerPubkeyMismatchError(A, B))).toBe('That code answers as a different identity. Make the code on the Heartwood this phone was paired with, for the same identity.');
+    expect(repairErrorCopy(new BunkerPubkeyMismatchError(A, B))).toBe('That code answers as a different identity. Make the code on the signer this phone was paired with, for the same identity.');
   });
   it('explains a timeout', () => {
     expect(repairErrorCopy(new Error('Connection timed out'))).toBe("Your signer didn't answer. Check it's online, then try again.");

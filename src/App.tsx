@@ -1587,6 +1587,11 @@ function AppContent() {
   const refusalDeviceRef = useRef(refusalDevice);
   refusalDeviceRef.current = refusalDevice;
   const [repairSheetOpen, setRepairSheetOpen] = useState(false);
+  // Pair again is only for a refused pairing: a reconnect, a lock or any other
+  // state closes the sheet, so it never reopens over a working signer.
+  useEffect(() => { if (signerRefusal !== 'unpaired') setRepairSheetOpen(false); }, [signerRefusal]);
+  // The repair's candidate connection, so a lock can close it mid-attempt.
+  const repairCandidateRef = useRef<BunkerSigningBackend | null>(null);
   useEffect(() => { if (signerStatus !== 'unavailable') setSignerRefusalRaw(null); }, [signerStatus]);
   // Per-slot routing over the Heartwood pairing (family-bunker §11.1.3).
   // Null when no bunker is connected OR the signer is not Heartwood-capable.
@@ -5838,6 +5843,8 @@ function AppContent() {
       // the next unlock never sees a stale value.
       signerAttemptGenRef.current++;
       setSignerStatus(null);
+      repairCandidateRef.current?.destroy();
+      repairCandidateRef.current = null;
       if (bunkerBackend) {
         bunkerBackend.destroy();
         setBunkerBackend(null);
@@ -8773,6 +8780,9 @@ function AppContent() {
     if (isPairedChild || preferences.signingMode !== 'bunker') throw new Error("Couldn't pair this phone. Try again.");
     const key = encryptionKey;
     const stored = (await getPreferences(key)).bunkerUri;
+    // nostr-tools reads only a lower-case signer key; a code typed or scanned
+    // in upper case is the same key.
+    newUri = newUri.trim().replace(/^bunker:\/\/([0-9a-fA-F]{64})/, (_m, hex: string) => `bunker://${hex.toLowerCase()}`);
     const check = checkRepairCode(newUri, stored ?? '');
     if (!check.ok) throw new RepairCodeError(check.reason);
     const clientSecret = await loadBunkerSecret(key);
@@ -8782,6 +8792,8 @@ function AppContent() {
     // Any newer attempt (retry, lock) changes this and cancels the swap.
     const attemptGen = signerAttemptGenRef.current;
     const candidate = new BunkerSigningBackend(clientSecret);
+    repairCandidateRef.current?.destroy();
+    repairCandidateRef.current = candidate;
     try {
       await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, undefined, true);
       // Identity pin: the signer must answer as the key the stored pairing
@@ -8798,8 +8810,10 @@ function AppContent() {
       if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
     } catch (err) {
       candidate.destroy();
+      if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
       throw err;
     }
+    if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
     signerAttemptGenRef.current++;
     bunkerRouterGenRef.current++;
     if (bunkerRouter) {
@@ -12508,7 +12522,7 @@ function AppContent() {
     <>
       {authOverlayBase}
       <RepairSignerSheet
-        open={repairSheetOpen && !!encryptionKey && !isPairedChild && preferences.signingMode === 'bunker'}
+        open={repairSheetOpen && signerRefusal === 'unpaired' && !!encryptionKey && !isPairedChild && preferences.signingMode === 'bunker'}
         onClose={() => setRepairSheetOpen(false)}
         onRepair={handleRepairSigner}
         device={refusalDevice}

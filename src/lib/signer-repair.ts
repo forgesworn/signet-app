@@ -7,8 +7,8 @@ import { BunkerPubkeyMismatchError } from './signing-backend';
 import { SignerRefusedError } from './signer-refusal';
 
 export const REPAIR_INVALID_COPY = "That isn't a pairing code. Paste or scan the bunker:// code your signer shows.";
-export const REPAIR_DIFFERENT_SIGNER_COPY = 'That code is for a different signer or identity. Make the code on the Heartwood this phone was paired with, for the same identity.';
-export const REPAIR_MISMATCH_COPY = 'That code answers as a different identity. Make the code on the Heartwood this phone was paired with, for the same identity.';
+export const REPAIR_DIFFERENT_SIGNER_COPY = 'That code is for a different signer or identity. Make the code on the signer this phone was paired with, for the same identity.';
+export const REPAIR_MISMATCH_COPY = 'That code answers as a different identity. Make the code on the signer this phone was paired with, for the same identity.';
 export const REPAIR_TIMEOUT_COPY = "Your signer didn't answer. Check it's online, then try again.";
 export const REPAIR_FALLBACK_COPY = "Couldn't pair this phone. Try again.";
 
