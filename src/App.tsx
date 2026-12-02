@@ -431,7 +431,7 @@ import { resolveDependantRouteSlots } from './lib/dependant-route-slots';
 import { resolveGuardianBackend, assertSigningIdentity, approvalGuardianPubkeys, approvalDependantSignable, isImportedGuardianPersona } from './lib/guardian-signing';
 import { backendsTargetId } from './lib/backends-target';
 import { signerRefusalReason, signerRefusalCopy, type SignerRefusalReason } from './lib/signer-refusal';
-import { checkRepairCode, refusalDeviceKind, repairCheckCopy } from './lib/signer-repair';
+import { checkRepairCode, refusalDeviceKind, RepairCodeError } from './lib/signer-repair';
 import { RepairSignerSheet } from './components/RepairSignerSheet';
 import { BunkerBackendRouter, createRouterWithRetry, routedSignerUnavailableMessage, resolveNpBunkerBackend, resolveSlotBunkerBackend, resolveServerTransportBackend } from './lib/bunker-router';
 import { addDependantRequestAllowed, childSiteAppId, buildChildDirectRoutes, childCarouselFilter, childAllowedPersonas, childDirectRelayPreferences, childDirectStubIdentity, childDirectWithheldSlots, childOwnActsBackend, childSignInBackend, escalationsAvailable, gatedSigningBackend, signInBunkerHandoff, isDirectChildInstall, legacyRailIdentity, childSignerKind, type ChildGateOutcome } from './lib/child-bunker';
@@ -8774,34 +8774,26 @@ function AppContent() {
     const key = encryptionKey;
     const stored = (await getPreferences(key)).bunkerUri;
     const check = checkRepairCode(newUri, stored ?? '');
-    if (!check.ok) throw new Error(repairCheckCopy(check.reason));
+    if (!check.ok) throw new RepairCodeError(check.reason);
     const clientSecret = await loadBunkerSecret(key);
     if (!clientSecret) throw new Error("Couldn't pair this phone. Try again.");
 
-    const attemptGen = ++signerAttemptGenRef.current;
+    // Read, don't bump: a failed repair must leave the live attempt untouched.
+    // Any newer attempt (retry, lock) changes this and cancels the swap.
+    const attemptGen = signerAttemptGenRef.current;
     const candidate = new BunkerSigningBackend(clientSecret);
     try {
       await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, check.signerPubkey, true);
-    } catch (err) {
-      candidate.destroy();
-      throw err;
-    }
-    if (signerAttemptGenRef.current !== attemptGen) {
-      candidate.destroy();
-      throw new Error('Connection cancelled');
-    }
-    try {
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
       // Same encrypted-at-rest path as pairing (savePreferences encrypts bunkerUri).
       await savePreferences({ ...(await getPreferences(key)), signingMode: 'bunker', bunkerUri: newUri }, key);
+      await reloadPreferences(key);
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
     } catch (err) {
       candidate.destroy();
       throw err;
     }
-    if (signerAttemptGenRef.current !== attemptGen) {
-      candidate.destroy();
-      throw new Error('Connection cancelled');
-    }
-    await reloadPreferences(key);
+    signerAttemptGenRef.current++;
     bunkerRouterGenRef.current++;
     if (bunkerRouter) {
       bunkerRouter.destroy();
@@ -12509,7 +12501,7 @@ function AppContent() {
     <>
       {authOverlayBase}
       <RepairSignerSheet
-        open={repairSheetOpen && !isPairedChild && preferences.signingMode === 'bunker'}
+        open={repairSheetOpen && !!encryptionKey && !isPairedChild && preferences.signingMode === 'bunker'}
         onClose={() => setRepairSheetOpen(false)}
         onRepair={handleRepairSigner}
         device={refusalDevice}

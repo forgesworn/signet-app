@@ -9,6 +9,7 @@ vi.mock('./QRScanner', () => ({
 }));
 
 import { RepairSignerSheet } from './RepairSignerSheet';
+import { RepairCodeError } from '../lib/signer-repair';
 
 afterEach(cleanup);
 
@@ -65,6 +66,13 @@ describe('RepairSignerSheet', () => {
     expect(await screen.findByText("Your signer didn't answer. Check it's online, then try again.")).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     expect((screen.getByRole('button', { name: 'Pair again' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows the code-check copy when the code is for a different signer', async () => {
+    setup(vi.fn().mockRejectedValue(new RepairCodeError('different-signer')));
+    fireEvent.change(screen.getByPlaceholderText('bunker://...'), { target: { value: 'bunker://abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pair again' }));
+    expect(await screen.findByText(/different signer or identity/)).toBeTruthy();
   });
 
   it('uses signer wording when the device is not known to be a Heartwood', () => {

@@ -43,6 +43,17 @@ export function checkRepairCode(newUri: string, storedUri: string): RepairCodeCh
   return { ok: true, signerPubkey: next };
 }
 
+/** Thrown before any network contact when the pasted code can't be used; the
+ *  message is the user-facing copy. */
+export class RepairCodeError extends Error {
+  readonly reason: 'invalid' | 'different-signer';
+  constructor(reason: 'invalid' | 'different-signer') {
+    super(repairCheckCopy(reason));
+    this.name = 'RepairCodeError';
+    this.reason = reason;
+  }
+}
+
 export function repairCheckCopy(reason: 'invalid' | 'different-signer'): string {
   return reason === 'invalid' ? REPAIR_INVALID_COPY : REPAIR_DIFFERENT_SIGNER_COPY;
 }
@@ -64,7 +75,7 @@ export function refusalDeviceKind(input: {
 
 /** Plain copy for a failed "Pair again" attempt. */
 export function repairErrorCopy(err: unknown): string {
-  if (err instanceof SignerRefusedError) return err.message;
+  if (err instanceof RepairCodeError || err instanceof SignerRefusedError) return err.message;
   if (err instanceof BunkerPubkeyMismatchError) return REPAIR_MISMATCH_COPY;
   const text = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   if (/timed out/i.test(text)) return REPAIR_TIMEOUT_COPY;

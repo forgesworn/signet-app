@@ -4,6 +4,7 @@ import {
   checkRepairCode,
   refusalDeviceKind,
   repairCheckCopy,
+  RepairCodeError,
   repairErrorCopy,
 } from './signer-repair';
 import { SignerRefusedError } from './signer-refusal';
@@ -78,6 +79,10 @@ describe('repairErrorCopy', () => {
   it('passes a refusal through as its own message', () => {
     const err = new SignerRefusedError('capacity', 'client_capacity');
     expect(repairErrorCopy(err)).toBe(err.message);
+  });
+  it('passes a code check failure through as its own message', () => {
+    expect(repairErrorCopy(new RepairCodeError('invalid'))).toBe(repairCheckCopy('invalid'));
+    expect(repairErrorCopy(new RepairCodeError('different-signer'))).toBe(repairCheckCopy('different-signer'));
   });
   it('explains a different identity', () => {
     expect(repairErrorCopy(new BunkerPubkeyMismatchError(A, B))).toBe('That code answers as a different identity. Make the code on the Heartwood this phone was paired with, for the same identity.');
