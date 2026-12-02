@@ -642,6 +642,7 @@ describe('routedSignerUnavailableMessage', () => {
     expect(routedSignerUnavailableMessage({ ...down, refusal: 'unpaired' })).toBe(signerRefusalCopy('unpaired'));
     expect(routedSignerUnavailableMessage({ ...down, refusal: 'storage-full' })).toBe(signerRefusalCopy('storage-full'));
     expect(routedSignerUnavailableMessage({ ...down, refusal: 'capacity' })).toBe(signerRefusalCopy('capacity'));
+    expect(routedSignerUnavailableMessage({ ...down, refusal: 'unpaired', refusalDevice: 'signer' })).toBe(signerRefusalCopy('unpaired', 'signer'));
     expect(routedSignerUnavailableMessage({ ...down, refusal: null })).toMatch(/not reachable/);
     expect(routedSignerUnavailableMessage(down)).toMatch(/not reachable/);
   });

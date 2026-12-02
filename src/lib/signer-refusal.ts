@@ -56,8 +56,21 @@ export function signerRefusalReason(err: unknown): SignerRefusalReason | null {
   return err instanceof SignerRefusedError ? err.reason : null;
 }
 
-/** Banner and approval copy for a refusal (British spelling, no protocol jargon). */
-export function signerRefusalCopy(reason: SignerRefusalReason): string {
+/** Banner and approval copy for a refusal (British spelling, no protocol jargon).
+ *  `device` is 'signer' when the paired device isn't known to be a Heartwood. */
+export function signerRefusalCopy(reason: SignerRefusalReason, device: 'heartwood' | 'signer' = 'heartwood'): string {
+  if (device === 'signer') {
+    switch (reason) {
+      case 'unpaired':
+        return "Your signer doesn't recognise this phone any more. Pair this phone with it again.";
+      case 'storage-full':
+        return "Your signer's storage is full, so it can't accept this phone. Free some space on the signer, then try again.";
+      case 'storage-fault':
+        return "Your signer hit a storage fault and can't accept this phone. It needs recovering over USB before it can be used again.";
+      case 'capacity':
+        return 'Your signer has no free app slots for this phone. Remove an app you no longer use on the signer, then try again.';
+    }
+  }
   switch (reason) {
     case 'unpaired':
       return "Your Heartwood doesn't recognise this phone any more. Pair this phone with it again.";
