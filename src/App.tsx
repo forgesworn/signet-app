@@ -346,7 +346,7 @@ import {
 import { useExtraHeartwoodOperators } from './hooks/useExtraHeartwoodOperators';
 import type { HeartwoodMgmtClient } from './lib/heartwood-mgmt';
 import { useSignerLinkRecovery } from './hooks/useSignerLinkRecovery';
-import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS } from './lib/signing-backend';
+import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS, BunkerPubkeyMismatchError } from './lib/signing-backend';
 import { deriveRailKeypair, publishSnapshot, revokeCompanionGrant, SNAPSHOT_D_TAG } from './lib/companion-rail';
 import { ACK_KIND, buildPairingAckContent, parsePairingRequest } from './lib/companion-pair';
 import { routeNativeUrl, contactInviteFromNativeUrl, isUnactionableMysignetLink, NATIVE_LINK_NOTHING_TO_OPEN_COPY } from './lib/native-url';
@@ -8783,7 +8783,14 @@ function AppContent() {
     const attemptGen = signerAttemptGenRef.current;
     const candidate = new BunkerSigningBackend(clientSecret);
     try {
-      await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, check.signerPubkey, true);
+      await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, undefined, true);
+      // Identity pin: the signer must answer as the key the stored pairing
+      // already names (a Heartwood answers as its master, the code's own key)
+      // or as this identity's own key (a generic signer such as nsec.app
+      // signs as the user, not as its signer key). Anything else is refused.
+      const answered = candidate.activePublicKeyHex.toLowerCase();
+      const allowed = [check.signerPubkey, identity?.naturalPerson.publicKey?.toLowerCase()].filter(Boolean);
+      if (!allowed.includes(answered)) throw new BunkerPubkeyMismatchError(check.signerPubkey, answered);
       if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
       // Same encrypted-at-rest path as pairing (savePreferences encrypts bunkerUri).
       await savePreferences({ ...(await getPreferences(key)), signingMode: 'bunker', bunkerUri: newUri }, key);
@@ -8805,7 +8812,7 @@ function AppContent() {
     setSignerRefusalRaw(null);
     setSignerStatus('connected');
     startRouterProbe(candidate, clientSecret);
-  }, [encryptionKey, isPairedChild, preferences.signingMode, bunkerRouter, bunkerBackend, reloadPreferences, startRouterProbe]);
+  }, [encryptionKey, isPairedChild, preferences.signingMode, bunkerRouter, bunkerBackend, reloadPreferences, startRouterProbe, identity]);
 
   const handleApproveVerification = useCallback(() => {
     if (!pendingVerifyRequest) return;
