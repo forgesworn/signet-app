@@ -3,7 +3,7 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
-## Unreleased
+## 0.33.0
 
 - When your Heartwood refuses this phone (its pairing was removed, or the Heartwood is full), My Signet now says so instead of "Signer unavailable", and no longer searches other relays for it. Pairing screens say why a connection code was refused instead of "Connection failed"
 - When your Heartwood no longer recognises this phone, a Pair again button takes a new pairing code and reconnects the same identity, keeping everything on the phone. Messages say "your signer" when it isn't a Heartwood
