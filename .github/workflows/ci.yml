@@ -58,7 +58,7 @@ jobs:
       - name: Account and credential backup recovery tests
         run: npx playwright test --project=mobile-chromium --workers=1 --reporter=line e2e/wrapped-account.spec.ts e2e/credential-backup.spec.ts
 
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
