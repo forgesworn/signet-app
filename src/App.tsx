@@ -25,8 +25,11 @@ import { useChildContactOutbox } from './hooks/useChildContactOutbox';
 import { childRailExtraRelays, childRailRelay, guardianRailPubkey, guardianToChildRelays, publishesToChildOn, withChildRailRelay } from './lib/paired-child-rail';
 import { sanitizeDisplayName } from './lib/text-sanitize';
 import { vaultPurpose } from 'signet-protocol/experimental';
-import { rotatePrivateVaultDataset } from './lib/private-vault-sync';
-import { supportsPrivateVaultRotationLock } from './lib/private-vault-lock';
+import { changeProtectedCredentialBackupWords, enrolProtectedCredentials, rotatePrivateVaultDataset } from './lib/private-vault-sync';
+import { generateCredentialBackupWords, loadCredentialBackupState, requireCredentialBackupChoice, saveCredentialBackupState } from './lib/credential-backup-state';
+import { fetchCredentialsSync, SYNC_D_TAG as LEGACY_CREDENTIALS_TAG } from './lib/credentials-sync';
+import { getSyncSeen } from './lib/sync-seen';
+import { supportsPrivateVaultRotationLock, withPrivateVaultLock } from './lib/private-vault-lock';
 import { useChildContactPolicy, useChildContactPolicyPublisher } from './hooks/useChildContactPolicy';
 import { projectChildContactPolicy, sealChildContactPolicy } from './lib/child-contact-policy-wire';
 import { contactPolicySigningBackend } from './lib/contact-policy-signing-backend';
@@ -68,7 +71,7 @@ import { relayListWithDisabled } from './lib/relay-disable';
 import { toWire as profilesChangeWire } from './lib/personas-sync';
 import { toSyncWire as dependantChangeWire } from './lib/dependants-sync';
 import { usePrivateVaults, legacyVaultWriteAllowed, type PrivateVaultHealth } from './hooks/usePrivateVaults';
-import { hasLocalVaultTree, privateVaultJobs } from './lib/private-vault-jobs';
+import { hasLocalVaultTree, legacyCredentialVaultJob, privateVaultJobs, protectedCredentialVaultJob } from './lib/private-vault-jobs';
 import { buildIndependenceTransfer, independenceSourceRevision, independenceTransferProblem, publishIndependenceMirror } from './lib/independence-transfer';
 import { closeIndependenceSource, independenceDraftWords, listIndependenceArchives, newIndependenceDeviceId, readIndependenceSource } from './lib/independence-store';
 import type { IndependenceArchive } from './lib/independence-store';
@@ -230,6 +233,7 @@ import { SettingsMenu } from './pages/SettingsMenu';
 import { GuardianSettings } from './pages/GuardianSettings';
 import { GuardianActivityRoute, ChildActivityRoute } from './pages/Activity';
 import { SecuritySettings } from './pages/SecuritySettings';
+import { CredentialBackupSettings, type CredentialBackupMode } from './components/CredentialBackupSettings';
 import { Profile } from './pages/Profile';
 import { Personas } from './pages/Personas';
 import { AdvancedSettings } from './pages/AdvancedSettings';
@@ -1936,6 +1940,29 @@ function AppContent() {
   } | null>(null);
   const privateVaultHealth: PrivateVaultHealth = privateVaultStatus?.session === privateVaultSession
     ? privateVaultStatus.health : { phase: 'checking', datasets: {} };
+  const credentialBackupOwner = identity?.naturalPerson.publicKey;
+  const [credentialBackupModeRow, setCredentialBackupModeRow] = useState<{
+    owner: string; unlockKey: string; mode: CredentialBackupMode;
+  } | null>(null);
+  const credentialBackupMode = credentialBackupModeRow && credentialBackupModeRow.owner === credentialBackupOwner
+    && credentialBackupModeRow.unlockKey === encryptionKey ? credentialBackupModeRow.mode : 'checking';
+  const credentialsUseLegacy = credentialBackupMode === 'legacy';
+  const refreshCredentialBackupMode = useCallback(async (owner: string, unlockKey: string) => {
+    const mode = await loadCredentialBackupState(owner, unlockKey).then(s => s.mode, () => 'unavailable' as const);
+    if (encryptionKeyRef.current === unlockKey && identityRef.current?.naturalPerson.publicKey === owner) {
+      setCredentialBackupModeRow({ owner, unlockKey, mode });
+    }
+  }, []);
+  useEffect(() => {
+    if (!credentialBackupOwner || !encryptionKey || isPairedChild) {
+      setCredentialBackupModeRow(null);
+      return;
+    }
+    const check = () => { void refreshCredentialBackupMode(credentialBackupOwner, encryptionKey); };
+    check();
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [credentialBackupOwner, encryptionKey, isPairedChild, refreshCredentialBackupMode]);
   const legacyPrivateWrite = (dataset: Parameters<typeof legacyVaultWriteAllowed>[1]) =>
     !privateVaultSupported || legacyVaultWriteAllowed(privateVaultHealth, dataset);
   const legacyExcludedDirectories = [
@@ -2078,15 +2105,20 @@ function AppContent() {
   // StoredCredential records including merkleLeaves (encrypted in
   // transit via NIP-44). Receiver can do selective disclosure as if
   // the credential had been earned locally.
+  const legacyCredentialBackend = preferences.signingMode === 'bunker'
+    ? npBunkerBackend : nip07Backend ?? backends?.naturalPerson ?? null;
   const { remoteState: credentialsRemoteState } = useCredentialsSync({
-    publishEnabled: legacyPrivateWrite('credentials'),
+    readEnabled: credentialsUseLegacy,
+    publishEnabled: credentialsUseLegacy && legacyPrivateWrite('credentials'),
     identity: legacyRailIdentity(preferences.signingMode, identity),
-    npBackend: npBunkerBackend ?? nip07Backend ?? backends?.naturalPerson ?? null,
+    npBackend: legacyCredentialBackend,
     relays: syncRelays,
     encryptionKey,
     credentials,
     onRemoteMerged: reloadCredentials,
   });
+  const credentialBackupSourceReady = (credentialsRemoteState === 'present' || credentialsRemoteState === 'never-seen')
+    && (preferences.signingMode !== 'bunker' || (signerStatus === 'connected' && legacyCredentialBackend !== null));
 
   // Grants sync. Guardian with 2+ devices no
   // longer re-prompts on iPad after approving on phone. Publishes the
@@ -5723,6 +5755,7 @@ function AppContent() {
       // moment the public (still-encrypted) record is what the pages hold.
       isIdentityDecrypted: () => encryptionKeyRef.current !== null && identityRef.current?.encrypted === false,
       getActivePubkey: () => identityRef.current ? getActivePubkey(identityRef.current) : null,
+      getSignerStatus: () => signerStatusRef.current,
       getContactInviteProgress: async () => {
         const key = benchRef.current.encryptionKey;
         if (!key) return null;
@@ -7191,6 +7224,7 @@ function AppContent() {
 
     // Save identity (encrypt with the new key — fields are empty but flag must be set)
     try {
+    await requireCredentialBackupChoice(npPubkey);
     await saveIdentityEncrypted(identityRecord, key);
     // M1: encrypt bunkerUri at rest — `key` is the freshly-generated
     // encryption key for this brand-new identity (global `encryptionKey`
@@ -7253,6 +7287,7 @@ function AppContent() {
     };
 
     // Save identity and preferences
+    await requireCredentialBackupChoice(npPubkey);
     await saveIdentityEncrypted(identityRecord, key);
     await savePreferences({ ...(await getPreferences()), activeAccountId: npPubkey, signingMode: 'nip07' });
 
@@ -7866,6 +7901,81 @@ function AppContent() {
     if (result.state === 'cancelled') return 'Backup key change interrupted. Check its status after unlocking.';
     return 'The key change is unfinished. Existing backups are retained. Use Resume key change to try again; a signed handover may also finish during sync.';
   };
+  const credentialBackupSession = async () => {
+    const owner = credentialBackupOwner;
+    if (!owner || !identity || isPairedChild || activeDependant) return null;
+    const generation = rotationContext.current.generation;
+    const key = await requestFreshAuth({ purpose: 'credential-backup' });
+    if (!key) return null;
+    const isCurrent = () => encryptionKeyRef.current === key && identityRef.current?.naturalPerson.publicKey === owner
+      && rotationContext.current.generation === generation && pageRef.current === 'settings-security';
+    if (!isCurrent()) return null;
+    return { owner, key, isCurrent, identityId: identity.id };
+  };
+  const credentialBackupSyncArgs = async ({ owner, key, isCurrent, identityId }: NonNullable<Awaited<ReturnType<typeof credentialBackupSession>>>) => {
+    const fresh = await loadIdentityDecrypted(identityId, key);
+    if (!fresh || !isCurrent()) throw new Error('Unlock Signet and try again.');
+    const job = await legacyCredentialVaultJob({ identity: fresh, encryptionKey: key, deviceHeldKeys: preferences.signingMode === 'bunker',
+      bunker: bunkerBackend, isCurrent });
+    return { ...job, ownerPubkey: owner, encryptionKey: key, isCurrent, relays: syncRelays, now: Math.floor(Date.now() / 1000) };
+  };
+  const resyncCredentialBackup = async (isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    await reloadCredentials();
+    setPrivateVaultResync(prev => ({ token: (prev?.token ?? 0) + 1, purpose: vaultPurpose('credentials') }));
+  };
+  const configureCredentialBackup = async (words: string, confirmation: string | null) => {
+    if (!supportsPrivateVaultRotationLock()) throw new Error('This browser cannot coordinate the credential backup change across tabs.');
+    const restore = confirmation === null;
+    if (!restore && (!credentialBackupSourceReady || !credentialsUseLegacy
+      || confirmation.trim().toLowerCase().split(/\s+/).join(' ') !== words)) throw new Error('Check your existing backup and confirm the saved words.');
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup setup cancelled.';
+    const { owner, key, isCurrent } = session;
+    try {
+      const args = await credentialBackupSyncArgs(session);
+      const mergeOlderBackup = async () => {
+        const backend = legacyCredentialBackend;
+        if (!isCurrent() || !backend || backend.activePublicKeyHex !== owner) throw new Error('Unlock Signet to check the older credential backup.');
+        const seen = await getSyncSeen(owner, LEGACY_CREDENTIALS_TAG);
+        if (!isCurrent()) throw new Error('Credential backup session ended');
+        const remote = await fetchCredentialsSync(owner, backend, syncRelays.read, undefined, undefined, 'complete');
+        if (!isCurrent() || remote === 'unreachable' || (seen && (!remote || remote.createdAt < seen.createdAt))) {
+          throw new Error('The older credential backup could not be checked. Try again when connected.');
+        }
+        if (remote) await args.adapter.merge(JSON.stringify({ v: 1, credentials: remote.credentials }), remote.createdAt);
+      };
+      const result = await enrolProtectedCredentials(args, words.trim().toLowerCase().split(/\s+/).join(' '), restore, mergeOlderBackup);
+      await resyncCredentialBackup(isCurrent);
+      if (result.state === 'verified') return restore ? 'Credentials restored and verified.' : 'Protected credential backup verified.';
+      if (result.state === 'unusable') return 'The protected backup needs attention. Older credential backups on this device are paused.';
+      return 'Setup saved. Signet will retry the protected backup while open.';
+    } finally {
+      await refreshCredentialBackupMode(owner, key);
+    }
+  };
+  const changeCredentialBackupWords = async (replacementWords?: string) => {
+    if (!supportsPrivateVaultRotationLock()) throw new Error('This browser cannot coordinate the credential backup change across tabs.');
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup word change cancelled.';
+    try {
+      const result = await changeProtectedCredentialBackupWords(await credentialBackupSyncArgs(session), replacementWords);
+      await resyncCredentialBackup(session.isCurrent);
+      if (result.state === 'verified') return 'New backup words verified. Use them on your other devices.';
+      if (result.state === 'unusable') return 'The backup word change needs attention. Check the backup and relay settings.';
+      return result.state === 'cancelled' ? 'Backup word change interrupted. Check its status after unlocking.' : '';
+    } finally {
+      await refreshCredentialBackupMode(session.owner, session.key);
+    }
+  };
+  const enableLegacyCredentialBackup = async () => {
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup setup cancelled.';
+    const { owner, key, isCurrent } = session;
+    await withPrivateVaultLock(owner, 'credentials', () => saveCredentialBackupState(owner, key, { mode: 'legacy' }, ['choose'], isCurrent));
+    await refreshCredentialBackupMode(owner, key);
+    return 'This device will check the older credential backups.';
+  };
   // Persist resolved Heartwood vault pubkeys across unlocks (vault-pubkey-cache.ts):
   // one store per unlock key, detached on lock. Bunker mode only — no other
   // backend resolves vault keys on a device.
@@ -7881,6 +7991,21 @@ function AppContent() {
   const [privateVaultApprovalDismissed, setPrivateVaultApprovalDismissed] = useState(false);
   // Bumped after a backup-key rotation so the rotated dataset's row re-reads its key version (#198).
   const [privateVaultResync, setPrivateVaultResync] = useState<{ token: number; purpose: string } | null>(null);
+  const credentialBackupPurpose = vaultPurpose('credentials');
+  const protectedBackupUsesOwnSchedule = privateVaultSupported && preferences.signingMode === 'bunker'
+    && ['enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode);
+  const protectedBackupChange = useMemo(() => Symbol(), [credentialBackupMode, credentials, identity, dependants]);
+  const [protectedBackupStatus, setProtectedBackupStatus] = useState<{
+    session: string; unlockKey: string; result: PrivateVaultHealth['datasets'][string];
+  } | null>(null);
+  const refreshModeAfterCredentialSync = (health: PrivateVaultHealth) => {
+    const state = health.datasets[credentialBackupPurpose]?.state;
+    if (health.phase === 'idle' && credentialBackupOwner && encryptionKey
+      && ((['enrolling', 'rotating'].includes(credentialBackupMode) && state === 'verified')
+        || (['enrolling', 'protected', 'rotating'].includes(credentialBackupMode) && state === 'unusable'))) {
+      void refreshCredentialBackupMode(credentialBackupOwner, encryptionKey);
+    }
+  };
   usePrivateVaults({
     sessionKey: identity && encryptionKey ? privateVaultSession : null,
     ownerPubkey: identity?.naturalPerson.publicKey ?? null,
@@ -7889,10 +8014,11 @@ function AppContent() {
     ready: contactsImport.status === 'done' && !dependantsLoading
       && (preferences.signingMode !== 'bunker' || signerStatus === 'connected')
       && !ownerHoldsBackups,
-    migrationReady: [personasRemoteState, dependantsRemoteState, credentialsRemoteState, grantsRemoteState,
+    migrationReady: (credentialBackupSourceReady || ['choose', 'enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode))
+      && [personasRemoteState, dependantsRemoteState, grantsRemoteState,
         contactsRemoteState, contactsV2RemoteState, contactsGrantsRemoteState]
         .every(state => state === 'present' || state === 'never-seen'),
-    changeToken: JSON.stringify([botsChangeVersion, personasRemoteState, dependantsRemoteState, credentialsRemoteState, grantsRemoteState,
+    changeToken: JSON.stringify([botsChangeVersion, personasRemoteState, dependantsRemoteState, credentialsRemoteState, credentialBackupMode, grantsRemoteState,
       contactsRemoteState, contactsV2RemoteState, contactsGrantsRemoteState, contactsChangeToken, contactsGrantsSetVersion,
       identity?.persona.displayName, identity?.naturalPerson.displayName,
       identity ? profilesChangeWire(identity) : null,
@@ -7906,17 +8032,47 @@ function AppContent() {
     // vault work never touches a device.
     paused: preferences.signingMode === 'bunker' && (pendingAuthRequest !== null || authApprovalInFlightKey !== null || heartwoodOwner.busy),
     relays: syncRelays,
-    jobs: isCurrent => privateVaultJobs({ identity: identity!, encryptionKey: encryptionKey!,
+    jobs: async isCurrent => (await privateVaultJobs({ identity: identity!, encryptionKey: encryptionKey!,
       deviceHeldKeys: preferences.signingMode === 'bunker', bunker: bunkerBackend,
       // A closure merged from another device's handover ends that dependant here too.
-      onDependantClosed: endDependantScope, isCurrent }),
+      onDependantClosed: endDependantScope, isCurrent }))
+      .filter(job => !protectedBackupUsesOwnSchedule || job.adapter.dataset !== 'credentials'),
     onMerged: refreshPrivateVaultData,
-    onHealth: health => setPrivateVaultStatus({ session: privateVaultSession, health }),
+    onHealth: health => {
+      setPrivateVaultStatus({ session: privateVaultSession, health });
+      refreshModeAfterCredentialSync(health);
+    },
+  });
+  // Once protected, credential sync uses the saved backup key and never queues a Heartwood card.
+  usePrivateVaults({
+    sessionKey: identity && encryptionKey ? privateVaultSession : null,
+    ownerPubkey: credentialBackupOwner ?? null,
+    encryptionKey,
+    supported: protectedBackupUsesOwnSchedule,
+    ready: !dependantsLoading,
+    changeToken: protectedBackupChange,
+    resync: privateVaultResync?.purpose === credentialBackupPurpose ? privateVaultResync : null,
+    relays: syncRelays,
+    jobs: async isCurrent => [protectedCredentialVaultJob({ identity: identity!, encryptionKey: encryptionKey!, isCurrent })],
+    onMerged: reloadCredentials,
+    onHealth: health => {
+      const result = health.datasets[credentialBackupPurpose];
+      setProtectedBackupStatus(result && encryptionKey ? { session: privateVaultSession, unlockKey: encryptionKey, result } : null);
+      refreshModeAfterCredentialSync(health);
+    },
   });
   // A failed contacts import keeps `ready` false, so no cycle starts and the
   // hook can only ever say "checking". Only the backup status reads this.
   const privateVaultStatusHealth: PrivateVaultHealth = contactsImport.status === 'error'
-    ? { ...privateVaultHealth, stopped: 'contacts-import' } : privateVaultHealth;
+    ? { ...privateVaultHealth, stopped: 'contacts-import' } : { ...privateVaultHealth };
+  if (protectedBackupUsesOwnSchedule) {
+    const { [credentialBackupPurpose]: earlierCredentialStatus, ...otherDatasets } = privateVaultHealth.datasets;
+    privateVaultStatusHealth.datasets = otherDatasets;
+    if (protectedBackupStatus?.session === privateVaultSession && protectedBackupStatus.unlockKey === encryptionKey) {
+      privateVaultStatusHealth.datasets[credentialBackupPurpose] = protectedBackupStatus.result;
+      if (privateVaultStatusHealth.total !== undefined && !earlierCredentialStatus) privateVaultStatusHealth.total++;
+    }
+  }
   // Which session's warning is on screen, so a re-check can't unmount it.
   const privateVaultWarningSession = useRef<string | null>(null);
   const privateVaultWarning = !!encryptionKey && privateVaultSupported
@@ -12408,6 +12564,7 @@ function AppContent() {
   // Never in child mode: it names the guardian's backup rails and edits the guardian's relay list.
   const privateVaultBanner = !isPairedChild && childModeNow === 'off' && encryptionKey ? <PrivateVaultStatus key={privateVaultSession}
     onRotate={privateVaultSupported && !activeDependant && supportsPrivateVaultRotationLock() ? rotatePrivateBackup : undefined}
+    canRotate={purpose => purpose !== vaultPurpose('credentials') || credentialsUseLegacy}
     onDisableRelay={disableVaultRelay}
     canDisableRelay={url => relayListWithDisabled(preferences, url) !== null}
     health={privateVaultSupported ? privateVaultStatusHealth : { phase: 'unsupported', datasets: {} }}
@@ -13126,7 +13283,7 @@ function AppContent() {
   });
   if (page === 'settings-security') {
     return renderSettingsPage('settings-security', 'Security & Backup', (
-      <SecuritySettings
+      <><SecuritySettings
         identity={identity}
         securityTier={securityTier}
         onSetSecurityTier={setSecurityTier}
@@ -13150,6 +13307,18 @@ function AppContent() {
         onConsumeFocus={() => setPendingSecurityFocus(null)}
         onMarkBackedUp={handleMarkBackedUp}
       />
+      {!isPairedChild && !activeDependant && childModeNow === 'off' && encryptionKey && <CredentialBackupSettings key={privateVaultSession}
+        mode={credentialBackupMode}
+        canCreate={privateVaultSupported && (preferences.signingMode !== 'bunker' || bunkerRouter !== null)}
+        canRestore={privateVaultSupported}
+        canRotate={privateVaultSupported && supportsPrivateVaultRotationLock()}
+        usesHeartwood={preferences.signingMode === 'bunker'}
+        sourceReady={credentialBackupSourceReady}
+        onCreateWords={async () => await credentialBackupSession() ? generateCredentialBackupWords() : null}
+        onEnrol={configureCredentialBackup}
+        onChangeWords={changeCredentialBackupWords}
+        onUseLegacy={enableLegacyCredentialBackup}
+      />}</>
     ), privateVaultBanner);
   }
 

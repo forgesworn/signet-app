@@ -3,7 +3,7 @@ import { vaultPurpose, vaultContentHash } from 'signet-protocol/experimental';
 import type { VaultDataset } from 'signet-protocol/experimental';
 import type { DecryptingSigningBackend } from '../lib/signing-backend';
 import { syncPrivateVaultDataset } from '../lib/private-vault-sync';
-import type { PrivateVaultDatasetAdapter, PrivateVaultSyncResult } from '../lib/private-vault-sync';
+import type { PrivateVaultSyncOptions, PrivateVaultSyncResult } from '../lib/private-vault-sync';
 import { isVaultApprovalError } from '../lib/vault-approval';
 
 export interface PrivateVaultHealth {
@@ -26,7 +26,7 @@ export interface PrivateVaultHealth {
    */
   stopped?: 'listing' | 'contacts-import';
 }
-export interface PrivateVaultJob { adapter: PrivateVaultDatasetAdapter; resolve(rotation: number): Promise<DecryptingSigningBackend> }
+export type PrivateVaultJob = Pick<PrivateVaultSyncOptions, 'adapter' | 'resolve' | 'protectedCredentialsOnly'>;
 
 /**
  * Wrap a job so any signer refusal from its resolution or from the backend it
@@ -45,7 +45,7 @@ function observeRefusals(job: PrivateVaultJob, note: (err: unknown) => void): Pr
       };
     },
   });
-  return { adapter: job.adapter, resolve: async rotation => {
+  return { ...job, resolve: async rotation => {
     try { return watch(await job.resolve(rotation)); }
     catch (err) { note(err); throw err; }
   } };
@@ -86,7 +86,7 @@ export function usePrivateVaults(options: {
   supported: boolean;
   ready: boolean;
   migrationReady?: boolean;
-  changeToken: string;
+  changeToken: string | symbol;
   /** Bump to re-run once after `needsApproval` (the user is at the device). */
   approveToken?: number;
   /**
@@ -206,7 +206,7 @@ export function usePrivateVaults(options: {
             want(kind === 'full' ? 'change' : kind);
             break;
           }
-          const result = await syncPrivateVaultDataset({ adapter: job.adapter, resolve: job.resolve,
+          const result = await syncPrivateVaultDataset({ ...job,
             ownerPubkey: options.ownerPubkey!, encryptionKey: options.encryptionKey!,
             relays: opts.current.relays, allowInitialPublish: opts.current.migrationReady, isCurrent: valid, now: Math.floor(Date.now() / 1000) });
           if (!valid()) return;

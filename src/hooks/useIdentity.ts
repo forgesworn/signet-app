@@ -2,6 +2,7 @@ import { isNaturalPersonActive, REAL_IDENTITY_DORMANT_PRIMARY_COPY } from '../li
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SignetIdentity, ExtraPersona, ExtraPersonaTombstone, RemotePersonasPatch } from '../types';
 import * as db from '../lib/db';
+import { requireCredentialBackupChoice } from '../lib/credential-backup-state';
 import { createNewIdentity, importFromMnemonic, importFromNsec, importFromLiteMnemonic, deriveExtraPersona } from '../lib/signet';
 import type { ExtraPersonaDeviceDerive } from '../lib/heartwood-dependant-create';
 import type { RestoredProfile } from '../lib/profile-restore';
@@ -158,6 +159,7 @@ export function useIdentity(
     const identity = importFromMnemonic(mnemonic, displayName, primaryKeypair, isChild, guardianPubkey);
     const key = overrideEncryptionKey || encryptionKey;
     if (!key) throw new Error('Encryption key required');
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -257,6 +259,7 @@ export function useIdentity(
       // NP intentionally NOT seeded — see comment above.
     }
 
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -336,6 +339,7 @@ export function useIdentity(
       }
     }
 
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -351,6 +355,7 @@ export function useIdentity(
     const identity = importFromLiteMnemonic(mnemonic, liteIdentityName, displayName);
     const key = overrideEncryptionKey || encryptionKey;
     if (!key) throw new Error('Encryption key required');
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();

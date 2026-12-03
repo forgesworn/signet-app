@@ -3,6 +3,11 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.34.0
+
+- Protected credential backup is available as a preview in Settings → Security & Backup. Save its separate 24 words and the backup relay addresses so you can restore on another device. Once set up, Signet backs up credential changes while unlocked, even when Heartwood is offline.
+- After restoring your identity, choose how to restore credentials in Security & Backup. Update your other devices and restore with the protected backup words there. Relays may still hold older encrypted backups.
+
 ## 0.33.0
 
 - When your Heartwood refuses this phone (its pairing was removed, or the Heartwood is full), My Signet now says so instead of "Signer unavailable", and no longer searches other relays for it. Pairing screens say why a connection code was refused instead of "Connection failed"

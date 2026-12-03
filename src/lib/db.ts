@@ -1894,6 +1894,12 @@ export async function getAllCredentials(encryptionKey?: string): Promise<StoredC
   return Promise.all(records.map(r => decryptCredentialRecord(r, encryptionKey)));
 }
 
+export async function loadCredentialRestoreSource(encryptionKey: string) {
+  const records: StoredCredential[] = await (await getDB()).getAll('credentials');
+  return { expectedRows: JSON.stringify(records),
+    credentials: await Promise.all(records.map(record => decryptCredentialRecord(record, encryptionKey))) };
+}
+
 /**
  * M2 (2026-07-02 audit): `encryptionKey` is required — the credential
  * body carries the credential payload and `merkleLeaves`, which must
@@ -1901,13 +1907,18 @@ export async function getAllCredentials(encryptionKey?: string): Promise<StoredC
  * applied to the sibling store.
  */
 export async function saveCredential(credential: StoredCredential, encryptionKey?: string): Promise<void> {
+  const record = await encryptCredentialRecord(credential, encryptionKey);
+  const db = await getDB();
+  await db.put('credentials', record);
+}
+
+export async function encryptCredentialRecord(credential: StoredCredential, encryptionKey?: string) {
   if (!encryptionKey) {
     throw new Error('Encryption key required to save a credential');
   }
-  const db = await getDB();
   const { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, ...sensitive } = credential;
   const encryptedData = await encryptSecret(JSON.stringify(sensitive), encryptionKey);
-  await db.put('credentials', { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, encrypted: true, encryptedData });
+  return { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, encrypted: true, encryptedData };
 }
 
 async function decryptCredentialRecord(record: StoredCredential, encryptionKey?: string): Promise<StoredCredential> {
