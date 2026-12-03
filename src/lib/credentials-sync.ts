@@ -92,6 +92,7 @@ export async function fetchCredentialsSync(
    * signing device — which post-migration is a 0.4–2 s NIP-46 call.
    */
   cache?: SyncDecryptCache,
+  readPolicy?: 'complete',
 ): Promise<{ credentials: StoredCredential[]; createdAt: number; eventId: string; reachableRelays: number } | null | 'unreachable'> {
   const targets = (typeof relayUrls === 'string' ? [relayUrls] : relayUrls).filter(isValidRelayUrl);
   if (targets.length === 0) return 'unreachable';
@@ -105,7 +106,7 @@ export async function fetchCredentialsSync(
     authorPubkey,
   );
 
-  if (reachableRelays === 0) return 'unreachable';
+  if (reachableRelays === 0 || (readPolicy === 'complete' && reachableRelays !== new Set(targets).size)) return 'unreachable';
   if (!latest) return null;
   if (sinceCreatedAt !== undefined && latest.created_at <= sinceCreatedAt) return null;
 
@@ -116,9 +117,10 @@ export async function fetchCredentialsSync(
       () => openVaultPayloadOrThrow(latest.content, backend, authorPubkey),
     );
     const credentials = parsePayload(plaintext);
-    if (!credentials) return null;
+    if (!credentials) throw new Error('Invalid legacy credential payload');
     return { credentials, createdAt: latest.created_at, eventId: latest.id, reachableRelays };
   } catch {
+    if (readPolicy === 'complete') throw new Error('The older credential backup could not be opened.');
     return null;
   }
 }

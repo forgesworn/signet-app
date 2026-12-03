@@ -1,6 +1,7 @@
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { getDb } from './db';
+import type { encryptCredentialRecord } from './db';
 import { encryptSecret, encryptSecretAhead, encryptsAhead, decryptSecret } from './crypto-store';
 import { privateVaultQueue } from './private-vault-queue';
 import type { PreparedVaultSnapshot } from './private-vault';
@@ -12,12 +13,19 @@ export interface VaultBackupState {
 interface StateRow { id: string; generation: number; encrypted: string }
 const HEX = /^[0-9a-f]{64}$/;
 
+export interface CredentialRestoreWrites {
+  expectedRows: string;
+  rows: ReadonlyArray<Awaited<ReturnType<typeof encryptCredentialRecord>>>;
+}
+
 /** Optional for callers that keep a decoded copy keyed by ciphertext. */
 export interface PrivateStateCodec<T> {
   /** Read the stored ciphertext; defaults to decrypt + JSON.parse. */
   decode?(encrypted: string): Promise<T>;
   /** The ciphertext just committed and the value it holds. */
   committed?(encrypted: string, value: T): void;
+  /** Apply verified restore records with the protected backup choice. */
+  credentialRestore?: CredentialRestoreWrites;
 }
 
 /** Crypto happens outside IDB transactions. Generation compare-and-swap protects
@@ -31,23 +39,36 @@ export async function updateEncryptedPrivateState<T>(id: string, key: string, ch
     const value = await change(previous);
     if (previous !== undefined && value === previous) return value;
     const encrypted = await (encryptsAhead(key) ? encryptSecretAhead : encryptSecret)(JSON.stringify(value), key);
-    const tx = db.transaction('privateVaultState', 'readwrite');
-    if (id.startsWith('contact-invites:') && await tx.store.get(`independence:closed:${id.slice('contact-invites:'.length)}`)) {
+    const restore = codec?.credentialRestore;
+    const tx = db.transaction(restore ? ['privateVaultState', 'credentials'] : ['privateVaultState'], 'readwrite');
+    const stateStore = tx.objectStore('privateVaultState');
+    if (id.startsWith('contact-invites:') && await stateStore.get(`independence:closed:${id.slice('contact-invites:'.length)}`)) {
       tx.abort(); await tx.done.catch(() => {});
       throw new Error('This contact directory was transferred');
     }
-    const current: StateRow | undefined = await tx.store.get(id);
+    const current: StateRow | undefined = await stateStore.get(id);
     if (current?.generation !== old?.generation) {
       await tx.done;
       continue;
     }
     const generation = (old?.generation ?? 0) + 1;
     if (!Number.isSafeInteger(generation)) { await tx.done; throw new Error('Vault storage generation overflow'); }
-    // Consent writes can invalidate while encryption or the IDB read is pending.
-    // This synchronous guard runs at the write boundary, inside the transaction.
-    try { beforeCommit?.(); } catch (error) { tx.abort(); await tx.done.catch(() => {}); throw error; }
-    await tx.store.put({ id, generation, encrypted });
-    await tx.done;
+    try {
+      const credentials = restore && tx.objectStore('credentials');
+      if (restore && credentials && JSON.stringify(await credentials.getAll()) !== restore.expectedRows) {
+        throw new Error('Credentials changed during restore. Try again.');
+      }
+      // A lock or account switch can invalidate the write while encryption or IDB reads are pending.
+      beforeCommit?.();
+      await Promise.all([stateStore.put({ id, generation, encrypted }),
+        ...(restore && credentials ? restore.rows.map(row => credentials.put(row)) : [])]);
+      await tx.done;
+    } catch (error) {
+      // A failed IDB request can already have aborted the transaction.
+      try { tx.abort(); } catch { /* Already closed. */ }
+      await tx.done.catch(() => {});
+      throw error;
+    }
     codec?.committed?.(encrypted, value);
     return value;
   }
