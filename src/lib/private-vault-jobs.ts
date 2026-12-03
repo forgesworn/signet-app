@@ -20,6 +20,7 @@ export function hasLocalVaultTree(identity: SignetIdentity | null): boolean {
 }
 
 type VaultJobIdentity = { identity: SignetIdentity; encryptionKey: string; isCurrent(): boolean };
+type LegacyVaultJobOptions = VaultJobIdentity & { deviceHeldKeys: boolean; bunker: BunkerSigningBackend | null };
 
 const keys = (value: { naturalPerson: { publicKey: string }; persona: { publicKey: string }; extraPersonas?: { publicKey: string }[] }) =>
   [value.naturalPerson.publicKey, value.persona.publicKey, ...(value.extraPersonas ?? []).map(p => p.publicKey)];
@@ -39,11 +40,7 @@ export function protectedCredentialVaultJob(args: VaultJobIdentity): PrivateVaul
     resolve: async () => { throw new Error('Protected credential sync cannot resolve older backup keys'); } };
 }
 
-export async function privateVaultJobs(args: VaultJobIdentity & {
-  deviceHeldKeys: boolean; bunker: BunkerSigningBackend | null;
-  /** A merged independence closure removed this dependant from the device (see profilesVaultAdapter). */
-  onDependantClosed?: (dependantId: string) => void;
-}): Promise<PrivateVaultJob[]> {
+async function legacyVaultJobContext(args: LegacyVaultJobOptions) {
   const { identity, encryptionKey, deviceHeldKeys, isCurrent } = args;
   if (!deviceHeldKeys && !hasLocalVaultTree(identity)) throw new Error('Recovery-derived vault keys are unavailable');
   const ownerPubkey = identity.naturalPerson.publicKey;
@@ -59,6 +56,20 @@ export async function privateVaultJobs(args: VaultJobIdentity & {
     }
     return Promise.resolve(localVaultBackend(identity.mnemonic, dataset, rotation));
   };
+  return { ownerPubkey, dependants, resolve };
+}
+
+export async function legacyCredentialVaultJob(args: LegacyVaultJobOptions): Promise<PrivateVaultJob> {
+  const { resolve } = await legacyVaultJobContext(args);
+  return { adapter: credentialsAdapter(args), resolve: rotation => resolve('credentials', rotation) };
+}
+
+export async function privateVaultJobs(args: LegacyVaultJobOptions & {
+  /** A merged independence closure removed this dependant from the device (see profilesVaultAdapter). */
+  onDependantClosed?: (dependantId: string) => void;
+}): Promise<PrivateVaultJob[]> {
+  const { identity, encryptionKey, deviceHeldKeys, isCurrent } = args;
+  const { ownerPubkey, dependants, resolve } = await legacyVaultJobContext(args);
   const adapters: PrivateVaultDatasetAdapter[] = [profilesVaultAdapter({ identityId: identity.id, ownerPubkey,
     encryptionKey, mnemonic: deviceHeldKeys ? null : identity.mnemonic, deviceHeldKeys, isCurrent,
     onDependantClosed: args.onDependantClosed }),

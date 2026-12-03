@@ -71,7 +71,7 @@ import { relayListWithDisabled } from './lib/relay-disable';
 import { toWire as profilesChangeWire } from './lib/personas-sync';
 import { toSyncWire as dependantChangeWire } from './lib/dependants-sync';
 import { usePrivateVaults, legacyVaultWriteAllowed, type PrivateVaultHealth } from './hooks/usePrivateVaults';
-import { hasLocalVaultTree, privateVaultJobs, protectedCredentialVaultJob } from './lib/private-vault-jobs';
+import { hasLocalVaultTree, legacyCredentialVaultJob, privateVaultJobs, protectedCredentialVaultJob } from './lib/private-vault-jobs';
 import { buildIndependenceTransfer, independenceSourceRevision, independenceTransferProblem, publishIndependenceMirror } from './lib/independence-transfer';
 import { closeIndependenceSource, independenceDraftWords, listIndependenceArchives, newIndependenceDeviceId, readIndependenceSource } from './lib/independence-store';
 import type { IndependenceArchive } from './lib/independence-store';
@@ -7915,10 +7915,8 @@ function AppContent() {
   const credentialBackupSyncArgs = async ({ owner, key, isCurrent, identityId }: NonNullable<Awaited<ReturnType<typeof credentialBackupSession>>>) => {
     const fresh = await loadIdentityDecrypted(identityId, key);
     if (!fresh || !isCurrent()) throw new Error('Unlock Signet and try again.');
-    const jobs = await privateVaultJobs({ identity: fresh, encryptionKey: key, deviceHeldKeys: preferences.signingMode === 'bunker',
+    const job = await legacyCredentialVaultJob({ identity: fresh, encryptionKey: key, deviceHeldKeys: preferences.signingMode === 'bunker',
       bunker: bunkerBackend, isCurrent });
-    const job = jobs.find(j => j.adapter.dataset === 'credentials');
-    if (!job) throw new Error('Credential backups are unavailable on this device.');
     return { ...job, ownerPubkey: owner, encryptionKey: key, isCurrent, relays: syncRelays, now: Math.floor(Date.now() / 1000) };
   };
   const resyncCredentialBackup = async (isCurrent: () => boolean) => {
