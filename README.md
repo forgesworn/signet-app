@@ -2,6 +2,8 @@
 
 Identity verification app for the Signet protocol. Verify your identity, then share proofs with sites and services while choosing which information to disclose.
 
+**Needs:** A browser, or Android via Capacitor. Nostr relays (wss:// in production); keys stay on the device. No money; the web build is static, so no server of its own.
+
 Built on [Nostr](https://nostr.com/) using the [Signet Protocol](https://github.com/forgesworn/signet).
 
 ## What it does
