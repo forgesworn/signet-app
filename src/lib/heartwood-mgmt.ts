@@ -32,6 +32,7 @@ import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { v2 as nip44 } from 'nostr-tools/nip44';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { publishEvent, subscribeEvents } from './relay-service';
+import { labelFits, LABEL_TOO_LONG_MESSAGE } from './heartwood-label';
 import type { ClientApproval, DeviceClientSlot, DeviceNetworkConfig, DeviceStatus, SlotPolicyUpdate } from './heartwood-mgmt-types';
 
 export type { DeviceClientSlot, DeviceNetworkConfig, DeviceStatus, SlotPolicyUpdate } from './heartwood-mgmt-types';
@@ -410,6 +411,10 @@ export async function getStatus(c: HeartwoodMgmtClient, opts?: { timeoutMs?: num
   const status: DeviceStatus = { capabilities, masterNpubHex, truncated };
   if (typeof r.version === 'string') status.version = r.version;
   if (typeof r.slots === 'number' && Number.isFinite(r.slots)) status.slots = r.slots;
+  // The per-identity pairing cap; absent on firmware that predates it (16 then, see `maxConnectSlots`).
+  if (typeof r.max_client_slots === 'number' && Number.isInteger(r.max_client_slots) && r.max_client_slots > 0 && r.max_client_slots <= 255) {
+    status.maxClientSlots = r.max_client_slots;
+  }
   if (Array.isArray(r.relays_live)) {
     const live = r.relays_live.filter((x): x is string => typeof x === 'string');
     if (live.length > 0) status.relaysLive = live;
@@ -525,28 +530,54 @@ export function parseDeviceClientSlot(row: unknown): DeviceClientSlot | undefine
   };
 }
 
+/** Most requests one `list_clients` walk may make. The firmware has at most
+ *  32 slots and a page holds at least one, so a longer walk is a device that
+ *  is not making progress. */
+export const LIST_CLIENTS_MAX_REQUESTS = 32;
+
 /** `list_clients` → `{ clients: [...] }`, snake_case → camelCase, malformed
  *  rows dropped. `targetHex` lists another master's slots on the device.
  *  `strict`: a reply that can't be fully read (no list, or a row that doesn't
- *  parse) throws instead, for callers that must not read a gap as "absent". */
+ *  parse) throws instead, for callers that must not read a gap as "absent".
+ *
+ *  Paged: the device answers `{ clients, next }` for `{ from }`, filling a page
+ *  up to its reply limit, and this follows `next` until it is null, so a long
+ *  table never has to fit one reply. Older firmware ignores `from` and answers
+ *  the whole table with no `next` key: that reply is complete. A walk is not a
+ *  snapshot (a slot added below the cursor is missed), so callers that act on
+ *  the list hold the operator lock across it, as they always have. Any error
+ *  part way, strict or not, throws: a partial list is never returned as whole. */
 export async function listClients(
   c: HeartwoodMgmtClient,
   opts?: { targetHex?: string; strict?: boolean },
 ): Promise<DeviceClientSlot[]> {
-  const r = opts?.targetHex
-    ? await c.request('list_clients', {}, { targetHex: opts.targetHex })
-    : await c.request('list_clients');
-  if (!Array.isArray(r.clients)) {
-    if (opts?.strict) throw new Error('list_clients reply had no client list');
-    return [];
-  }
   const out: DeviceClientSlot[] = [];
-  for (const row of r.clients) {
-    const slot = parseDeviceClientSlot(row);
-    if (slot) out.push(slot);
-    else if (opts?.strict) throw new Error('list_clients reply had a row this phone could not read');
+  let from = 0;
+  for (let requests = 1; requests <= LIST_CLIENTS_MAX_REQUESTS; requests++) {
+    const r = opts?.targetHex
+      ? await c.request('list_clients', { from }, { targetHex: opts.targetHex })
+      : await c.request('list_clients', { from });
+    if (!Array.isArray(r.clients)) {
+      // The first page of a non-strict read keeps its old meaning (nothing listed);
+      // a later page, or a reply that still names a next page, is a broken walk.
+      if (opts?.strict || requests > 1 || (r.next !== undefined && r.next !== null)) {
+        throw new Error('list_clients reply had no client list');
+      }
+      return [];
+    }
+    for (const row of r.clients) {
+      const slot = parseDeviceClientSlot(row);
+      if (slot) out.push(slot);
+      else if (opts?.strict) throw new Error('list_clients reply had a row this phone could not read');
+    }
+    // No `next` key: older firmware (or an unpaged reply), the whole table.
+    if (r.next === undefined || r.next === null) return out;
+    if (typeof r.next !== 'number' || !Number.isInteger(r.next) || r.next <= from) {
+      throw new Error('list_clients reply did not move on to a later slot');
+    }
+    from = r.next;
   }
-  return out;
+  throw new Error('list_clients did not finish within its page limit');
 }
 
 export interface DeviceIdentity {
@@ -726,6 +757,7 @@ export async function nostrconnectV2(
   if (!Number.isInteger(req.createdAt) || req.createdAt <= 0) throw new Error('createdAt must be a unix timestamp');
   if (typeof req.relay !== 'string' || req.relay.length === 0) throw new Error('relay is required');
   if (typeof req.label !== 'string' || req.label.length === 0) throw new Error('label is required');
+  if (!labelFits(req.label)) throw new Error(LABEL_TOO_LONG_MESSAGE);
   if ((req.policy.boundIdentity ?? '').toLowerCase() !== identity) {
     throw new Error('policy.boundIdentity must equal identity');
   }
@@ -798,6 +830,7 @@ export async function createClientV2(
   const identity = (req.identity ?? '').toLowerCase();
   if (!HEX64.test(identity)) throw new Error('identity must be 64 hex chars');
   if (typeof req.label !== 'string' || req.label.length === 0) throw new Error('label is required');
+  if (!labelFits(req.label)) throw new Error(LABEL_TOO_LONG_MESSAGE);
   if ((req.policy.boundIdentity ?? '').toLowerCase() !== identity) {
     throw new Error('policy.boundIdentity must equal identity');
   }

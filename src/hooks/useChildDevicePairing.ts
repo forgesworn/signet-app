@@ -44,7 +44,7 @@ import { resolveAuditVisibility } from '../lib/audit-visibility';
 import { listChildRules, saveChildRule } from '../lib/db';
 import { rulesFromLegacyGrants } from '../lib/child-rules';
 import {
-  childDirectPersona, clientKeyInUse, isSameSlot, MAX_CONNECT_SLOTS, replyPersonas, revokeChildDeviceSlot, staticPairBlock,
+  childDirectPersona, clientKeyInUse, isSameSlot, maxConnectSlots, replyPersonas, revokeChildDeviceSlot, staticPairBlock,
   supersededSlots, unconfirmedMintSlots, verifyMintedSlot, type PairBlockReason,
 } from '../lib/child-device-pairing';
 import { withOperatorLock } from '../lib/operator-lock';
@@ -268,7 +268,7 @@ export function useChildDevicePairing(opts: UseChildDevicePairingOpts): UseChild
       let slots;
       try { slots = await listClients(o2.operator!); } catch { setState(gen, { phase: 'blocked', reason: 'offline' }); return; }
       if (genRef.current !== gen) return;
-      if (slots.length >= MAX_CONNECT_SLOTS) {
+      if (slots.length >= maxConnectSlots(o2.operatorStatus)) {
         setState(gen, { phase: 'blocked', reason: 'slots-full', labels: slots.map(sl => sl.label || `#${sl.slotIndex}`) });
         return;
       }

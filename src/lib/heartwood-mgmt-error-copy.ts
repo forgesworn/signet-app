@@ -15,6 +15,7 @@ export const MGMT_GENERIC_COPY = 'That did not work. Try again.';
 export const MGMT_NO_ANSWER_COPY = "Your Heartwood didn't answer. Check it's on and online, then try again.";
 export const MGMT_UNREACHABLE_COPY = "This phone couldn't reach your Heartwood's relays. Check this phone is online, then try again.";
 export const MGMT_LOW_MEMORY_COPY = 'Your Heartwood is short of memory. Wait a minute, then try again. If it keeps happening, unplug it and plug it back in.';
+export const MGMT_LABEL_TOO_LONG_COPY = 'That name is too long for your Heartwood. Use a shorter one and try again.';
 export const MGMT_CHANGED_COPY = 'Your Heartwood changed while this was being sent. Try again.';
 export const MGMT_LINK_CLOSED_COPY = "This phone's link to your Heartwood closed. Try again.";
 
@@ -65,6 +66,8 @@ export function heartwoodMgmtErrorCopy(e: unknown): string {
   const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
   const m = raw.toLowerCase();
   const text = e instanceof HeartwoodDeviceError ? cleanDeviceText(raw) : '';
+  // The device's own refusal, or this phone's check before sending (same words): at most 64 bytes.
+  if (/^label too long\b/.test(m)) return MGMT_LABEL_TOO_LONG_COPY;
   if (/low on memory|out of memory/.test(m)) return withDeviceText(MGMT_LOW_MEMORY_COPY, text);
   // A bare code (one word, no sentence) says nothing the copy does not.
   if (/stale_management_challenge|stale_client_slot/.test(m)) return withDeviceText(MGMT_CHANGED_COPY, /\s/.test(text) ? text : '');

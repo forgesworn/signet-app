@@ -23,9 +23,10 @@ import { handoffPolicy, findHeartwoodHolder, HandoffNoAnswerError, HANDOFF_NO_AN
 import { HeartwoodCopyError, heartwoodMgmtErrorCopy } from './heartwood-mgmt-error-copy';
 import { isNoSuchSlotError, isStaleClientSlotMessage } from './child-device-pairing';
 import { isValidRelayUrl } from './relay-url';
+import { clampLabelToBytes } from './heartwood-label';
 import type { HeartwoodSignInLinkRecord } from './db';
 
-/** Longest label this phone asks for. The firmware stores a label as given and sets no smaller limit that could be found. */
+/** Longest label this phone asks for, in characters of its own ASCII shape; the firmware's own limit is 64 UTF-8 bytes (`HEARTWOOD_LABEL_MAX_BYTES`). */
 export const SIGN_IN_LINK_LABEL_MAX = 48;
 const LABEL_PREFIX = 'mysignet:';
 const SUFFIX_LEN = 8;
@@ -154,7 +155,8 @@ export function signInLinkLabel(origin: string, suffix: () => string = randomSuf
   let host = '';
   try { host = new URL(origin).hostname; } catch { /* no usable host */ }
   const room = SIGN_IN_LINK_LABEL_MAX - LABEL_PREFIX.length - 1 - SUFFIX_LEN;
-  const clean = host.replace(/[^\p{L}\p{N}.-]/gu, '').slice(0, room) || 'site';
+  // A host is punycode (ASCII) in practice; the byte clamp keeps the whole label inside the device's 64 bytes if it ever is not.
+  const clean = clampLabelToBytes(host.replace(/[^\p{L}\p{N}.-]/gu, '').slice(0, room), room) || 'site';
   const tail = suffix().toLowerCase().replace(/[^0-9a-f]/g, '').padEnd(SUFFIX_LEN, '0').slice(0, SUFFIX_LEN);
   return `${LABEL_PREFIX}${clean}:${tail}`;
 }

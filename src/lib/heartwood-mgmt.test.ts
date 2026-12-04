@@ -40,8 +40,10 @@ import {
   mgmtRequestPayload,
   CAP_RESOLVE_APPROVAL,
   CAP_CLIENT_POLICY_FLAGS,
+  LIST_CLIENTS_MAX_REQUESTS,
 } from './heartwood-mgmt';
 import type { SlotPolicyUpdate } from './heartwood-mgmt-types';
+import { LABEL_TOO_LONG_MESSAGE } from './heartwood-label';
 
 // ─── Fake device + transport ────────────────────────────────────────────────
 
@@ -765,7 +767,7 @@ describe('listClients / parseDeviceClientSlot', () => {
     c3.start();
     const spy = vi.spyOn(c3, 'request').mockResolvedValue({ clients: [goodRow()] });
     expect(await listClients(c3, { targetHex: target, strict: true })).toHaveLength(1);
-    expect(spy).toHaveBeenCalledWith('list_clients', {}, { targetHex: target });
+    expect(spy).toHaveBeenCalledWith('list_clients', { from: 0 }, { targetHex: target });
     c3.stop();
   });
 
@@ -834,6 +836,237 @@ const policy: SlotPolicyUpdate = {
   petitionOnDeny: true,
   auditChildWrap: false,
 };
+
+describe('listClients paging', () => {
+  const row = (i: number) => ({ ...goodRow(), slot_index: i, secret_fingerprint: `fp-${i}` });
+  /** A device holding `total` slots that serves `perPage` of them from the asked slot, as the firmware does. */
+  const pagedDevice = (total: number, perPage: number, log: Array<Record<string, unknown>> = []) => makeFakeDevice({
+    handler: (req) => {
+      if (req.method !== 'list_clients') return undefined;
+      log.push(req.params);
+      const from = req.params.from as number;
+      const clients = Array.from({ length: Math.max(0, Math.min(perPage, total - from)) }, (_, k) => row(from + k));
+      const next = from + perPage < total ? from + perPage : null;
+      return { result: { clients, next } };
+    },
+  });
+
+  it('always asks for {from: 0} first, with no mutation challenge, and one page is the whole table', async () => {
+    const log: Array<Record<string, unknown>> = [];
+    const d = pagedDevice(3, 8, log);
+    const c = d.client();
+    c.start();
+    const out = await listClients(c);
+    expect(out.map(s => s.slotIndex)).toEqual([0, 1, 2]);
+    expect(log).toEqual([{ from: 0 }]);
+    expect(d.seen.map(r => r.method)).toEqual(['list_clients']);
+    c.stop();
+  });
+
+  it('follows next until it is null and concatenates the pages in order', async () => {
+    const log: Array<Record<string, unknown>> = [];
+    const d = pagedDevice(10, 4, log);
+    const c = d.client();
+    c.start();
+    const out = await listClients(c);
+    expect(out.map(s => s.slotIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(log).toEqual([{ from: 0 }, { from: 4 }, { from: 8 }]);
+    // Reads only: no management challenge was fetched for any page.
+    expect(d.seen.every(r => r.method === 'list_clients' && r.mutationChallenge === undefined)).toBe(true);
+    c.stop();
+  });
+
+  it('a page past a hole in the table (next skips slot numbers) is followed by index', async () => {
+    const log: Array<Record<string, unknown>> = [];
+    const d = makeFakeDevice({ handler: (req) => {
+      if (req.method !== 'list_clients') return undefined;
+      log.push(req.params);
+      return req.params.from === 0
+        ? { result: { clients: [row(0), row(1)], next: 7 } }
+        : { result: { clients: [row(7)], next: null } };
+    } });
+    const c = d.client();
+    c.start();
+    expect((await listClients(c)).map(s => s.slotIndex)).toEqual([0, 1, 7]);
+    expect(log).toEqual([{ from: 0 }, { from: 7 }]);
+    c.stop();
+  });
+
+  it('sends the paging cursor on the routed target as well', async () => {
+    const target = 'a'.repeat(64);
+    const c = makeFakeDevice().client();
+    c.start();
+    const spy = vi.spyOn(c, 'request')
+      .mockResolvedValueOnce({ clients: [row(0)], next: 1 })
+      .mockResolvedValueOnce({ clients: [row(1)], next: null });
+    expect(await listClients(c, { targetHex: target })).toHaveLength(2);
+    expect(spy.mock.calls).toEqual([
+      ['list_clients', { from: 0 }, { targetHex: target }],
+      ['list_clients', { from: 1 }, { targetHex: target }],
+    ]);
+    c.stop();
+  });
+
+  it('old firmware: it ignores from, answers the whole table with no next key, and that is complete', async () => {
+    const log: Array<Record<string, unknown>> = [];
+    const d = makeFakeDevice({ handler: (req) => {
+      if (req.method !== 'list_clients') return undefined;
+      log.push(req.params);
+      return { result: { clients: Array.from({ length: 12 }, (_, i) => row(i)) } };
+    } });
+    const c = d.client();
+    c.start();
+    expect(await listClients(c)).toHaveLength(12);
+    expect(await listClients(c, { strict: true })).toHaveLength(12);
+    expect(log).toEqual([{ from: 0 }, { from: 0 }]);
+    c.stop();
+  });
+
+  it('an empty table (clients [] with next null, or no next) is an empty list', async () => {
+    for (const result of [{ clients: [], next: null }, { clients: [] }]) {
+      const d = makeFakeDevice({ handler: () => ({ result }) });
+      const c = d.client();
+      c.start();
+      expect(await listClients(c)).toEqual([]);
+      expect(await listClients(c, { strict: true })).toEqual([]);
+      expect(d.seen.filter(r => r.method === 'list_clients')).toHaveLength(2);
+      c.stop();
+    }
+  });
+
+  it('an error on page 2 throws, strict or not, never returning page 1 as the list', async () => {
+    for (const strict of [false, true]) {
+      const d = makeFakeDevice({ handler: (req) => {
+        if (req.method !== 'list_clients') return undefined;
+        return req.params.from === 0
+          ? { result: { clients: [row(0), row(1)], next: 2 } }
+          : { error: 'device low on memory; state unchanged, retry shortly' };
+      } });
+      const c = d.client();
+      c.start();
+      await expect(listClients(c, { strict })).rejects.toThrow(/low on memory/);
+      expect(d.seen.filter(r => r.method === 'list_clients')).toHaveLength(2);
+      c.stop();
+    }
+  });
+
+  it('a later page with no client list throws even when not strict', async () => {
+    const d = makeFakeDevice({ handler: (req) => (req.method !== 'list_clients' ? undefined
+      : req.params.from === 0 ? { result: { clients: [row(0)], next: 1 } } : { result: {} }) });
+    const c = d.client();
+    c.start();
+    await expect(listClients(c)).rejects.toThrow(/no client list/);
+    c.stop();
+  });
+
+  it('a first page with no list but a next page named is a broken walk, not an empty table', async () => {
+    const d = makeFakeDevice({ handler: () => ({ result: { next: 3 } }) });
+    const c = d.client();
+    c.start();
+    await expect(listClients(c)).rejects.toThrow(/no client list/);
+    c.stop();
+  });
+
+  it('a timeout on a later page throws', async () => {
+    vi.useFakeTimers();
+    const d = makeFakeDevice({ handler: (req) => (req.method !== 'list_clients' ? undefined
+      : req.params.from === 0 ? { result: { clients: [row(0)], next: 1 } } : null) });
+    const c = d.client();
+    c.start();
+    const p = listClients(c);
+    const assertion = expect(p).rejects.toThrow(/timeout waiting for device \(list_clients\)/);
+    await vi.advanceTimersByTimeAsync(40_000);
+    await assertion;
+    c.stop();
+  });
+
+  it('next that does not move forward throws (equal, lower, not a number)', async () => {
+    for (const next of [0, -1, 1.5, '4', 'x', true]) {
+      const d = makeFakeDevice({ handler: () => ({ result: { clients: [row(0)], next } }) });
+      const c = d.client();
+      c.start();
+      await expect(listClients(c)).rejects.toThrow(/did not move on/);
+      expect(d.seen.filter(r => r.method === 'list_clients')).toHaveLength(1);
+      c.stop();
+    }
+    // Equal to the from just sent, on a later page.
+    const d = makeFakeDevice({ handler: (req) => ({ result: { clients: [row(req.params.from as number)], next: 5 } }) });
+    const c = d.client();
+    c.start();
+    await expect(listClients(c)).rejects.toThrow(/did not move on/);
+    expect(d.seen.filter(r => r.method === 'list_clients').map(r => r.params)).toEqual([{ from: 0 }, { from: 5 }]);
+    c.stop();
+  });
+
+  it('stops at 32 requests: a device that keeps handing out a later next is cut off', async () => {
+    const d = makeFakeDevice({ handler: (req) => (req.method !== 'list_clients' ? undefined
+      : { result: { clients: [], next: (req.params.from as number) + 1 } }) });
+    const c = d.client();
+    c.start();
+    await expect(listClients(c)).rejects.toThrow(/page limit/);
+    expect(d.seen.filter(r => r.method === 'list_clients')).toHaveLength(LIST_CLIENTS_MAX_REQUESTS);
+    expect(LIST_CLIENTS_MAX_REQUESTS).toBe(32);
+    c.stop();
+  });
+
+  it('a full 32-page walk that ends on the 32nd request still succeeds', async () => {
+    const d = makeFakeDevice({ handler: (req) => {
+      if (req.method !== 'list_clients') return undefined;
+      const from = req.params.from as number;
+      return { result: { clients: [row(from)], next: from < 31 ? from + 1 : null } };
+    } });
+    const c = d.client();
+    c.start();
+    expect(await listClients(c)).toHaveLength(32);
+    c.stop();
+  });
+
+  it('strict still throws on an unreadable row on a later page, and non-strict drops it', async () => {
+    const handler = (req: Seen) => (req.method !== 'list_clients' ? undefined
+      : req.params.from === 0 ? { result: { clients: [row(0)], next: 1 } }
+        : { result: { clients: [{ ...row(1), slot_index: 'x' }, row(2)], next: null } });
+    const strict = makeFakeDevice({ handler });
+    const c1 = strict.client();
+    c1.start();
+    await expect(listClients(c1, { strict: true })).rejects.toThrow(/could not read/);
+    c1.stop();
+    const loose = makeFakeDevice({ handler });
+    const c2 = loose.client();
+    c2.start();
+    expect((await listClients(c2)).map(s => s.slotIndex)).toEqual([0, 2]);
+    c2.stop();
+  });
+});
+
+describe('max_client_slots and the label limit', () => {
+  it('getStatus reads max_client_slots, and leaves it absent on older firmware or a bad value', async () => {
+    for (const [wire, want] of [[32, 32], [undefined, undefined], [0, undefined], ['32', undefined], [2.5, undefined], [1000, undefined]] as const) {
+      const d = makeFakeDevice({ handler: (req) => (req.method === 'get_status'
+        ? { result: { master_npub_hex: 'ab'.repeat(32), capabilities: [], max_client_slots: wire } } : undefined) });
+      const c = d.client();
+      c.start();
+      expect((await getStatus(c)).maxClientSlots).toBe(want);
+      c.stop();
+    }
+  });
+
+  it('a label over 64 bytes is refused before anything is sent (create_client_v2 and nostrconnect_v2)', async () => {
+    const d = makeFakeDevice();
+    const c = d.client();
+    c.start();
+    const identity = 'a'.repeat(64);
+    const label = 'é'.repeat(33); // 66 bytes, 33 characters
+    await expect(createClientV2(c, { label, identity, policy: { ...policy, boundIdentity: identity } })).rejects.toThrow(LABEL_TOO_LONG_MESSAGE);
+    await expect(nostrconnectV2(c, {
+      clientPubkey: 'b'.repeat(64), secret: 's', createdAt: 1, relay: 'wss://r.example', identity, label, policy: { ...policy, boundIdentity: identity },
+    })).rejects.toThrow(LABEL_TOO_LONG_MESSAGE);
+    expect(d.seen).toHaveLength(0);
+    // 64 bytes exactly goes out.
+    await createClientV2(c, { label: 'é'.repeat(32), identity, policy: { ...policy, boundIdentity: identity } });
+    expect(d.seen.some(r => r.method === 'create_client_v2')).toBe(true);
+    c.stop();
+  });
+});
 
 describe('updateClientEscalate', () => {
   it('sends only escalate, so the device keeps every other field', async () => {
