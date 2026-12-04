@@ -163,6 +163,13 @@ describe('signInLinkLabel', () => {
     const label = signInLinkLabel(`https://${'a'.repeat(60)}.example`, () => '00000000');
     expect(label).toHaveLength(48);
   });
+  it('stays inside the device limit of 64 UTF-8 bytes whatever the origin', () => {
+    for (const origin of [`https://${'a'.repeat(200)}.example`, 'https://bücher.example', 'https://日本語.example', ORIGIN]) {
+      const label = signInLinkLabel(origin, () => '0123abcd');
+      expect(new TextEncoder().encode(label).length).toBeLessThanOrEqual(64);
+      expect(label.endsWith(':0123abcd')).toBe(true);
+    }
+  });
   it('lowercases the host, and falls back when there is no host', () => {
     expect(signInLinkLabel('https://Ex-Ample.COM', () => '00000000')).toBe('mysignet:ex-ample.com:00000000');
     expect(signInLinkLabel('not a url', () => '00000000')).toBe('mysignet:site:00000000');

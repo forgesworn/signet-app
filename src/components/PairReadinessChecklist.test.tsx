@@ -74,6 +74,18 @@ describe('PairReadinessChecklist', () => {
     expect(row('slots')).toHaveTextContent('Remove one in Sapwood.');
   });
 
+  it('takes the cap from the device when it reports one: 16 in use is fine under 32, 32 is full', async () => {
+    listClientsMock.mockResolvedValue(slots(16));
+    renderIt({ operatorStatus: { ...status(), maxClientSlots: 32 } });
+    await waitFor(() => expect(row('slots')).toHaveTextContent('16 of 32 in use'));
+    expect(row('slots')).toHaveAttribute('data-state', 'ok');
+    cleanup();
+    listClientsMock.mockResolvedValue(slots(32));
+    renderIt({ operatorStatus: { ...status(), maxClientSlots: 32 } });
+    await waitFor(() => expect(row('slots')).toHaveAttribute('data-state', 'fail'));
+    expect(row('slots')).toHaveTextContent('32 of 32 in use');
+  });
+
   it('flags a missing persona and offers the persona screen', () => {
     listClientsMock.mockResolvedValue(slots(1));
     const p = renderIt({ dependant: dep({ persona: { publicKey: '', privateKey: '', displayName: 'Sam' } as DependantIdentity['persona'] }) });

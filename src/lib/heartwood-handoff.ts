@@ -23,6 +23,7 @@ import {
 import type { DeviceClientSlot, SlotPolicyUpdate } from './heartwood-mgmt-types';
 import { clientKeyInUse, isNoSuchSlotError, isStaleClientSlotMessage } from './child-device-pairing';
 import { HeartwoodCopyError, MGMT_GENERIC_COPY, heartwoodMgmtErrorCopy, isDeviceAnswerOrUnreachable } from './heartwood-mgmt-error-copy';
+import { clampLabelToBytes } from './heartwood-label';
 import type { NostrConnectRequest } from './nip46';
 import type { HeartwoodHandoffRecord } from './db';
 
@@ -227,7 +228,8 @@ export async function mintHandoff(plan: HandoffPlan, params: {
   withLock?: <T>(client: object, task: () => Promise<T>) => Promise<T>;
 }): Promise<HandoffResult> {
   const { holder, relay, persona } = plan;
-  const label = `mysignet:${(params.request.appName || 'app').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'app'}`;
+  // The device refuses a label over 64 UTF-8 bytes; 40 letters of an app's own name can be well over.
+  const label = clampLabelToBytes(`mysignet:${(params.request.appName || 'app').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'app'}`);
   const lock = params.withLock ?? (<T,>(_c: object, task: () => Promise<T>) => task());
   const minted = await lock(holder.client, () => nostrconnectV2(holder.client, {
     clientPubkey: params.request.clientPubkey,

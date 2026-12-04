@@ -6,6 +6,7 @@ import {
   MGMT_CHANGED_COPY,
   MGMT_GENERIC_COPY,
   MGMT_LINK_CLOSED_COPY,
+  MGMT_LABEL_TOO_LONG_COPY,
   MGMT_LOW_MEMORY_COPY,
   MGMT_NO_ANSWER_COPY,
   MGMT_UNREACHABLE_COPY,
@@ -28,6 +29,14 @@ describe('heartwoodMgmtErrorCopy', () => {
     expect(heartwoodMgmtErrorCopy(e)).toBe(`${MGMT_LOW_MEMORY_COPY} Your Heartwood said: "device low on memory; state unchanged, retry shortly".`);
     // A plain Error carrying the same words has no device text to add.
     expect(heartwoodMgmtErrorCopy(new Error('out of memory'))).toBe(MGMT_LOW_MEMORY_COPY);
+  });
+
+  it("the device's label refusal reads as a name that is too long, and so does this phone's own check", () => {
+    for (const method of ['create_client', 'create_client_v2', 'update_client']) {
+      expect(heartwoodMgmtErrorCopy(new HeartwoodDeviceError('label too long: at most 64 bytes', method))).toBe(MGMT_LABEL_TOO_LONG_COPY);
+    }
+    expect(heartwoodMgmtErrorCopy(new Error('label too long: at most 64 bytes'))).toBe(MGMT_LABEL_TOO_LONG_COPY);
+    expect(MGMT_LABEL_TOO_LONG_COPY).not.toMatch(/bytes|label|_|:/);
   });
 
   it('a stale challenge or slot reads as the device having changed', () => {

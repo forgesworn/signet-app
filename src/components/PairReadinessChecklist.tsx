@@ -7,7 +7,7 @@
  *
  * Rules are reused, not copied: the operator-key, firmware and persona rows
  * come from `staticPairBlock` / `childDirectPersona`, the slot cap from
- * `MAX_CONNECT_SLOTS`. The one device round trip is a single `list_clients`
+ * `maxConnectSlots` (the device's own `max_client_slots`, 16 when it says nothing). The one device round trip is a single `list_clients`
  * when the card mounts (only if the operator client is up) — no polling, and a
  * failure reads "Couldn't check", never as a fault.
  */
@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 import type { DependantIdentity } from '../types';
 import type { DeviceStatus } from '../lib/heartwood-mgmt-types';
 import { listClients, type HeartwoodMgmtClient } from '../lib/heartwood-mgmt';
-import { childDirectPersona, MAX_CONNECT_SLOTS, staticPairBlock, usesChildDirectPairing } from '../lib/child-device-pairing';
+import { childDirectPersona, maxConnectSlots, staticPairBlock, usesChildDirectPairing } from '../lib/child-device-pairing';
 import { PAIR_READINESS_COPY as COPY } from '../lib/child-device-copy';
 
 export type ReadinessState = 'ok' | 'fail' | 'checking' | 'unknown';
@@ -76,8 +76,9 @@ export function PairReadinessChecklist(props: PairReadinessChecklistProps) {
   if (!operator) slotState = 'unknown';
   else if (slots.phase === 'failed') slotState = 'unknown';
   else if (slots.phase === 'ready') {
-    slotState = slots.used >= MAX_CONNECT_SLOTS ? 'fail' : 'ok';
-    slotDetail = COPY.slotsInUse(slots.used, MAX_CONNECT_SLOTS);
+    const cap = maxConnectSlots(operatorStatus);
+    slotState = slots.used >= cap ? 'fail' : 'ok';
+    slotDetail = COPY.slotsInUse(slots.used, cap);
   } else slotState = 'checking';
 
   const personaState: ReadinessState = childDirectPersona(dependant) ? 'ok' : 'fail';
