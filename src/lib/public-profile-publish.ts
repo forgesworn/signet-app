@@ -551,6 +551,11 @@ export interface RelayProfileChange {
   relay: string;
 }
 
+/** Shown when a profile write is refused because the current kind-0 could not be read reliably. */
+export const PROFILE_CHECK_FAILED_MESSAGE = "Couldn't check your current profile, so nothing was changed. Try again.";
+const PROFILE_CHECK_FAILED_PUBLISH_MESSAGE = "Couldn't check your current profile on the relays, so nothing was published. Try again.";
+const PROFILE_MISSING_PUBLISH_MESSAGE = "Your published profile wasn't found on the relays we checked, so nothing was published. Try again, or turn your public profile off and on to publish afresh.";
+
 /**
  * Sign + publish a kind-0 event for this persona. `created_at` follows the
  * §5.1.1 monotonicity formula to clear relay timestamp checks even when the
@@ -578,8 +583,10 @@ export async function publishPublicProfile(
    * itself (multi-relay, author-pinned, signature-verified) and three-way
    * merges onto the newer of that and the stored base — see
    * `mergeKindZeroContent`. With no stored base the fetched kind-0 serves as
-   * both comparison and content base; with no usable fetched kind-0 either, it
-   * is the plain card build.
+   * both comparison and content base; with no profile on the relays (absence
+   * confirmed) it is the plain card build. A lookup that cannot tell (it threw,
+   * was unreachable, or absence is not confirmed) refuses: `ok: false`, nothing
+   * signed or published.
    */
   merge?: PublishMergeInput,
 ): Promise<PublishResult> {
@@ -593,17 +600,34 @@ export async function publishPublicProfile(
   let tags: string[][] = [];
   let merged = false;
   const storedBase = merge?.storedBase;
-  // Look the relay's CURRENT kind-0 up (best-effort; unreachable or nothing
-  // found both read as "no fetched profile").
+  // Look the relay's CURRENT kind-0 up. This is a read-modify-write of a
+  // replaceable event, so an unknown must never publish: a lookup that threw,
+  // came back unreachable or could not confirm absence (one empty answer, a
+  // timeout, an error) would otherwise build from the card alone or a stale
+  // stored base and erase fields another client set.
   let fetchedEvent: { content: string; tags: string[][]; created_at: number } | null = null;
   let fetchedProfile: ExistingProfile | null = null;
+  let fetched: Awaited<ReturnType<typeof fetchExistingProfile>>;
   try {
-    const fetched = await fetchExistingProfile(
+    fetched = await fetchExistingProfile(
       backend.activePublicKeyHex,
       [relayUrl, ...(merge?.lookupRelays ?? [])],
+      undefined,
+      { confirmAbsence: true },
     );
-    if (fetched && fetched !== 'unreachable') { fetchedEvent = fetched.event; fetchedProfile = fetched; }
-  } catch { /* publish from what we have */ }
+  } catch {
+    fetched = 'unreachable';
+  }
+  if (fetched === 'unreachable') {
+    return { ok: false, eventId: '', relayUrl, createdAt: 0, message: PROFILE_CHECK_FAILED_PUBLISH_MESSAGE };
+  }
+  if (fetched) { fetchedEvent = fetched.event; fetchedProfile = fetched; }
+  // This persona has published before, no base survives on this device, and the
+  // relays now say nothing is there. Rebuilding from the card would be a guess
+  // about a profile that has gone missing, so stop and let the user retry.
+  if (!storedBase && !fetched && state?.lastEventId) {
+    return { ok: false, eventId: '', relayUrl, createdAt: 0, message: PROFILE_MISSING_PUBLISH_MESSAGE };
+  }
 
   // Comparison base = the stored base; with none, the fetched kind-0 stands in
   // (so fields where the card equals the relay keep their raw value, and the

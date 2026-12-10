@@ -13359,19 +13359,21 @@ function AppContent() {
           onGoToProfessional={() => navigateTo('settings-professional')}
           onSaveProName={async (name) => {
             if (!identity || !encryptionKey || !effectiveProBackend) return;
+            const publishedThroughSignet = identity.professionalPersona?.publicProfile?.enabled === true;
+            if (proPersonaPubkey && !publishedThroughSignet) {
+              // Not published through Signet: name only, no card fields, and
+              // neither the stored base nor the publication state is touched.
+              // Done BEFORE the saved name changes: when the current profile
+              // cannot be checked it refuses, and nothing has been changed.
+              await publishProNameOnly(proPersonaPubkey, name, effectiveProBackend, syncRelays.read, preferences.relayUrl ?? DEFAULT_RELAY_URL);
+            }
             await updateDisplayName('professional-persona', name);
-            if (proPersonaPubkey) {
-              if (identity.professionalPersona?.publicProfile?.enabled === true) {
-                // Published through Signet: the lossless path (three-way merge,
-                // base updated). The name override is needed because `identity`
-                // in this closure predates the save.
-                const r = await publishPersonaProfile('professional-persona', undefined, { displayNameOverride: name });
-                if (!r.ok) throw new Error(r.message || 'Could not publish the name.');
-              } else {
-                // Not published through Signet: name only, no card fields, and
-                // neither the stored base nor the publication state is touched.
-                await publishProNameOnly(proPersonaPubkey, name, effectiveProBackend, syncRelays.read, preferences.relayUrl ?? DEFAULT_RELAY_URL);
-              }
+            if (proPersonaPubkey && publishedThroughSignet) {
+              // Published through Signet: the lossless path (three-way merge,
+              // base updated). The name override is needed because `identity`
+              // in this closure predates the save.
+              const r = await publishPersonaProfile('professional-persona', undefined, { displayNameOverride: name });
+              if (!r.ok) throw new Error(r.message || 'Could not publish the name.');
             }
           }}
         />

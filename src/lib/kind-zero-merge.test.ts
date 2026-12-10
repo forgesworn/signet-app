@@ -5,9 +5,9 @@ vi.mock('./relay-service', () => ({
   fetchEvents: vi.fn().mockResolvedValue([]),
   getRelayUrl: vi.fn(() => 'wss://relay.trotters.cc'),
 }));
-const existingMock = vi.hoisted(() => ({ result: null as unknown }));
+const existingMock = vi.hoisted(() => ({ result: null as unknown, throws: false }));
 vi.mock('./existing-profile', () => ({
-  fetchExistingProfile: vi.fn(async () => existingMock.result),
+  fetchExistingProfile: vi.fn(async () => { if (existingMock.throws) throw new Error('relay exploded'); return existingMock.result; }),
 }));
 
 import { publishEvent } from './relay-service';
@@ -281,12 +281,13 @@ describe('publishPublicProfile — lossless publish', () => {
   beforeEach(() => {
     signed = [];
     existingMock.result = null;
+    existingMock.throws = false;
     vi.mocked(fetchExistingProfile).mockClear();
     vi.mocked(publishEvent).mockClear();
   });
 
   it('no stored base and nothing usable on the relay: today\'s plain build, empty tags', async () => {
-    for (const looked of [null, 'unreachable', { event: { id: 'f'.repeat(64), created_at: 9, content: '{}', tags: [['t', 'x']] } }, { event: { id: 'f'.repeat(64), created_at: 9, content: '[1]', tags: [] } }]) {
+    for (const looked of [null, { event: { id: 'f'.repeat(64), created_at: 9, content: '{}', tags: [['t', 'x']] } }, { event: { id: 'f'.repeat(64), created_at: 9, content: '[1]', tags: [] } }]) {
       existingMock.result = looked;
       signed = [];
       const config = cfg({ about: 'plain' });
@@ -313,8 +314,8 @@ describe('publishPublicProfile — lossless publish', () => {
     expect(res.merged).toBe(true);
   });
 
-  it('merges onto the stored base when the lookup finds nothing or is unreachable', async () => {
-    for (const looked of [null, 'unreachable']) {
+  it('merges onto the stored base when the lookup confirms nothing is on the relays', async () => {
+    for (const looked of [null]) {
       existingMock.result = looked;
       signed = [];
       await publishPublicProfile(matchedCard({ website: 'https://new.example' }), undefined, 'Alice', backend(), 'wss://r.example', undefined, { storedBase: stored });
@@ -336,7 +337,57 @@ describe('publishPublicProfile — lossless publish', () => {
     // Strictly newer than what it merged onto, even though now() could not be.
     expect(signed[0].created_at).toBeGreaterThan(5000);
     expect(res.tags).toEqual(signed[0].tags);
-    expect(fetchExistingProfile).toHaveBeenCalledWith('c'.repeat(64), ['wss://r.example', 'wss://x.example']);
+    expect(fetchExistingProfile).toHaveBeenCalledWith('c'.repeat(64), ['wss://r.example', 'wss://x.example'], undefined, { confirmAbsence: true });
+  });
+
+  describe('a lookup that cannot tell never signs or publishes', () => {
+    const REFUSED = "Couldn't check your current profile on the relays, so nothing was published. Try again.";
+    const cases: Array<[string, (() => void) | undefined]> = [
+      ['unreachable / unknown (one empty answer, a timeout or an error)', () => { existingMock.result = 'unreachable'; }],
+      ['throws', () => { existingMock.throws = true; }],
+    ];
+    for (const withBase of [false, true]) {
+      for (const [label, arrange] of cases) {
+        it(`${label}, ${withBase ? 'with' : 'without'} a stored base`, async () => {
+          arrange?.();
+          const res = await publishPublicProfile(
+            matchedCard({ website: 'https://new.example' }), withBase ? { enabled: true, lastEventId: 'a'.repeat(64), lastPublishedAt: 900 } : undefined,
+            'Alice', backend(), 'wss://r.example', undefined, withBase ? { storedBase: stored } : undefined,
+          );
+          expect(res).toMatchObject({ ok: false, message: REFUSED });
+          expect(signed).toEqual([]);
+          expect(publishEvent).not.toHaveBeenCalled();
+        });
+      }
+    }
+
+    it('refuses when there is no stored base, a last event id exists and the relays confirm nothing is there', async () => {
+      existingMock.result = null;
+      const res = await publishPublicProfile(
+        cfg({ about: 'card' }), { enabled: true, lastEventId: 'a'.repeat(64), lastPublishedAt: 900 }, 'Alice', backend(), 'wss://r.example',
+      );
+      expect(res.ok).toBe(false);
+      expect(res.message).toMatch(/wasn't found on the relays/);
+      expect(signed).toEqual([]);
+      expect(publishEvent).not.toHaveBeenCalled();
+    });
+
+    it('a first publish (no last event id) with absence confirmed still builds from the card', async () => {
+      existingMock.result = null;
+      const res = await publishPublicProfile(cfg({ about: 'card' }), { enabled: true }, 'Alice', backend(), 'wss://r.example');
+      expect(res.ok).toBe(true);
+      expect(signed).toHaveLength(1);
+    });
+
+    it('found: keeps every field and tag the card does not touch', async () => {
+      const relay = { name: 'h', display_name: 'Alice', about: 'old', picture: 'https://img.example/a.png', lud16: 'a@pay.example', custom: { k: [1] } };
+      existingMock.result = { event: { id: 'f'.repeat(64), created_at: 5000, content: JSON.stringify(relay), tags: [['client', 'x']] }, profile: {}, base: undefined, relay: 'wss://r.example' };
+      const res = await publishPublicProfile(cfg({ about: 'old', pictureUrl: 'https://img.example/a.png', lud16: 'a@pay.example', website: 'https://new.example' }), undefined, 'Alice', backend(), 'wss://r.example');
+      expect(res.ok).toBe(true);
+      const obj = JSON.parse(signed[0].content);
+      expect(obj).toMatchObject({ lud16: 'a@pay.example', custom: { k: [1] }, picture: 'https://img.example/a.png', website: 'https://new.example' });
+      expect(signed[0].tags).toEqual([['client', 'x']]);
+    });
   });
 
   it('prefers the stored base when the fetched kind-0 is OLDER', async () => {
