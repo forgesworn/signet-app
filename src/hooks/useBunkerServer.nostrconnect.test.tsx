@@ -17,6 +17,7 @@ import { CHILD_PURPOSE } from '../lib/kinterest-authority';
 import type { TrustedAppPairing } from '../types';
 import { markAnswered } from '../lib/bunker-answered-store';
 import * as native from '../lib/native';
+import { INVALID_NIP46_REQUEST } from '../lib/nip46-server';
 
 class MockRelaySocket {
   static CONNECTING = 0;
@@ -1507,5 +1508,79 @@ describe('db.updateConnectedClient', () => {
     expect(await getConnectedClient(clientPubkey)).not.toHaveProperty('askToSign');
     await db.updateConnectedClient('f'.repeat(64), { askToSign: true });
     expect(await getConnectedClient('f'.repeat(64))).toBeUndefined();
+  });
+});
+
+describe('a request that is not valid NIP-46', () => {
+  // A go-nostr client marshals a nil params slice as null (zsp v2.2.0 sends
+  // exactly this for get_public_key). It must be refused by id, not dropped.
+  function rawRequest(clientSk: Uint8Array, targetPubkey: string, plaintext: string): NostrEvent {
+    return finalizeEvent({
+      kind: NostrConnect,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [['p', targetPubkey]],
+      content: encrypt(plaintext, getConversationKey(clientSk, targetPubkey)),
+    }, clientSk) as unknown as NostrEvent;
+  }
+
+  it('answers "params": null with an error carrying the request id', async () => {
+    const { ownerBackend, relayUrl, unmount } = renderOwnerServer('wss://invalid-null.example');
+    const ws = await waitForOpenRelay(ownerBackend.activePublicKeyHex, relayUrl);
+    const clientSk = generateSecretKey();
+    await act(async () => {
+      ws.deliver(rawRequest(clientSk, ownerBackend.activePublicKeyHex, '{"id":"go-1","method":"get_public_key","params":null}'));
+    });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(ws.published[0].pubkey).toBe(ownerBackend.activePublicKeyHex);
+    expect(decryptServerResponse(clientSk, ws.published[0])).toEqual({ id: 'go-1', error: INVALID_NIP46_REQUEST });
+    unmount();
+  });
+
+  it('stays silent when there is no usable id to answer', async () => {
+    const { ownerBackend, relayUrl, unmount } = renderOwnerServer('wss://invalid-noid.example');
+    const ws = await waitForOpenRelay(ownerBackend.activePublicKeyHex, relayUrl);
+    const clientSk = generateSecretKey();
+    await act(async () => {
+      for (const plaintext of ['{"method":"get_public_key","params":null}', '{"id":7,"method":"ping","params":[]}', 'not json']) {
+        ws.deliver(rawRequest(clientSk, ownerBackend.activePublicKeyHex, plaintext));
+      }
+    });
+    // A valid request after them is answered: ordering proves they were dropped, not slow.
+    await act(async () => {
+      ws.deliver(buildClientRequest({ clientSk, targetPubkey: ownerBackend.activePublicKeyHex, id: 'after', method: 'ping', params: [] }));
+    });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(decryptServerResponse(clientSk, ws.published[0])).toEqual({ id: 'after', result: 'pong' });
+    unmount();
+  });
+
+  it('keeps the persona-binding silence: no refusal to a client bound to another persona (#194)', async () => {
+    const personaA = new LocalSigningBackend(bytesToHex(generateSecretKey()));
+    const personaB = new LocalSigningBackend(bytesToHex(generateSecretKey()));
+    const { unmount } = renderHook(() => useBunkerServer({
+      enabled: true,
+      relayUrl: 'wss://invalid-bound.example',
+      routes: [
+        { pubkey: personaA.activePublicKeyHex, backend: personaA },
+        { pubkey: personaB.activePublicKeyHex, backend: personaB },
+      ],
+      isOwnerServingActive: () => true,
+    }));
+    await waitFor(() => expect(MockRelaySocket.instances[0]?.subId).toBeTruthy());
+    const ws = MockRelaySocket.instances[0];
+    const clientSk = generateSecretKey();
+    const clientPubkey = getPublicKey(clientSk);
+    await saveConnectedClient({
+      clientPubkey, appName: 'Bark', connectedAt: 1, lastSeenAt: 1, allowAlways: true,
+      boundPubkey: personaA.activePublicKeyHex,
+    });
+    const invalid = (id: string) => `{"id":"${id}","method":"get_public_key","params":null}`;
+    await act(async () => { ws.deliver(rawRequest(clientSk, personaB.activePublicKeyHex, invalid('to-b'))); });
+    await act(async () => { ws.deliver(rawRequest(clientSk, personaA.activePublicKeyHex, invalid('to-a'))); });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(ws.published[0].pubkey).toBe(personaA.activePublicKeyHex);
+    expect(decryptServerResponse(clientSk, ws.published[0])).toEqual({ id: 'to-a', error: INVALID_NIP46_REQUEST });
+    await deleteConnectedClient(clientPubkey);
+    unmount();
   });
 });

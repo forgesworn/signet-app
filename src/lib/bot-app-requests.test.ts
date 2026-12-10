@@ -6,6 +6,7 @@ import { createBot } from './bot-registry';
 import { purgeAllUserData, saveConnectedClient } from './db';
 import { LocalSigningBackend } from './signing-backend';
 import type { NostrEvent } from 'signet-protocol';
+import { INVALID_NIP46_REQUEST } from './nip46-server';
 const botSecret='01'.repeat(32), clientSecret='02'.repeat(32), root='a'.repeat(64), key='bot request test';
 const botKey=new LocalSigningBackend(botSecret).activePublicKeyHex, clientKey=new LocalSigningBackend(clientSecret).activePublicKeyHex;
 const grantId='d'.repeat(32), relayUrl='wss://relay.test';
@@ -15,6 +16,11 @@ async function request(method: string, params: string[] = [], id = 'request') {
   const client=new LocalSigningBackend(clientSecret);
   try { return await client.signEvent({kind:24133,pubkey:clientKey,created_at:100,tags:[['p',botKey]],
     content:await client.nip44Encrypt(botKey,JSON.stringify({id,method,params}))}); } finally {client.destroy();}
+}
+async function rawRequest(plaintext: string) {
+  const client=new LocalSigningBackend(clientSecret);
+  try { return await client.signEvent({kind:24133,pubkey:clientKey,created_at:100,tags:[['p',botKey]],
+    content:await client.nip44Encrypt(botKey,plaintext)}); } finally {client.destroy();}
 }
 function setup(overrides: Partial<Parameters<typeof botAppRequestHandler>[0]>={}) {
   const publish=vi.fn((_event:NostrEvent)=>true), signer=vi.fn(async()=>new LocalSigningBackend(botSecret));
@@ -55,4 +61,9 @@ it('withholds a response when consent is revoked during response encryption',asy
   await consent();const backend=new LocalSigningBackend(botSecret),encrypt=backend.nip44Encrypt.bind(backend);
   vi.spyOn(backend,'nip44Encrypt').mockImplementation(async(peer,text)=>{const result=await encrypt(peer,text);await revokeBotAppGrant({...session,grantId});return result;});
   const {handle,publish}=setup({signer:async()=>backend});await handle(await request('get_public_key'));expect(publish).not.toHaveBeenCalled();
+});
+it('refuses a granted client\'s invalid request by id instead of dropping it',async()=>{
+  await consent();const {handle,publish}=setup();
+  await handle(await rawRequest('{"id":"go-1","method":"get_public_key","params":null}'));
+  expect(publish).toHaveBeenCalledOnce();expect(await response(publish.mock.calls[0][0])).toEqual({id:'go-1',error:INVALID_NIP46_REQUEST});
 });
