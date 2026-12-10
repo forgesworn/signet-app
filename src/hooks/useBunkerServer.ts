@@ -52,6 +52,7 @@ import type { Event as NTEvent } from 'nostr-tools/pure';
 import type { DecryptingSigningBackend } from '../lib/signing-backend';
 import {
   parseInboundRequest,
+  INVALID_NIP46_REQUEST,
   parseSignEventTemplate,
   describeEventTemplate,
   buildResponseEvent,
@@ -940,7 +941,8 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     if (stale()) { unmark(); return; }
     const requestedKind = request.method === 'sign_event'
       ? parseSignEventTemplate(request.params[0] ?? '')?.kind : undefined;
-    if (!nip46PermissionAllows(scopedClient?.permissions, request.method, requestedKind)) {
+    // An invalid request names no method to scope; it is refused by id at dispatch.
+    if (!request.invalid && !nip46PermissionAllows(scopedClient?.permissions, request.method, requestedKind)) {
       await reply(route.backend, request.clientPubkey, request.id, undefined, 'permission not granted');
       return;
     }
@@ -1235,6 +1237,15 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         await reply(route.backend, request.clientPubkey, request.id, undefined, 'not paired');
         return;
       }
+    }
+
+    // A request that is not valid NIP-46 (for example `"params": null`) gets
+    // this far only where a valid request from the same client would be
+    // answered: past serving, persona-binding and pairing gates. Refuse it by
+    // its id instead of dropping it, so the client is not left to time out.
+    if (request.invalid) {
+      await reply(route.backend, request.clientPubkey, request.id, undefined, INVALID_NIP46_REQUEST);
+      return;
     }
 
     if (request.method === 'ping') {

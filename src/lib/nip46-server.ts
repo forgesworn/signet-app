@@ -21,6 +21,13 @@ export const MAX_NIP46_CONTENT = 128 * 1024;
 /** Max params array length in a NIP-46 request (sign_event uses 1; nip44 uses 2). */
 export const MAX_NIP46_PARAMS = 16;
 
+/**
+ * The one reason given when a request decrypts and carries a usable id but is
+ * not a valid NIP-46 request (for example `"params": null`, which go-nostr
+ * clients send for a nil slice). Fixed text: nothing from the request is echoed.
+ */
+export const INVALID_NIP46_REQUEST = 'invalid request: NIP-46 requires an id, a method and a params array of strings';
+
 /** A parsed NIP-46 inbound request. */
 export interface InboundNIP46Request {
   /** Client-supplied request id, echoed back in the response. */
@@ -31,10 +38,22 @@ export interface InboundNIP46Request {
   params: string[];
   /** The client's (sender) pubkey — extracted from the envelope. */
   clientPubkey: string;
+  /**
+   * Set when the envelope decrypted to a JSON object with a usable `id` but
+   * the request is otherwise not valid NIP-46. `method` is then '' and
+   * `params` is []. Such a request is never acted on: it travels the same
+   * gates as a valid one, so it is answered with INVALID_NIP46_REQUEST
+   * exactly where a valid request from that client would be answered, and
+   * stays silent wherever silence is deliberate.
+   */
+  invalid?: true;
 }
 
 /**
  * Attempt to extract a NIP-46 request from a received kind-24133 event.
+ * A request that decrypts and has a usable id but fails the shape checks
+ * comes back with `invalid: true`, so the caller can refuse it by id instead
+ * of leaving the client waiting.
  * Returns null for anything that doesn't decrypt or doesn't parse as a
  * well-formed request.
  *
@@ -71,17 +90,21 @@ export async function parseInboundRequest(
   if (typeof parsed !== 'object' || parsed === null) return null;
   const p = parsed as Record<string, unknown>;
 
+  // Without a usable id there is nothing a reply could be matched to.
   if (typeof p.id !== 'string' || p.id.length === 0 || p.id.length > 64) return null;
-  if (typeof p.method !== 'string' || p.method.length === 0 || p.method.length > 64) return null;
-  if (!Array.isArray(p.params)) return null;
-  if (p.params.length > MAX_NIP46_PARAMS) return null;
-  if (!p.params.every((x): x is string => typeof x === 'string')) return null;
+  const clientPubkey = event.pubkey.toLowerCase();
+  if (typeof p.method !== 'string' || p.method.length === 0 || p.method.length > 64
+    || !Array.isArray(p.params)
+    || p.params.length > MAX_NIP46_PARAMS
+    || !p.params.every((x): x is string => typeof x === 'string')) {
+    return { id: p.id, method: '', params: [], clientPubkey, invalid: true };
+  }
 
   return {
     id: p.id,
     method: p.method,
     params: p.params,
-    clientPubkey: event.pubkey.toLowerCase(),
+    clientPubkey,
   };
 }
 
