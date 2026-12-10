@@ -46,20 +46,26 @@ function toBoundedEvent(obj: unknown): NostrEvent | null {
   return e as unknown as NostrEvent;
 }
 
+/** How one relay answered a read. `failed`: connection error, early close or no EOSE/CLOSED in time. */
+export type RelayRead =
+  | { status: 'eose'; events: NostrEvent[] }
+  | { status: 'closed'; reason: string; events: NostrEvent[] }
+  | { status: 'failed' };
+
 /**
- * Read `filters` from one relay. Resolves with the collected events on EOSE or
- * CLOSED (possibly `[]`: the relay answered and had nothing). Resolves `null`
- * when the relay could not be reached: a connection error, or no EOSE/CLOSED
- * before `timeoutMs`. A timeout after the socket opened also gives `null`, not
- * the partial set, so a slow relay is never mistaken for an empty one.
+ * Read `filters` from one relay, keeping HOW it answered. EOSE means the relay
+ * had finished; CLOSED carries the relay's reason (`auth-required:`,
+ * `restricted:`, `error:` ...), so a caller deciding whether "nothing came
+ * back" means "nothing there" can tell an answer from a refusal. A timeout
+ * after the socket opened is `failed`, never the partial set.
  */
-export function fetchFromRelay(url: string, filters: NostrFilter[], timeoutMs: number): Promise<NostrEvent[] | null> {
-  return new Promise<NostrEvent[] | null>((resolve) => {
+export function fetchFromRelayDetailed(url: string, filters: NostrFilter[], timeoutMs: number): Promise<RelayRead> {
+  return new Promise<RelayRead>((resolve) => {
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
     } catch {
-      resolve(null);
+      resolve({ status: 'failed' });
       return;
     }
     const subId = randomSubId();
@@ -68,7 +74,7 @@ export function fetchFromRelay(url: string, filters: NostrFilter[], timeoutMs: n
     let opened = false;
     let done = false;
 
-    const finish = (result: NostrEvent[] | null) => {
+    const finish = (result: RelayRead) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -79,25 +85,29 @@ export function fetchFromRelay(url: string, filters: NostrFilter[], timeoutMs: n
       resolve(result);
     };
 
-    const timer = setTimeout(() => finish(null), timeoutMs);
+    const timer = setTimeout(() => finish({ status: 'failed' }), timeoutMs);
 
     ws.onopen = () => {
       opened = true;
       try {
         ws.send(JSON.stringify(['REQ', subId, ...filters]));
       } catch {
-        finish(null);
+        finish({ status: 'failed' });
       }
     };
-    ws.onerror = () => finish(null);
-    ws.onclose = () => finish(null);
+    ws.onerror = () => finish({ status: 'failed' });
+    ws.onclose = () => finish({ status: 'failed' });
     ws.onmessage = (msg: MessageEvent) => {
       if (done || typeof msg.data !== 'string' || msg.data.length > MAX_MESSAGE_CHARS) return;
       let parsed: unknown;
       try { parsed = JSON.parse(msg.data); } catch { return; }
       if (!Array.isArray(parsed) || parsed[1] !== subId) return;
-      if (parsed[0] === 'EOSE' || parsed[0] === 'CLOSED') {
-        finish(events);
+      if (parsed[0] === 'EOSE') {
+        finish({ status: 'eose', events });
+        return;
+      }
+      if (parsed[0] === 'CLOSED') {
+        finish({ status: 'closed', reason: typeof parsed[2] === 'string' ? parsed[2] : '', events });
         return;
       }
       if (parsed[0] !== 'EVENT') return;
@@ -105,7 +115,19 @@ export function fetchFromRelay(url: string, filters: NostrFilter[], timeoutMs: n
       if (!ev || seen.has(ev.id)) return;
       seen.add(ev.id);
       events.push(ev);
-      if (events.length >= MAX_EVENTS) finish(events);
+      if (events.length >= MAX_EVENTS) finish({ status: 'eose', events });
     };
   });
+}
+
+/**
+ * Read `filters` from one relay. Resolves with the collected events on EOSE or
+ * CLOSED (possibly `[]`: the relay answered and had nothing). Resolves `null`
+ * when the relay could not be reached: a connection error, or no EOSE/CLOSED
+ * before `timeoutMs`. A timeout after the socket opened also gives `null`, not
+ * the partial set, so a slow relay is never mistaken for an empty one.
+ */
+export async function fetchFromRelay(url: string, filters: NostrFilter[], timeoutMs: number): Promise<NostrEvent[] | null> {
+  const read = await fetchFromRelayDetailed(url, filters, timeoutMs);
+  return read.status === 'failed' ? null : read.events;
 }

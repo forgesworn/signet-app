@@ -56,6 +56,27 @@ describe('Profile — Professional name row', () => {
     expect(onSaveProName).toHaveBeenCalledWith('Sarah Jones QC');
   });
 
+  it('shows the refusal message under the field when saving the name rejects', async () => {
+    const onSaveProName = vi.fn().mockRejectedValue(new Error("Couldn't check your current profile, so nothing was changed. Try again."));
+    render(
+      <Profile
+        identity={makeIdentity({ professionalPersona: { displayName: 'Sarah Jones', publicKey: 'e'.repeat(64), privateKey: 'f'.repeat(64) } })}
+        onUpdateName={vi.fn()}
+        onUpdatePhoto={vi.fn()}
+        ownBadge={null}
+        knownPlaceCount={0}
+        onNavigateKnownPlaces={vi.fn()}
+        onNavigateBadgeEmbed={vi.fn()}
+        onGoToProfessional={vi.fn()}
+        onSaveProName={onSaveProName}
+      />
+    );
+    const input = screen.getByDisplayValue('Sarah Jones');
+    fireEvent.change(input, { target: { value: 'Sarah Jones QC' } });
+    fireEvent.blur(input);
+    expect((await screen.findByRole('alert')).textContent).toBe("Couldn't check your current profile, so nothing was changed. Try again.");
+  });
+
   it('does not render Professional name row when professionalPersona is absent', () => {
     render(
       <Profile
