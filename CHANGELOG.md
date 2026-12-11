@@ -3,6 +3,10 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## Unreleased
+
+- Sign in with Signet: Straight to my Heartwood no longer needs an operator key on the phone. A Heartwood with its latest software asks for one 2-second hold on its button when the link is made
+
 ## 0.34.0
 
 - Protected credential backup is available as a preview in Settings → Security & Backup. Save its separate 24 words and the backup relay addresses so you can restore on another device. Once set up, Signet backs up credential changes while unlocked, even when Heartwood is offline.
