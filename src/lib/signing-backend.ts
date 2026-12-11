@@ -9,6 +9,7 @@ import { encrypt as nip44EncryptRaw } from 'nostr-tools/nip44';
 import { encrypt as nip04EncryptRaw, decrypt as nip04DecryptRaw } from 'nostr-tools/nip04';
 import { vaultKeyContext } from 'signet-protocol/experimental';
 import { waitForReplySubscription, RELAY_READY_CAP_MS } from './relay-ready';
+import { classifySignerRefusal, SignerRefusedError } from './signer-refusal';
 import type { VaultPubkeyStore } from './vault-pubkey-cache';
 
 // Re-exported so existing importers of RELAY_READY_CAP_MS from this module
@@ -543,7 +544,15 @@ export class BunkerSigningBackend implements DecryptingSigningBackend {
       if (sendConnect) {
         // Initial pairing: send connect with secret and app metadata
         const meta = JSON.stringify({ name: 'MySignet', url: 'https://mysignet.app' });
-        await signer.sendRequest('connect', [bp.pubkey, bp.secret || '', meta]);
+        try {
+          await signer.sendRequest('connect', [bp.pubkey, bp.secret || '', meta]);
+        } catch (err) {
+          // The device answered and said no: keep that distinct from a timeout
+          // or a dead relay so the app can say so. Anything else rethrows as-is.
+          const reason = classifySignerRefusal(err);
+          if (reason) throw new SignerRefusedError(reason, typeof err === 'string' ? err : (err as Error).message);
+          throw err;
+        }
         ensureCurrent();
       }
 

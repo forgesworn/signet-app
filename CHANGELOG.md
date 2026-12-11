@@ -7,6 +7,38 @@ section for the version being published (`release_notes` in zapstore.yaml).
 
 - Sign in with Signet: Straight to my Heartwood no longer needs an operator key on the phone. A Heartwood with its latest software asks for one 2-second hold on its button when the link is made
 
+## 0.34.0
+
+- Protected credential backup is available as a preview in Settings → Security & Backup. Save its separate 24 words and the backup relay addresses so you can restore on another device. Once set up, Signet backs up credential changes while unlocked, even when Heartwood is offline.
+- After restoring your identity, choose how to restore credentials in Security & Backup. Update your other devices and restore with the protected backup words there. Relays may still hold older encrypted backups.
+
+## 0.33.0
+
+- When your Heartwood refuses this phone (its pairing was removed, or the Heartwood is full), My Signet now says so instead of "Signer unavailable", and no longer searches other relays for it. Pairing screens say why a connection code was refused instead of "Connection failed"
+- When your Heartwood no longer recognises this phone, a Pair again button takes a new pairing code and reconnects the same identity, keeping everything on the phone. Messages say "your signer" when it isn't a Heartwood
+- Nostr Connect links and QR codes from other apps now open My Signet, and connection requests that ask for permissions My Signet doesn't support are no longer refused
+
+## 0.32.0
+
+- Card backdrops work on your dependants' cards and on the child's own phone. A backdrop you set on a dependant's card is sent to their phone, encrypted on the way, and shows there as "Set by your guardian"; the child can pick their own, which wins. Backdrops are not encrypted on either phone and show while the app is locked
+- On a child's phone, their guardian now manages persona names, adding and deleting personas and their public Nostr profile; publishing a profile is done from the guardian's phone
+- Fix: saving your name on the Profile page now saves it
+- A backdrop set on a dependant's card before their phone was paired, or before this update, is now sent to their phone once it is paired (when picture uploads are on). After unpairing and pairing again, it is sent again
+- Removing a dependant or one of their personas now deletes their uploaded pictures from the picture server. Unpairing a child's phone deletes the backdrop sent to it; the cards on your phone keep theirs. Handing a dependant over to independence deletes nothing, since their phone still uses them
+- Renaming a dependant's real identity now shows on their phone
+- Fix: changes to a dependant made at the same moment, for example a backdrop and a sync from your other phone, no longer undo each other
+- Fix: a picture still uploading when the app locks is no longer left on the server; it is deleted the next time you unlock. Profile pictures now get the same protection as backdrops, and the newest change always wins
+- Deleting one of your personas now deletes its private picture from the picture server (a published Nostr profile picture follows its own rules; its backdrop never left your phone)
+- Hiding a persona from a child's phone, or removing it from the phone, deletes the backdrop sent for it; the card on your phone keeps it, and it is sent again when you put the persona back
+- A child's phone paired to your phone (not to a Heartwood) now shows that it was unpaired when you revoke it, with a button to pair again. Removing the dependant does the same. If your phone is offline at the time, the revoke or removal still goes ahead and the child's phone is not told
+- Fix: if a newer picture fails to upload, the one you picked just before it is now saved instead of being dropped
+
+## 0.31.0
+
+- Keeps: a Keep owner can share an invite link for any game the Keep hosts, and opening the link goes straight to the invite screen with the game and person filled in. My Signet asks before a link opens a Keep, so another app can't make your phone contact a Keep's relays. In child mode an invite link is dropped
+- Android apps that sign through My Signet can now be approved for more than one persona, and each approval can be forgotten on its own in Where you're known
+- NIP-05 Check now always fetches your site's current nostr.json, so after you fix the address on your website the Check shows the new answer straight away instead of the old one for up to a couple of days
+
 ## 0.30.0
 
 - Child mode is locked down: while the phone is handed over, only the child's own screens open and their cards are read only. Your identities, apps, Bunker tab, notifications, backups and settings stay out of reach until you exit with your PIN, and requests that could answer as you are refused, including straight after a restart

@@ -9,6 +9,8 @@ const relayMock = vi.hoisted(() => ({
   connectThrows: new Set<string>(),
   hangs: new Set<string>(),
   queried: [] as string[],
+  /** Per-relay answer for the detailed reader; anything not listed answers EOSE with `fetchReturns`. */
+  detailed: {} as Record<string, unknown>,
 }));
 vi.mock('./lookup-relay', () => ({
   fetchFromRelay: async (url: string, timeoutMs: number): Promise<unknown[] | null> => {
@@ -17,9 +19,15 @@ vi.mock('./lookup-relay', () => ({
     if (relayMock.hangs.has(url)) return new Promise(resolve => setTimeout(() => resolve(null), timeoutMs));
     return relayMock.fetchReturns[url] ?? [];
   },
+  fetchFromRelayDetailed: async (url: string, _filters: unknown, timeoutMs: number): Promise<unknown> => {
+    relayMock.queried.push(url);
+    if (relayMock.connectThrows.has(url)) return { status: 'failed' };
+    if (relayMock.hangs.has(url)) return new Promise(resolve => setTimeout(() => resolve({ status: 'failed' }), timeoutMs));
+    return relayMock.detailed[url] ?? { status: 'eose', events: relayMock.fetchReturns[url] ?? [] };
+  },
 }));
 
-import { fetchExistingProfile, buildMatchSeed, PROFILE_LOOKUP_RELAYS } from './existing-profile';
+import { fetchExistingProfile, buildMatchSeed, confirmsAbsence, PROFILE_LOOKUP_RELAYS } from './existing-profile';
 
 const sk = generateSecretKey();
 const pk = getPublicKey(sk);
@@ -38,6 +46,7 @@ beforeEach(() => {
   relayMock.connectThrows = new Set();
   relayMock.hangs = new Set();
   relayMock.queried = [];
+  relayMock.detailed = {};
 });
 
 describe('fetchExistingProfile', () => {
@@ -135,6 +144,91 @@ describe('fetchExistingProfile', () => {
   it('rejects a malformed pubkey without touching any relay', async () => {
     expect(await fetchExistingProfile('nope', [A])).toBeNull();
     expect(relayMock.queried).toEqual([]);
+  });
+});
+
+describe('fetchExistingProfile with confirmAbsence (the read behind a read-modify-write)', () => {
+  const C = 'wss://c.example';
+  const strict = { includeLookupRelays: false, confirmAbsence: true } as const;
+
+  it('confirmed absent: two or more relays EOSE with nothing and none failed', async () => {
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBeNull();
+    // Default relay set (caller relay plus the public lookup relays), all empty.
+    expect(await fetchExistingProfile(pk, [A], 500, { confirmAbsence: true })).toBeNull();
+  });
+
+  it('a single relay answering empty is unknown, not absent', async () => {
+    expect(await fetchExistingProfile(pk, [A], 500, strict)).toBe('unreachable');
+  });
+
+  it('one relay answering empty while the rest fail or time out is unknown', async () => {
+    relayMock.connectThrows = new Set([B]);
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBe('unreachable');
+    relayMock.connectThrows = new Set();
+    relayMock.hangs = new Set([B]);
+    expect(await fetchExistingProfile(pk, [A, B], 100, strict)).toBe('unreachable');
+  });
+
+  it('a timeout or error on any relay vetoes absence even when two others answered empty', async () => {
+    relayMock.hangs = new Set([C]);
+    expect(await fetchExistingProfile(pk, [A, B, C], 100, strict)).toBe('unreachable');
+    relayMock.hangs = new Set();
+    relayMock.detailed[C] = { status: 'closed', reason: 'error: database busy', events: [] };
+    expect(await fetchExistingProfile(pk, [A, B, C], 500, strict)).toBe('unreachable');
+  });
+
+  it('CLOSED auth-required / restricted counts towards neither side', async () => {
+    relayMock.detailed[C] = { status: 'closed', reason: 'auth-required: sign in', events: [] };
+    expect(await fetchExistingProfile(pk, [A, B, C], 500, strict)).toBeNull();
+    relayMock.detailed[C] = { status: 'closed', reason: 'restricted: not for you', events: [] };
+    expect(await fetchExistingProfile(pk, [A, B, C], 500, strict)).toBeNull();
+    // ...and it cannot make up the numbers: one EOSE plus a refusal is still unknown.
+    expect(await fetchExistingProfile(pk, [A, C], 500, strict)).toBe('unreachable');
+  });
+
+  it('found wins outright, even when other relays failed', async () => {
+    relayMock.fetchReturns[A] = [kind0({ name: 'handle', about: 'bio' }, 100, sk, [['client', 'x']])];
+    relayMock.connectThrows = new Set([B]);
+    const r = await fetchExistingProfile(pk, [A, B], 500, strict);
+    expect(r && r !== 'unreachable' && r.profile.displayName).toBe('handle');
+    expect(r && r !== 'unreachable' && r.base?.tags).toEqual([['client', 'x']]);
+  });
+
+  it('events that exist but none verify are unknown, never absent', async () => {
+    const forged = kind0({ name: 'forged' }, 900);
+    relayMock.fetchReturns[A] = [{ ...JSON.parse(JSON.stringify(forged)), content: JSON.stringify({ name: 'tampered' }) } as NostrEvent];
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBe('unreachable');
+  });
+
+  it('a newest event with junk content is absent only when the answers confirm absence', async () => {
+    relayMock.fetchReturns[A] = [kind0('[1,2,3]', 200)];
+    // Every relay answered: nothing to preserve, so a write may go ahead.
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBeNull();
+    // A relay that failed may hold the real profile: unknown.
+    relayMock.connectThrows = new Set([B]);
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBe('unreachable');
+  });
+
+  it('a malformed pubkey is unknown (and still touches no relay)', async () => {
+    expect(await fetchExistingProfile('nope', [A, B], 500, strict)).toBe('unreachable');
+    expect(relayMock.queried).toEqual([]);
+  });
+
+  it('every relay failing is unknown', async () => {
+    relayMock.connectThrows = new Set([A, B]);
+    expect(await fetchExistingProfile(pk, [A, B], 500, strict)).toBe('unreachable');
+  });
+});
+
+describe('confirmsAbsence', () => {
+  const o = (...states: Array<'eose' | 'excluded' | 'failed'>) => states.map((state, i) => ({ url: `wss://r${i}.example`, state }));
+  it('needs two EOSE answers and no failure', () => {
+    expect(confirmsAbsence(o('eose', 'eose'))).toBe(true);
+    expect(confirmsAbsence(o('eose', 'eose', 'excluded'))).toBe(true);
+    expect(confirmsAbsence(o('eose'))).toBe(false);
+    expect(confirmsAbsence(o('eose', 'excluded'))).toBe(false);
+    expect(confirmsAbsence(o('eose', 'eose', 'failed'))).toBe(false);
+    expect(confirmsAbsence([])).toBe(false);
   });
 });
 

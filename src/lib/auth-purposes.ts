@@ -80,6 +80,7 @@ export type AuthPurpose =
   | 'manage-bot'
   | 'manage-keep'
   | 'rotate-backup-key'
+  | 'credential-backup'
   | 'reveal-recovery-words'
   | 'split-recovery-words'
   | 'change-biometric'
@@ -140,6 +141,7 @@ export type PurposeContext =
   /** `claim` (the default): make the Keep this persona's. `link` / `unlink`: add or take off an owner persona of a Keep. */
   | { purpose: 'manage-keep'; keepName: string; personaName: string; action?: 'claim' | 'link' | 'unlink' }
   | { purpose: 'rotate-backup-key' }
+  | { purpose: 'credential-backup' }
   /** `scope: 'key'`: the 31 words of one imported Nostr key, not the whole Signet. */
   | { purpose: 'reveal-recovery-words'; scope?: 'signet' | 'key'; personaName?: string }
   /** Shamir backup: the shares are the recovery words in pieces, so showing them needs the same fresh unlock. */
@@ -262,6 +264,11 @@ export const PURPOSES: Record<AuthPurpose, PurposeConfig> = {
     tier: 2, icon: 'shield-warn', accent: 'warning',
     title: () => 'Change private backup key',
     description: () => 'Re-encrypt your private relay backup with a new key. Confirm with your PIN or biometrics.',
+  },
+  'credential-backup': {
+    tier: 2, icon: 'shield-warn', accent: 'warning',
+    title: () => 'Manage your credential backup',
+    description: () => 'Confirm with your PIN or biometrics.',
   },
   'reveal-recovery-words': {
     tier: 2, icon: 'key-plus', accent: 'warning',

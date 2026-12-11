@@ -185,6 +185,7 @@ const b64 = (u: Uint8Array): string => {
 // `Uint8Array<ArrayBuffer>` for the same reason as `padToBucket` above: these
 // go straight into SubtleCrypto's `BufferSource` parameters.
 const unb64 = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export { b64 as encodeVaultBase64, unb64 as decodeVaultBase64 };
 
 /**
  * Shape-check a `content` string as a v2 envelope. Returns null for anything

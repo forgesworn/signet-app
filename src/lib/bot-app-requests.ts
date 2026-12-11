@@ -3,7 +3,7 @@ import type { NostrEvent } from 'signet-protocol';
 import { vaultContentHash } from 'signet-protocol/experimental';
 import { loadBotAppGrants, signWithBotAppGrant } from './bot-app-grants';
 import { loadBotRegistry } from './bot-registry';
-import { buildResponseEvent, MAX_NIP46_CONTENT, parseInboundRequest, parseSignEventTemplate } from './nip46-server';
+import { buildResponseEvent, INVALID_NIP46_REQUEST, MAX_NIP46_CONTENT, parseInboundRequest, parseSignEventTemplate } from './nip46-server';
 import type { DecryptingSigningBackend } from './signing-backend';
 
 /** Bot-only NIP-46 dispatcher. A verified client needs fresh bot-scoped consent
@@ -66,7 +66,9 @@ export function botAppRequestHandler(options: {
       if (!request || request.clientPubkey !== grant.clientPubkey) return;
       await permitted();
       let result: string | undefined, error: string | undefined;
-      if (request.method === 'get_public_key' && request.params.length === 0) result = options.botPubkey;
+      // A granted client's invalid request is refused by id, through the same consent checks as any reply.
+      if (request.invalid) error = INVALID_NIP46_REQUEST;
+      else if (request.method === 'get_public_key' && request.params.length === 0) result = options.botPubkey;
       else if (request.method === 'ping' && request.params.length === 0) result = 'pong';
       else if (request.method === 'connect' && request.params[0] === options.botPubkey) result = 'ack';
       else if (request.method === 'sign_event' && request.params.length === 1) {

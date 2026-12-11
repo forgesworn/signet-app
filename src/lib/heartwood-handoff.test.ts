@@ -134,6 +134,18 @@ describe('handOffNostrConnect', () => {
     expect((params as { policy: Record<string, unknown> }).policy).toMatchObject({ allowed_methods: [...HANDOFF_METHODS], allowed_kinds: [], auto_approve: true, bound_identity: m1 });
   });
 
+  it('clamps the slot label to 64 UTF-8 bytes on a whole character, however long or wide the app name', async () => {
+    for (const appName of ['日本語のアプリ'.repeat(10), 'é'.repeat(80), 'A'.repeat(200), '😀 app '.repeat(10)]) {
+      const m0 = hex();
+      const b = fakeClient(m0, [{ kind: 'master', slot: 0, npub_hex: m0 }]);
+      await handOffNostrConnect({ request: { ...request, appName }, personaHex: m0, clients: [b] });
+      const params = b.request.mock.calls.find(c => c[0] === 'nostrconnect_v2')![1] as { label: string };
+      expect(params.label.startsWith('mysignet:')).toBe(true);
+      expect(new TextEncoder().encode(params.label).length).toBeLessThanOrEqual(64);
+      expect(params.label).not.toMatch(/\ufffd/);
+    }
+  });
+
   it('grants a scoped invitation only what it asked for', async () => {
     const m0 = hex();
     const b = fakeClient(m0, [{ kind: 'master', slot: 0, npub_hex: m0 }]);

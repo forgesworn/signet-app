@@ -217,6 +217,23 @@ describe('parseNostrConnectURI', () => {
   });
 });
 
+describe('parseNostrConnectURI — HiveTalk-shaped invitation', () => {
+  it('parses, keeping the permissions it serves and dropping get_relays', () => {
+    const pk = 'ab'.repeat(32);
+    const perms = 'sign_event,nip04_encrypt,nip04_decrypt,nip44_encrypt,nip44_decrypt,get_relays';
+    const uri = `nostrconnect://${pk}?relay=wss%3A%2F%2Fnos.lol&relay=wss%3A%2F%2Frelay.primal.net`
+      + `&secret=0123456789abcdef0123456789abcdef&perms=${encodeURIComponent(perms)}`
+      + '&name=HiveTalk&url=https%3A%2F%2Fhoney.hivetalk.org';
+    const req = parseNostrConnectURI(uri)!;
+    expect(req).not.toBeNull();
+    expect(req.clientPubkey).toBe(pk);
+    expect(req.appName).toBe('HiveTalk');
+    expect(req.appUrl).toBe('https://honey.hivetalk.org');
+    expect(req.permissions).toEqual(['sign_event', 'nip04_encrypt', 'nip04_decrypt', 'nip44_encrypt', 'nip44_decrypt']);
+    expect(req.relayUrls).toEqual(['wss://nos.lol', 'wss://relay.primal.net']);
+  });
+});
+
 describe('parseNostrConnectURI — web-redirect wrapper contract', () => {
   // Contract used by companion apps that cross the desktop-scheme gap
   // by redirecting to `https://mysignet.app/?nostrconnect=<encoded-uri>`

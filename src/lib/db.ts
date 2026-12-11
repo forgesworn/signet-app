@@ -1,6 +1,7 @@
 import { ensureContactsDeviceId } from './contacts-v2-ids';
 import { clearQrCardPrefs } from './qr-card-prefs';
 import { clearKeepNicknames } from './keep-nicknames';
+import { clearGameChoices } from './keep-games';
 // IndexedDB storage for MySignet family app
 
 import { openDB, unwrap, type IDBPDatabase } from 'idb';
@@ -477,12 +478,21 @@ export async function saveIdentityEncrypted(identity: SignetIdentity, passphrase
   const encryptedPersonaContactAvatarKey = identity.persona.contactAvatarKey
     ? await encryptSecret(identity.persona.contactAvatarKey, passphrase)
     : undefined;
+  // Guardian-set backdrop keys (a paired child's phone keeps the guardian's
+  // here) — same at-rest treatment as avatarKey; hash/url stay clear.
+  const encryptedNpBackdropKey = identity.naturalPerson.backdropKey
+    ? await encryptSecret(identity.naturalPerson.backdropKey, passphrase)
+    : undefined;
+  const encryptedPersonaBackdropKey = identity.persona.backdropKey
+    ? await encryptSecret(identity.persona.backdropKey, passphrase)
+    : undefined;
   const encryptedExtras = identity.extraPersonas
     ? await Promise.all(identity.extraPersonas.map(async (ep) => ({
         ...ep,
         privateKey: ep.privateKey ? await encryptSecret(ep.privateKey, passphrase) : '',
         avatarKey: ep.avatarKey ? await encryptSecret(ep.avatarKey, passphrase) : undefined,
         contactAvatarKey: ep.contactAvatarKey ? await encryptSecret(ep.contactAvatarKey, passphrase) : undefined,
+        backdropKey: ep.backdropKey ? await encryptSecret(ep.backdropKey, passphrase) : undefined,
       })))
     : undefined;
   // Professional persona — the canonical Pro key currently lives in its own
@@ -507,12 +517,14 @@ export async function saveIdentityEncrypted(identity: SignetIdentity, passphrase
       privateKey: encryptedNpPrivateKey,
       avatarKey: encryptedNpAvatarKey,
       contactAvatarKey: encryptedNpContactAvatarKey,
+      backdropKey: encryptedNpBackdropKey,
     },
     persona: {
       ...identity.persona,
       privateKey: encryptedPersonaPrivateKey,
       avatarKey: encryptedPersonaAvatarKey,
       contactAvatarKey: encryptedPersonaContactAvatarKey,
+      backdropKey: encryptedPersonaBackdropKey,
     },
     extraPersonas: encryptedExtras,
     professionalPersona: encryptedProfessional,
@@ -598,12 +610,20 @@ export async function loadIdentityDecrypted(pubkey: string, passphrase: string):
   const personaContactAvatarKey = stored.persona.contactAvatarKey
     ? await decryptFully(stored.persona.contactAvatarKey)
     : undefined;
+  // Guardian-set backdrop keys — 64-char hex like avatarKey.
+  const npBackdropKey = stored.naturalPerson.backdropKey
+    ? await decryptFully(stored.naturalPerson.backdropKey)
+    : undefined;
+  const personaBackdropKey = stored.persona.backdropKey
+    ? await decryptFully(stored.persona.backdropKey)
+    : undefined;
   const decryptedExtras = stored.extraPersonas
     ? await Promise.all(stored.extraPersonas.map(async (ep: ExtraPersona) => ({
         ...ep,
         privateKey: ep.privateKey ? await decryptFully(ep.privateKey) : '',
         avatarKey: ep.avatarKey ? await decryptFully(ep.avatarKey) : undefined,
         contactAvatarKey: ep.contactAvatarKey ? await decryptFully(ep.contactAvatarKey) : undefined,
+        backdropKey: ep.backdropKey ? await decryptFully(ep.backdropKey) : undefined,
       })))
     : undefined;
   // Professional persona — symmetric with the encrypt path above. Decrypt the
@@ -625,12 +645,14 @@ export async function loadIdentityDecrypted(pubkey: string, passphrase: string):
       privateKey: npPrivateKey,
       avatarKey: npAvatarKey,
       contactAvatarKey: npContactAvatarKey,
+      backdropKey: npBackdropKey,
     },
     persona: {
       ...stored.persona,
       privateKey: personaPrivateKey,
       avatarKey: personaAvatarKey,
       contactAvatarKey: personaContactAvatarKey,
+      backdropKey: personaBackdropKey,
     },
     extraPersonas: decryptedExtras,
     professionalPersona: decryptedProfessional,
@@ -1872,6 +1894,12 @@ export async function getAllCredentials(encryptionKey?: string): Promise<StoredC
   return Promise.all(records.map(r => decryptCredentialRecord(r, encryptionKey)));
 }
 
+export async function loadCredentialRestoreSource(encryptionKey: string) {
+  const records: StoredCredential[] = await (await getDB()).getAll('credentials');
+  return { expectedRows: JSON.stringify(records),
+    credentials: await Promise.all(records.map(record => decryptCredentialRecord(record, encryptionKey))) };
+}
+
 /**
  * M2 (2026-07-02 audit): `encryptionKey` is required — the credential
  * body carries the credential payload and `merkleLeaves`, which must
@@ -1879,13 +1907,18 @@ export async function getAllCredentials(encryptionKey?: string): Promise<StoredC
  * applied to the sibling store.
  */
 export async function saveCredential(credential: StoredCredential, encryptionKey?: string): Promise<void> {
+  const record = await encryptCredentialRecord(credential, encryptionKey);
+  const db = await getDB();
+  await db.put('credentials', record);
+}
+
+export async function encryptCredentialRecord(credential: StoredCredential, encryptionKey?: string) {
   if (!encryptionKey) {
     throw new Error('Encryption key required to save a credential');
   }
-  const db = await getDB();
   const { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, ...sensitive } = credential;
   const encryptedData = await encryptSecret(JSON.stringify(sensitive), encryptionKey);
-  await db.put('credentials', { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, encrypted: true, encryptedData });
+  return { id, documentId, keypairType, verifierPubkey, verifiedAt, verifierStatus, encrypted: true, encryptedData };
 }
 
 async function decryptCredentialRecord(record: StoredCredential, encryptionKey?: string): Promise<StoredCredential> {
@@ -1941,6 +1974,75 @@ export async function deleteCardBackdrop(pubkey: string): Promise<void> {
   await db.delete('preferences', `backdrop:${pubkey}`);
 }
 
+// --- Guardian-sent card backdrops (child's phone) ---
+// The picture a guardian set for a paired child's persona, fetched from Blossom
+// and decrypted here. A SEPARATE row from the child's own `backdrop:<pubkey>`
+// pick, so the child's own always wins and removing it lets the guardian's
+// reappear. `hash` is the blob hash the picture came from, so an unlock whose
+// inventory names the same hash does not fetch again. Same store and lifetime
+// as the own rows (`clear('preferences')` wipes both).
+
+export async function getGuardianBackdrop(pubkey: string): Promise<{ blob: Blob; hash: string } | null> {
+  const db = await getDB();
+  const row = await db.get('preferences', `backdrop-guardian:${pubkey}`) as { blob?: unknown; hash?: unknown } | undefined;
+  return row && row.blob instanceof Blob && typeof row.hash === 'string' ? { blob: row.blob, hash: row.hash } : null;
+}
+
+export async function setGuardianBackdrop(pubkey: string, blob: Blob, hash: string): Promise<void> {
+  const db = await getDB();
+  await db.put('preferences', { id: `backdrop-guardian:${pubkey}`, blob, hash });
+}
+
+export async function deleteGuardianBackdrop(pubkey: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('preferences', `backdrop-guardian:${pubkey}`);
+}
+
+/**
+ * The pubkeys that have a backdrop row of each kind. A key-range scan (never
+ * `getAll`), used to sweep rows whose persona has left the inventory, including
+ * ones a crashed earlier run left behind.
+ */
+export async function listBackdropRowPubkeys(): Promise<{ own: string[]; guardian: string[] }> {
+  const db = await getDB();
+  const keys = async (prefix: string): Promise<string[]> =>
+    (await db.getAllKeys('preferences', IDBKeyRange.bound(prefix, `${prefix}\uffff`)))
+      .filter((k): k is string => typeof k === 'string' && k.startsWith(prefix))
+      .map(k => k.slice(prefix.length));
+  return { own: await keys('backdrop:'), guardian: await keys('backdrop-guardian:') };
+}
+
+// --- Orphaned Blossom blobs ---
+//
+// A blob this install uploaded that nothing stored points at, which could not
+// be deleted when it was orphaned (the app locked mid-upload: deleting needs
+// the unlock key, which seals the uploader secret). One plaintext row per blob,
+// `blob-orphan:<hash>`, beside the backdrop rows in `preferences`: writable
+// with no key, wiped by `clear('preferences')` in `purgeAllUserData`. Holds
+// only the hash, server and uploader domain, never a key. The sweep and the
+// validation live in `blob-deletion.ts`.
+
+const BLOB_ORPHAN_PREFIX = 'blob-orphan:';
+
+/** Put one orphan row, keyed by its hash. `entry` is validated by the caller. */
+export async function putBlobOrphanRow(entry: { domain: string; hash: string; url: string; addedAt: number; attempts: number }): Promise<void> {
+  const db = await getDB();
+  await db.put('preferences', { id: BLOB_ORPHAN_PREFIX + entry.hash, ...entry });
+}
+
+/** Every orphan row as stored (unvalidated), by key-range scan. */
+export async function listBlobOrphanRows(): Promise<unknown[]> {
+  const db = await getDB();
+  return db.getAll('preferences', IDBKeyRange.bound(BLOB_ORPHAN_PREFIX, `${BLOB_ORPHAN_PREFIX}\uffff`));
+}
+
+/** Delete one orphan row by its stored id (`blob-orphan:<hash>`); other ids are ignored. */
+export async function deleteBlobOrphanRow(id: string): Promise<void> {
+  if (!id.startsWith(BLOB_ORPHAN_PREFIX)) return;
+  const db = await getDB();
+  await db.delete('preferences', id);
+}
+
 // --- Origin Policies (per-origin identity-selection memory) ---
 
 /** Normalise an origin to the form used as the keyPath — no path, no trailing slash. */
@@ -1986,7 +2088,94 @@ import type { KenEntry } from '@forgesworn/kenspeckle';
 
 const DEPENDANT_PREFIX = 'dependant:';
 
-export async function saveDependant(dependant: DependantIdentity, encryptionKey: string): Promise<void> {
+// --- Serialised dependant writes ---
+//
+// A dependant row is written whole (`writeDependantRecord`), so two writers that
+// each read the record, await something, then put their copy lose one another's
+// fields. Every write of a `dependant:` row therefore runs on ONE module-level
+// queue, and a writer that changes part of a record goes through
+// `mutateDependant`, which reads the record fresh INSIDE the queue.
+//
+// The queue is not re-entrant: a task that waits on another write of the same
+// queue waits on itself. A nested call made from a mutator's synchronous body
+// is refused (see `insideDependantMutator`); one made after an `await` inside a
+// mutator cannot be detected and would hang. So a mutator never calls
+// `mutateDependant`, `saveDependant`, `deleteDependant`, `clearChildDevice` or
+// any app-bunker pairing helper: it computes the next record from the one it is
+// given, and anything slow (an upload, a device derive) happens before.
+// Outer queues (`personaMutations`, `contactsMutationQueue`, per-slot serials)
+// may hold this one; this one never holds them.
+
+const dependantWriteQueue = createSerialQueue();
+let insideDependantMutator = false;
+
+const DEPENDANT_WRITE_NOT_REENTRANT = 'Dependant writes are not re-entrant: a mutator must not write a dependant';
+
+function runDependantWrite<T>(task: () => Promise<T>): Promise<T> {
+  if (insideDependantMutator) return Promise.reject(new Error(DEPENDANT_WRITE_NOT_REENTRANT));
+  return dependantWriteQueue.run(task);
+}
+
+/** One stored dependant, decrypted, or null when there is none (or it was handed over). Throws when it cannot be decrypted. */
+async function readDependantForWrite(dependantId: string, encryptionKey: string): Promise<DependantIdentity | null> {
+  const db = await getDB();
+  const record = await db.get('identity', DEPENDANT_PREFIX + dependantId);
+  if (!record) return null;
+  if (await db.get('privateVaultState', `independence:closed:dependant:${dependantId}`)) return null;
+  // Same rule as `getDependants`: a row not marked encrypted is not a dependant.
+  if (record.encrypted !== true) return null;
+  return liftDependantPublicProfileConfig(await decryptDependantRow(record, dependantId, encryptionKey));
+}
+
+/**
+ * Change one dependant record safely. Inside the dependant write queue: read
+ * the record fresh (decrypted), call `fn` with it, and save what `fn` returns.
+ * Resolves with the saved record, or null when `fn` returned null (no write).
+ *
+ * `fn(null)` means the record is not there. It may only create one when the
+ * caller passes `{ create: true }` (the sync merges, which create dependants
+ * another device added); otherwise returning a record for null throws.
+ * A record that exists but cannot be decrypted throws before `fn` runs, so
+ * a create can never overwrite it.
+ *
+ * `fn` must not write a dependant itself (see the queue note above). Checks
+ * that must hold at write time (the unlock key still live, a sync run still
+ * current) belong inside `fn`, which runs after the queue wait.
+ */
+export function mutateDependant(
+  guardianPubkey: string,
+  dependantId: string,
+  encryptionKey: string,
+  fn: (current: DependantIdentity | null) => DependantIdentity | null | Promise<DependantIdentity | null>,
+  opts?: { create?: boolean },
+): Promise<DependantIdentity | null> {
+  return runDependantWrite(async () => {
+    if (!encryptionKey || encryptionKey.length < 8) throw new Error('Encryption key required');
+    const current = await readDependantForWrite(dependantId, encryptionKey);
+    if (current && current.guardianPubkey !== guardianPubkey) throw new Error('Dependant not found');
+    let pending: DependantIdentity | null | Promise<DependantIdentity | null>;
+    insideDependantMutator = true;
+    try { pending = fn(current); } finally { insideDependantMutator = false; }
+    const next = await pending;
+    if (!next) return null;
+    if (!current && !opts?.create) throw new Error('Dependant not found');
+    if (next.id !== dependantId) throw new Error('A dependant mutation cannot change its id');
+    await writeDependantRecord(next, encryptionKey);
+    return next;
+  });
+}
+
+/**
+ * Write a whole dependant record, queued. For a record built from scratch (a
+ * new dependant) or in tests; a change to an existing record goes through
+ * `mutateDependant`, which reads it fresh first.
+ */
+export function saveDependant(dependant: DependantIdentity, encryptionKey: string): Promise<void> {
+  return runDependantWrite(() => writeDependantRecord(dependant, encryptionKey));
+}
+
+/** The unqueued whole-record put. Only ever called from inside `runDependantWrite`. */
+async function writeDependantRecord(dependant: DependantIdentity, encryptionKey: string): Promise<void> {
   if (!encryptionKey || encryptionKey.length < 8) {
     throw new Error('Encryption key required');
   }
@@ -2012,12 +2201,20 @@ export async function saveDependant(dependant: DependantIdentity, encryptionKey:
   const encPersonaContactAvatarKey = dependant.persona.contactAvatarKey
     ? await encryptSecret(dependant.persona.contactAvatarKey, encryptionKey)
     : undefined;
+  // Backdrop keys — same at-rest treatment as avatarKey.
+  const encNpBackdropKey = dependant.naturalPerson.backdropKey
+    ? await encryptSecret(dependant.naturalPerson.backdropKey, encryptionKey)
+    : undefined;
+  const encPersonaBackdropKey = dependant.persona.backdropKey
+    ? await encryptSecret(dependant.persona.backdropKey, encryptionKey)
+    : undefined;
   const encExtras = dependant.extraPersonas
     ? await Promise.all(dependant.extraPersonas.map(async (ep) => ({
         ...ep,
         privateKey: ep.privateKey ? await encryptSecret(ep.privateKey, encryptionKey) : '',
         avatarKey: ep.avatarKey ? await encryptSecret(ep.avatarKey, encryptionKey) : undefined,
         contactAvatarKey: ep.contactAvatarKey ? await encryptSecret(ep.contactAvatarKey, encryptionKey) : undefined,
+        backdropKey: ep.backdropKey ? await encryptSecret(ep.backdropKey, encryptionKey) : undefined,
       })))
     : undefined;
   const encEndpoint = dependant.bunkerEndpoint
@@ -2071,8 +2268,8 @@ export async function saveDependant(dependant: DependantIdentity, encryptionKey:
     ...(updatedAt !== undefined ? { updatedAt } : {}),
     ...(childDevice ? { childDevice } : {}),
     id: DEPENDANT_PREFIX + dependant.id,
-    naturalPerson: { ...dependant.naturalPerson, privateKey: encNpPriv, avatarKey: encNpAvatarKey, contactAvatarKey: encNpContactAvatarKey },
-    persona: { ...dependant.persona, privateKey: encPersonaPriv, avatarKey: encPersonaAvatarKey, contactAvatarKey: encPersonaContactAvatarKey },
+    naturalPerson: { ...dependant.naturalPerson, privateKey: encNpPriv, avatarKey: encNpAvatarKey, contactAvatarKey: encNpContactAvatarKey, backdropKey: encNpBackdropKey },
+    persona: { ...dependant.persona, privateKey: encPersonaPriv, avatarKey: encPersonaAvatarKey, contactAvatarKey: encPersonaContactAvatarKey, backdropKey: encPersonaBackdropKey },
     extraPersonas: encExtras,
     bunkerEndpoint: encEndpoint,
     appBunkerEndpoint: encAppEndpoint,
@@ -2092,17 +2289,139 @@ export async function saveDependant(dependant: DependantIdentity, encryptionKey:
  * drops `bunkerEndpoint.authorizedClientPubkey` when it names that phone.
  * Touches only clear routing fields, so no key is needed.
  */
-export async function clearChildDevice(dependantId: string): Promise<void> {
-  const db = await getDB();
-  const key = DEPENDANT_PREFIX + dependantId;
-  const row = await db.get('identity', key) as (Record<string, unknown> & { childDevice?: { clientPubkey?: string }; bunkerEndpoint?: { authorizedClientPubkey?: string } }) | undefined;
-  if (!row || !row.childDevice) return;
-  const { childDevice, ...rest } = row;
-  const ep = rest.bunkerEndpoint;
-  const next = ep && ep.authorizedClientPubkey && ep.authorizedClientPubkey === childDevice.clientPubkey
-    ? { ...rest, bunkerEndpoint: { ...ep, authorizedClientPubkey: undefined } }
-    : rest;
-  await db.put('identity', next);
+export function clearChildDevice(dependantId: string): Promise<void> {
+  return runDependantWrite(async () => {
+    const db = await getDB();
+    const key = DEPENDANT_PREFIX + dependantId;
+    const row = await db.get('identity', key) as (Record<string, unknown> & { childDevice?: { clientPubkey?: string }; bunkerEndpoint?: { authorizedClientPubkey?: string } }) | undefined;
+    if (!row || !row.childDevice) return;
+    const { childDevice, ...rest } = row;
+    const ep = rest.bunkerEndpoint;
+    const next = ep && ep.authorizedClientPubkey && ep.authorizedClientPubkey === childDevice.clientPubkey
+      ? { ...rest, bunkerEndpoint: { ...ep, authorizedClientPubkey: undefined } }
+      : rest;
+    await db.put('identity', next);
+  });
+}
+
+/**
+ * Decrypt one stored dependant row (the multi-layer `decryptFully` path).
+ * Throws when any field fails to decrypt; callers decide whether to skip.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function decryptDependantRow(record: any, realId: string, encryptionKey: string): Promise<DependantIdentity> {
+  const HEX_KEY_RE = /^[0-9a-f]{64}$/;
+  async function decryptFully(value: string): Promise<string> {
+    if (!value) return '';
+    let result = await decryptSecret(value, encryptionKey!);
+    let safety = 10;
+    while (safety-- > 0) {
+      if (HEX_KEY_RE.test(result) || !isEncrypted(result)) break;
+      try {
+        result = await decryptSecret(result, encryptionKey!);
+      } catch {
+        break;
+      }
+    }
+    return result;
+  }
+  const npPriv = record.naturalPerson?.privateKey
+    ? await decryptFully(record.naturalPerson.privateKey)
+    : '';
+  const personaPriv = record.persona?.privateKey
+    ? await decryptFully(record.persona.privateKey)
+    : '';
+  // Per-persona avatar keys — same shape as privateKey (64-char hex),
+  // so decryptFully's HEX_KEY_RE termination terminates cleanly.
+  const npAvatarKey = record.naturalPerson?.avatarKey
+    ? await decryptFully(record.naturalPerson.avatarKey)
+    : undefined;
+  const personaAvatarKey = record.persona?.avatarKey
+    ? await decryptFully(record.persona.avatarKey)
+    : undefined;
+  // Contact-share avatar keys — same shape as avatarKey (64-char hex).
+  const npContactAvatarKey = record.naturalPerson?.contactAvatarKey
+    ? await decryptFully(record.naturalPerson.contactAvatarKey)
+    : undefined;
+  const personaContactAvatarKey = record.persona?.contactAvatarKey
+    ? await decryptFully(record.persona.contactAvatarKey)
+    : undefined;
+  // Backdrop keys — same shape as avatarKey (64-char hex).
+  const npBackdropKey = record.naturalPerson?.backdropKey
+    ? await decryptFully(record.naturalPerson.backdropKey)
+    : undefined;
+  const personaBackdropKey = record.persona?.backdropKey
+    ? await decryptFully(record.persona.backdropKey)
+    : undefined;
+  const decExtras = record.extraPersonas
+    ? await Promise.all((record.extraPersonas as ExtraPersona[]).map(async (ep: ExtraPersona) => ({
+        ...ep,
+        privateKey: ep.privateKey ? await decryptFully(ep.privateKey) : '',
+        avatarKey: ep.avatarKey ? await decryptFully(ep.avatarKey) : undefined,
+        contactAvatarKey: ep.contactAvatarKey ? await decryptFully(ep.contactAvatarKey) : undefined,
+        backdropKey: ep.backdropKey ? await decryptFully(ep.backdropKey) : undefined,
+      })))
+    : undefined;
+  const decEndpoint = record.bunkerEndpoint
+    ? {
+        publicKey: record.bunkerEndpoint.publicKey,
+        privateKey: record.bunkerEndpoint.privateKey
+          ? await decryptFully(record.bunkerEndpoint.privateKey)
+          : '',
+        createdAt: record.bunkerEndpoint.createdAt,
+        // Pair-flow state fields. The decoder
+        // previously only carried `publicKey`/`privateKey`/`createdAt`
+        // through, which silently dropped both fields on every read —
+        // meaning a successful `bindDependantBunkerClient` would write
+        // `authorizedClientPubkey` to IDB but the next reload would
+        // return the endpoint with `authorizedClientPubkey: undefined`.
+        // That, in turn, made the publisher gate
+        // (`endpoint.authorizedClientPubkey`) always fail, masking
+        // every paired-child handshake.
+        //
+        // `pairingSecret` is ciphertext at rest (2026-07-02 audit —
+        // encrypted on write above, symmetric with appBunkerEndpoint's
+        // pairingSecret). Decrypt only if present; tolerate failure as
+        // "no pair window open" rather than throwing the whole
+        // dependant out. `authorizedClientPubkey` stays clear (public
+        // pubkey, no secret).
+        pairingSecret: record.bunkerEndpoint.pairingSecret
+          ? await decryptFully(record.bunkerEndpoint.pairingSecret).catch(() => undefined)
+          : undefined,
+        authorizedClientPubkey: record.bunkerEndpoint.authorizedClientPubkey,
+      }
+    : undefined;
+  // App-bunker endpoint. PrivateKey + pairingSecret are
+  // ciphertext at rest; pairings are clear (no secrets). Decrypt the
+  // pairing secret only if present — empty/undefined means no
+  // pair window is open.
+  let decAppEndpoint: TrustedAppEndpoint | undefined;
+  if (record.appBunkerEndpoint) {
+    const ae = record.appBunkerEndpoint as TrustedAppEndpoint;
+    let decSecret: string | undefined = undefined;
+    if (ae.pairingSecret) {
+      try { decSecret = await decryptFully(ae.pairingSecret); }
+      catch { /* tolerate — treat as no pair window */ }
+    }
+    decAppEndpoint = {
+      publicKey: ae.publicKey,
+      privateKey: ae.privateKey ? await decryptFully(ae.privateKey) : '',
+      createdAt: ae.createdAt,
+      pairingSecret: decSecret,
+      pairings: Array.isArray(ae.pairings) ? ae.pairings : [],
+    };
+  }
+  return {
+    ...record,
+    id: realId,
+    naturalPerson: { ...record.naturalPerson, privateKey: npPriv, avatarKey: npAvatarKey, contactAvatarKey: npContactAvatarKey, backdropKey: npBackdropKey },
+    persona: { ...record.persona, privateKey: personaPriv, avatarKey: personaAvatarKey, contactAvatarKey: personaContactAvatarKey, backdropKey: personaBackdropKey },
+    extraPersonas: decExtras,
+    bunkerEndpoint: decEndpoint,
+    appBunkerEndpoint: decAppEndpoint,
+    primaryKeypair: record.primaryKeypair || 'natural-person',
+    encrypted: false,
+  } as DependantIdentity;
 }
 
 export async function getDependants(guardianPubkey: string, encryptionKey?: string): Promise<DependantIdentity[]> {
@@ -2116,110 +2435,7 @@ export async function getDependants(guardianPubkey: string, encryptionKey?: stri
     if (await db.get('privateVaultState', `independence:closed:dependant:${realId}`)) continue;
     if (encryptionKey && record.encrypted) {
       try {
-        const HEX_KEY_RE = /^[0-9a-f]{64}$/;
-        async function decryptFully(value: string): Promise<string> {
-          if (!value) return '';
-          let result = await decryptSecret(value, encryptionKey!);
-          let safety = 10;
-          while (safety-- > 0) {
-            if (HEX_KEY_RE.test(result) || !isEncrypted(result)) break;
-            try {
-              result = await decryptSecret(result, encryptionKey!);
-            } catch {
-              break;
-            }
-          }
-          return result;
-        }
-        const npPriv = record.naturalPerson?.privateKey
-          ? await decryptFully(record.naturalPerson.privateKey)
-          : '';
-        const personaPriv = record.persona?.privateKey
-          ? await decryptFully(record.persona.privateKey)
-          : '';
-        // Per-persona avatar keys — same shape as privateKey (64-char hex),
-        // so decryptFully's HEX_KEY_RE termination terminates cleanly.
-        const npAvatarKey = record.naturalPerson?.avatarKey
-          ? await decryptFully(record.naturalPerson.avatarKey)
-          : undefined;
-        const personaAvatarKey = record.persona?.avatarKey
-          ? await decryptFully(record.persona.avatarKey)
-          : undefined;
-        // Contact-share avatar keys — same shape as avatarKey (64-char hex).
-        const npContactAvatarKey = record.naturalPerson?.contactAvatarKey
-          ? await decryptFully(record.naturalPerson.contactAvatarKey)
-          : undefined;
-        const personaContactAvatarKey = record.persona?.contactAvatarKey
-          ? await decryptFully(record.persona.contactAvatarKey)
-          : undefined;
-        const decExtras = record.extraPersonas
-          ? await Promise.all((record.extraPersonas as ExtraPersona[]).map(async (ep: ExtraPersona) => ({
-              ...ep,
-              privateKey: ep.privateKey ? await decryptFully(ep.privateKey) : '',
-              avatarKey: ep.avatarKey ? await decryptFully(ep.avatarKey) : undefined,
-              contactAvatarKey: ep.contactAvatarKey ? await decryptFully(ep.contactAvatarKey) : undefined,
-            })))
-          : undefined;
-        const decEndpoint = record.bunkerEndpoint
-          ? {
-              publicKey: record.bunkerEndpoint.publicKey,
-              privateKey: record.bunkerEndpoint.privateKey
-                ? await decryptFully(record.bunkerEndpoint.privateKey)
-                : '',
-              createdAt: record.bunkerEndpoint.createdAt,
-              // Pair-flow state fields. The decoder
-              // previously only carried `publicKey`/`privateKey`/`createdAt`
-              // through, which silently dropped both fields on every read —
-              // meaning a successful `bindDependantBunkerClient` would write
-              // `authorizedClientPubkey` to IDB but the next reload would
-              // return the endpoint with `authorizedClientPubkey: undefined`.
-              // That, in turn, made the publisher gate
-              // (`endpoint.authorizedClientPubkey`) always fail, masking
-              // every paired-child handshake.
-              //
-              // `pairingSecret` is ciphertext at rest (2026-07-02 audit —
-              // encrypted on write above, symmetric with appBunkerEndpoint's
-              // pairingSecret). Decrypt only if present; tolerate failure as
-              // "no pair window open" rather than throwing the whole
-              // dependant out. `authorizedClientPubkey` stays clear (public
-              // pubkey, no secret).
-              pairingSecret: record.bunkerEndpoint.pairingSecret
-                ? await decryptFully(record.bunkerEndpoint.pairingSecret).catch(() => undefined)
-                : undefined,
-              authorizedClientPubkey: record.bunkerEndpoint.authorizedClientPubkey,
-            }
-          : undefined;
-        // App-bunker endpoint. PrivateKey + pairingSecret are
-        // ciphertext at rest; pairings are clear (no secrets). Decrypt the
-        // pairing secret only if present — empty/undefined means no
-        // pair window is open.
-        let decAppEndpoint: TrustedAppEndpoint | undefined;
-        if (record.appBunkerEndpoint) {
-          const ae = record.appBunkerEndpoint as TrustedAppEndpoint;
-          let decSecret: string | undefined = undefined;
-          if (ae.pairingSecret) {
-            try { decSecret = await decryptFully(ae.pairingSecret); }
-            catch { /* tolerate — treat as no pair window */ }
-          }
-          decAppEndpoint = {
-            publicKey: ae.publicKey,
-            privateKey: ae.privateKey ? await decryptFully(ae.privateKey) : '',
-            createdAt: ae.createdAt,
-            pairingSecret: decSecret,
-            pairings: Array.isArray(ae.pairings) ? ae.pairings : [],
-          };
-        }
-        dependants.push({
-          ...record,
-          id: realId,
-          naturalPerson: { ...record.naturalPerson, privateKey: npPriv, avatarKey: npAvatarKey, contactAvatarKey: npContactAvatarKey },
-          persona: { ...record.persona, privateKey: personaPriv, avatarKey: personaAvatarKey, contactAvatarKey: personaContactAvatarKey },
-          extraPersonas: decExtras,
-          bunkerEndpoint: decEndpoint,
-          appBunkerEndpoint: decAppEndpoint,
-          primaryKeypair: record.primaryKeypair || 'natural-person',
-          encrypted: false,
-        } as DependantIdentity);
+        dependants.push(await decryptDependantRow(record, realId, encryptionKey));
       } catch {
         // Decryption failed — SKIP this dependant entirely. Returning the
         // record with ciphertext in the privateKey fields would let
@@ -2272,9 +2488,23 @@ export async function loadDependantSignInFacts(dependantId: string): Promise<{ i
   };
 }
 
-export async function deleteDependant(pubkey: string): Promise<void> {
-  const db = await getDB();
-  await db.delete('identity', DEPENDANT_PREFIX + pubkey);
+/**
+ * Delete one dependant row, queued. With the unlock key, resolves with the
+ * record as it stood at the moment of deletion (read inside the same queued
+ * step, so a write that landed just before it is in it), or null when it could
+ * not be read or was not there. A caller that must act on what the row held
+ * (delete the blobs it pointed at) uses that instead of an earlier read.
+ */
+export function deleteDependant(pubkey: string, encryptionKey?: string): Promise<DependantIdentity | null> {
+  return runDependantWrite(async () => {
+    let removed: DependantIdentity | null = null;
+    if (encryptionKey) {
+      try { removed = await readDependantForWrite(pubkey, encryptionKey); } catch { removed = null; }
+    }
+    const db = await getDB();
+    await db.delete('identity', DEPENDANT_PREFIX + pubkey);
+    return removed;
+  });
 }
 
 // --- App-bunker endpoint (per-dependant trusted-app pairings) ---
@@ -2297,16 +2527,9 @@ export async function deleteDependant(pubkey: string): Promise<void> {
  */
 async function loadDependantOrThrow(dependantId: string, encryptionKey: string): Promise<DependantIdentity> {
   if (!encryptionKey) throw new Error('Encryption key required');
-  const db = await getDB();
-  const record = await db.get('identity', DEPENDANT_PREFIX + dependantId);
-  if (!record) throw new Error('Dependant not found');
-  // Re-derive the dependant via the canonical guardian-scoped reader so
-  // we share the multi-layer decryptFully path. Slightly heavier than a
-  // direct read but keeps decryption logic in one place.
-  if (!record.guardianPubkey) throw new Error('Dependant record missing guardianPubkey');
-  const all = await getDependants(record.guardianPubkey, encryptionKey);
-  const dep = all.find(d => d.id === dependantId);
-  if (!dep) throw new Error('Dependant not found after decrypt');
+  const dep = await readDependantForWrite(dependantId, encryptionKey);
+  if (!dep) throw new Error('Dependant not found');
+  if (!dep.guardianPubkey) throw new Error('Dependant record missing guardianPubkey');
   return dep;
 }
 
@@ -2317,58 +2540,64 @@ async function loadDependantOrThrow(dependantId: string, encryptionKey: string):
  * device. Cross-device sync of appBunkerEndpoint is OUT OF SCOPE for this
  * issue.
  */
-export async function ensureAppBunkerEndpoint(
+export function ensureAppBunkerEndpoint(
   dependantId: string,
   encryptionKey: string,
 ): Promise<TrustedAppEndpoint> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (dep.appBunkerEndpoint?.privateKey && dep.appBunkerEndpoint?.publicKey) {
-    return dep.appBunkerEndpoint;
-  }
-  const sk = generateSecretKey();
-  const privHex = bytesToHex(sk);
-  const pubHex = getPublicKey(sk);
-  sk.fill(0);
-  const endpoint: TrustedAppEndpoint = {
-    publicKey: pubHex,
-    privateKey: privHex,
-    createdAt: Math.floor(Date.now() / 1000),
-    pairings: [],
-  };
-  const updated: DependantIdentity = { ...dep, appBunkerEndpoint: endpoint };
-  await saveDependant(updated, encryptionKey);
-  return endpoint;
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (dep.appBunkerEndpoint?.privateKey && dep.appBunkerEndpoint?.publicKey) {
+      return dep.appBunkerEndpoint;
+    }
+    const sk = generateSecretKey();
+    const privHex = bytesToHex(sk);
+    const pubHex = getPublicKey(sk);
+    sk.fill(0);
+    const endpoint: TrustedAppEndpoint = {
+      publicKey: pubHex,
+      privateKey: privHex,
+      createdAt: Math.floor(Date.now() / 1000),
+      pairings: [],
+    };
+    const updated: DependantIdentity = { ...dep, appBunkerEndpoint: endpoint };
+    await writeDependantRecord(updated, encryptionKey);
+    return endpoint;
+  });
 }
 
 /** Mint and persist a fresh pairing secret. Used by PairDependantApp. */
-export async function setAppBunkerPairingSecret(
+export function setAppBunkerPairingSecret(
   dependantId: string,
   secret: string,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
-  if (dep.appBunkerEndpoint.pairingSecret === secret) return;
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairingSecret: secret },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
+    if (dep.appBunkerEndpoint.pairingSecret === secret) return;
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairingSecret: secret },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 /** Clear the in-flight secret (after a successful connect). */
-export async function clearAppBunkerPairingSecret(
+export function clearAppBunkerPairingSecret(
   dependantId: string,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) return;
-  if (!dep.appBunkerEndpoint.pairingSecret) return;
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairingSecret: undefined },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) return;
+    if (!dep.appBunkerEndpoint.pairingSecret) return;
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairingSecret: undefined },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 /**
@@ -2410,19 +2639,21 @@ function nextPairingsForBind(
  * check and consume an extra slot. This standalone variant remains for
  * tests + the rare path that doesn't own a paired secret.
  */
-export async function addAppBunkerPairing(
+export function addAppBunkerPairing(
   dependantId: string,
   pairing: TrustedAppPairing,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
-  const nextPairings = nextPairingsForBind(dep.appBunkerEndpoint.pairings, pairing);
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: nextPairings },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
+    const nextPairings = nextPairingsForBind(dep.appBunkerEndpoint.pairings, pairing);
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: nextPairings },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 /**
@@ -2438,41 +2669,45 @@ export async function addAppBunkerPairing(
  * Throws `Error('pairing slot limit reached')` on cap; the dispatcher
  * surfaces this back to the consumer as the NIP-46 error.
  */
-export async function addAppBunkerPairingAndClearSecret(
+export function addAppBunkerPairingAndClearSecret(
   dependantId: string,
   pairing: TrustedAppPairing,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
-  const nextPairings = nextPairingsForBind(dep.appBunkerEndpoint.pairings, pairing);
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: {
-      ...dep.appBunkerEndpoint,
-      pairings: nextPairings,
-      pairingSecret: undefined,
-    },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) throw new Error('Dependant has no app-bunker endpoint');
+    const nextPairings = nextPairingsForBind(dep.appBunkerEndpoint.pairings, pairing);
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: {
+        ...dep.appBunkerEndpoint,
+        pairings: nextPairings,
+        pairingSecret: undefined,
+      },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 /** Remove a pairing by clientPubkey. No-op if not present. */
-export async function removeAppBunkerPairing(
+export function removeAppBunkerPairing(
   dependantId: string,
   clientPubkey: string,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) return;
-  const lcClient = clientPubkey.toLowerCase();
-  const next = dep.appBunkerEndpoint.pairings.filter(p => p.clientPubkey.toLowerCase() !== lcClient);
-  if (next.length === dep.appBunkerEndpoint.pairings.length) return;
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) return;
+    const lcClient = clientPubkey.toLowerCase();
+    const next = dep.appBunkerEndpoint.pairings.filter(p => p.clientPubkey.toLowerCase() !== lcClient);
+    if (next.length === dep.appBunkerEndpoint.pairings.length) return;
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 /** Read-only view of pairings for a dependant. */
@@ -2485,25 +2720,27 @@ export async function listAppBunkerPairings(
 }
 
 /** Bump lastSeenAt for an existing pairing. No-op if missing. */
-export async function touchAppBunkerPairing(
+export function touchAppBunkerPairing(
   dependantId: string,
   clientPubkey: string,
   encryptionKey: string,
 ): Promise<void> {
-  const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-  if (!dep.appBunkerEndpoint) return;
-  const lcClient = clientPubkey.toLowerCase();
-  const existing = dep.appBunkerEndpoint.pairings.find(p => p.clientPubkey.toLowerCase() === lcClient);
-  if (!existing) return;
-  const now = Math.floor(Date.now() / 1000);
-  const next = dep.appBunkerEndpoint.pairings.map(p =>
-    p.clientPubkey.toLowerCase() === lcClient ? { ...p, lastSeenAt: now } : p,
-  );
-  const updated: DependantIdentity = {
-    ...dep,
-    appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
-  };
-  await saveDependant(updated, encryptionKey);
+  return runDependantWrite(async () => {
+    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
+    if (!dep.appBunkerEndpoint) return;
+    const lcClient = clientPubkey.toLowerCase();
+    const existing = dep.appBunkerEndpoint.pairings.find(p => p.clientPubkey.toLowerCase() === lcClient);
+    if (!existing) return;
+    const now = Math.floor(Date.now() / 1000);
+    const next = dep.appBunkerEndpoint.pairings.map(p =>
+      p.clientPubkey.toLowerCase() === lcClient ? { ...p, lastSeenAt: now } : p,
+    );
+    const updated: DependantIdentity = {
+      ...dep,
+      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
+    };
+    await writeDependantRecord(updated, encryptionKey);
+  });
 }
 
 // --- Bunker Client Secret (encrypted) ---
@@ -3011,6 +3248,7 @@ export async function purgeAllUserData(): Promise<void> {
   forgetSyncCacheKeys();
   clearQrCardPrefs();
   clearKeepNicknames();
+  clearGameChoices();
   const db = await getDB();
   await db.clear('identity');
   await db.clear('contacts');

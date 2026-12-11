@@ -74,6 +74,8 @@ export interface DeviceStatus {
   masterNpubHex: string;
   version?: string;
   slots?: number;
+  /** `get_status.max_client_slots`: the per-identity pairing cap (operator's full status only). Absent on older firmware and a truncated status: read it through `maxConnectSlots`, which defaults to 16. */
+  maxClientSlots?: number;
   /** `get_status.relays_live`: the relays the device is actually listening on
    *  (primary first). Absent on a truncated status and for a delegated operator. */
   relaysLive?: string[];

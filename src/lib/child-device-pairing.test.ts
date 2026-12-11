@@ -9,7 +9,7 @@ import { listClients, revokeClient, type HeartwoodMgmtClient } from './heartwood
 import { buildPersonaFirstDependant } from './dependant-record';
 import { mergeDependantWithLocal } from './dependants-sync';
 import {
-  childDirectPersona, clientKeyInUse, pendingRuleSeeds, phoneServedDependants, retryPendingChildRevokes, replyPersonas, revokeChildDeviceSlot, unconfirmedMintSlots, usesChildDirectPairing,
+  childDirectPersona, clientKeyInUse, maxConnectSlots, MAX_CONNECT_SLOTS, pendingRuleSeeds, phoneServedDependants, retryPendingChildRevokes, replyPersonas, revokeChildDeviceSlot, unconfirmedMintSlots, usesChildDirectPairing,
 } from './child-device-pairing';
 import type { RememberedGrant } from '../types/grants';
 import type { DeviceClientSlot } from './heartwood-mgmt-types';
@@ -122,6 +122,19 @@ describe('child-device-pairing', () => {
     const local = paired();
     const remote = { ...dep(), childDevice: undefined };
     expect(mergeDependantWithLocal(remote, local).childDevice).toEqual(local.childDevice);
+  });
+});
+
+describe('maxConnectSlots', () => {
+  it('takes the device-reported cap, and is 16 when it says nothing usable', () => {
+    expect(maxConnectSlots({ maxClientSlots: 32 })).toBe(32);
+    expect(maxConnectSlots({ maxClientSlots: 16 })).toBe(16);
+    expect(maxConnectSlots({})).toBe(16);
+    expect(maxConnectSlots(null)).toBe(16);
+    expect(maxConnectSlots(undefined)).toBe(16);
+    expect(maxConnectSlots({ maxClientSlots: 0 })).toBe(16);
+    expect(maxConnectSlots({ maxClientSlots: 2.5 })).toBe(16);
+    expect(MAX_CONNECT_SLOTS).toBe(16);
   });
 });
 

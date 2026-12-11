@@ -2,6 +2,7 @@ import { isNaturalPersonActive, REAL_IDENTITY_DORMANT_PRIMARY_COPY } from '../li
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SignetIdentity, ExtraPersona, ExtraPersonaTombstone, RemotePersonasPatch } from '../types';
 import * as db from '../lib/db';
+import { requireCredentialBackupChoice } from '../lib/credential-backup-state';
 import { createNewIdentity, importFromMnemonic, importFromNsec, importFromLiteMnemonic, deriveExtraPersona } from '../lib/signet';
 import type { ExtraPersonaDeviceDerive } from '../lib/heartwood-dependant-create';
 import type { RestoredProfile } from '../lib/profile-restore';
@@ -12,6 +13,7 @@ import { applyRemotePersonasPatch } from '../lib/apply-remote-personas';
 import { sanitizeDisplayName } from '../lib/text-sanitize';
 import type { Nip05CheckResult } from '../lib/nip05-check';
 import { resolvePublicProfileBase } from '../lib/public-profile-base';
+import { collectSlotBlobsToDelete, deleteRemovedBlobs, type BlobDeleter, type SlotBlobToDelete } from '../lib/blob-deletion';
 
 /**
  * Derive the Professional Persona keypair from the identity's mnemonic and
@@ -33,13 +35,29 @@ export async function deriveAndStoreProPersona(
   return keypair;
 }
 
-export function useIdentity(encryptionKey?: string | null) {
+export function useIdentity(
+  encryptionKey?: string | null,
+  options?: {
+    /**
+     * Deletes one of this install's Blossom blobs (App's `deleteOwnBlob`: R1
+     * is enforced there). Without it, deleting a persona leaves its blobs alone.
+     */
+    deleteBlob?: BlobDeleter;
+  },
+) {
   const [identities, setIdentities] = useState<SignetIdentity[]>([]);
   const [activeIdentity, setActiveIdentity] = useState<SignetIdentity | null>(null);
   // Start loading as true and only flip to false after the first DB read completes.
   // This prevents the onboarding screen from flashing while IndexedDB is being read.
   const [loading, setLoading] = useState(true);
   const hasLoadedOnce = useRef(false);
+  // The key as of the latest render: a setter awaiting slow work (an upload)
+  // holds the key of the render that created it, and must not save decrypted
+  // records or reload them into state after a lock cleared them.
+  const liveKeyRef = useRef(encryptionKey);
+  useEffect(() => { liveKeyRef.current = encryptionKey; }, [encryptionKey]);
+  const deleteBlobRef = useRef(options?.deleteBlob);
+  deleteBlobRef.current = options?.deleteBlob;
 
   const loadAll = useCallback(async () => {
     const raw = await db.getAllIdentities();
@@ -141,6 +159,7 @@ export function useIdentity(encryptionKey?: string | null) {
     const identity = importFromMnemonic(mnemonic, displayName, primaryKeypair, isChild, guardianPubkey);
     const key = overrideEncryptionKey || encryptionKey;
     if (!key) throw new Error('Encryption key required');
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -240,6 +259,7 @@ export function useIdentity(encryptionKey?: string | null) {
       // NP intentionally NOT seeded — see comment above.
     }
 
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -319,6 +339,7 @@ export function useIdentity(encryptionKey?: string | null) {
       }
     }
 
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -334,6 +355,7 @@ export function useIdentity(encryptionKey?: string | null) {
     const identity = importFromLiteMnemonic(mnemonic, liteIdentityName, displayName);
     const key = overrideEncryptionKey || encryptionKey;
     if (!key) throw new Error('Encryption key required');
+    await requireCredentialBackupChoice(identity.naturalPerson.publicKey);
     await db.saveIdentityEncrypted(identity, key);
     await db.savePreferences({ ...(await db.getPreferences()), activeAccountId: identity.id });
     await loadAll();
@@ -750,11 +772,17 @@ export function useIdentity(encryptionKey?: string | null) {
   const setPersonaAvatar = useCallback(async (
     target: 'natural-person' | 'persona' | string,
     avatar: { hash: string; blossomUrl: string; keyHex: string; updatedAt: number },
-  ) => {
-    if (!activeIdentity) return;
+  ): Promise<{ previous?: { hash: string; server: string } }> => {
+    if (!activeIdentity) throw new Error('No identity');
     if (!encryptionKey) throw new Error('Cannot save identity without encryption key');
     const decrypted = await db.loadIdentityDecrypted(activeIdentity.id, encryptionKey);
     if (!decrypted) throw new Error('Could not decrypt identity — wrong key?');
+    // Read from the record being replaced, so the caller deletes the right blob.
+    const slot = target === 'natural-person' ? decrypted.naturalPerson
+      : target === 'persona' ? decrypted.persona
+      : decrypted.extraPersonas?.find(p => p.publicKey === target);
+    if (!slot) throw new Error('Persona not found');
+    const previous = slot.avatarHash && slot.avatarBlossomUrl ? { hash: slot.avatarHash, server: slot.avatarBlossomUrl } : undefined;
 
     let updated: SignetIdentity;
     if (target === 'natural-person') {
@@ -794,8 +822,11 @@ export function useIdentity(encryptionKey?: string | null) {
       updated = { ...decrypted, extraPersonas: extras };
     }
 
+    // Locked (or re-keyed) during the decrypt: save nothing, reload nothing.
+    if (liveKeyRef.current !== encryptionKey) throw new Error('Cannot save identity without encryption key');
     await db.saveIdentityEncrypted(updated, encryptionKey);
-    await loadAll();
+    if (liveKeyRef.current === encryptionKey) await loadAll();
+    return { previous };
   }, [activeIdentity, loadAll, encryptionKey]);
 
   /**
@@ -806,11 +837,15 @@ export function useIdentity(encryptionKey?: string | null) {
    */
   const clearPersonaAvatar = useCallback(async (
     target: 'natural-person' | 'persona' | string,
-  ) => {
-    if (!activeIdentity) return;
+  ): Promise<{ previous?: { hash: string; server: string } }> => {
+    if (!activeIdentity) return {};
     if (!encryptionKey) throw new Error('Cannot save identity without encryption key');
     const decrypted = await db.loadIdentityDecrypted(activeIdentity.id, encryptionKey);
     if (!decrypted) throw new Error('Could not decrypt identity — wrong key?');
+    const slot = target === 'natural-person' ? decrypted.naturalPerson
+      : target === 'persona' ? decrypted.persona
+      : decrypted.extraPersonas?.find(p => p.publicKey === target);
+    const previous = slot?.avatarHash && slot.avatarBlossomUrl ? { hash: slot.avatarHash, server: slot.avatarBlossomUrl } : undefined;
 
     const cleared = {
       avatarHash: undefined,
@@ -829,8 +864,10 @@ export function useIdentity(encryptionKey?: string | null) {
       );
       updated = { ...decrypted, extraPersonas: extras };
     }
+    if (liveKeyRef.current !== encryptionKey) throw new Error('Cannot save identity without encryption key');
     await db.saveIdentityEncrypted(updated, encryptionKey);
-    await loadAll();
+    if (liveKeyRef.current === encryptionKey) await loadAll();
+    return { previous };
   }, [activeIdentity, loadAll, encryptionKey]);
 
   /**
@@ -1117,12 +1154,16 @@ export function useIdentity(encryptionKey?: string | null) {
    * a later addPersona. The user is still pushed toward Hide in the UI;
    * Delete is the explicit power-user path.
    */
-  const removeExtraPersona = useCallback(async (publicKey: string) => {
-    if (!activeIdentity) return;
+  const removeExtraPersona = useCallback(async (publicKey: string): Promise<{ deletion: Promise<void> }> => {
+    if (!activeIdentity) return { deletion: Promise.resolve() };
     if (!encryptionKey) throw new Error('Cannot save identity without encryption key');
     const decrypted = await db.loadIdentityDecrypted(activeIdentity.id, encryptionKey);
     if (!decrypted) throw new Error('Could not decrypt identity — wrong key?');
     const removedPersona = (decrypted.extraPersonas ?? []).find(p => p.publicKey === publicKey);
+    // Its in-app avatar and card backdrop, read from the stored record before
+    // the slot goes. Never the #242 share copy (only Stop sharing deletes it)
+    // and never the public picture or banner (their own rules apply).
+    const blobs: SlotBlobToDelete[] = removedPersona ? collectSlotBlobsToDelete(decrypted, ['avatar', 'backdrop'], [publicKey]) : [];
     const extras = (decrypted.extraPersonas ?? []).filter(p => p.publicKey !== publicKey);
     let tombstones = decrypted.extraPersonaTombstones ?? [];
     // Only derived extras (persona-N, never imported) get a tombstone — an
@@ -1137,7 +1178,16 @@ export function useIdentity(encryptionKey?: string | null) {
     }
     const updated: SignetIdentity = { ...decrypted, extraPersonas: extras, extraPersonaTombstones: tombstones };
     await db.saveIdentityEncrypted(updated, encryptionKey);
+    // The slot is gone from the stored record, so the deleter's R1 check (it
+    // reads the stored rows) no longer sees it; a blob another slot still
+    // shows is kept. Started, not awaited: a slow server never holds the
+    // delete. Locked or unreachable: recorded as an orphan for the sweep.
+    const deleteBlob = deleteBlobRef.current;
+    const deletion = blobs.length > 0 && deleteBlob
+      ? deleteRemovedBlobs(blobs, { deleteBlob, isLive: () => !!liveKeyRef.current })
+      : Promise.resolve();
     await loadAll();
+    return { deletion };
   }, [activeIdentity, loadAll, encryptionKey]);
 
   /**

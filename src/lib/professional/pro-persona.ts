@@ -10,7 +10,7 @@ import { deriveExtraPersona } from '../signet';
 import type { SigningBackend } from '../signing-backend';
 import { publishEvent } from '../relay-service';
 import { fetchExistingProfile } from '../existing-profile';
-import { renameOnlyKindZero } from '../public-profile-publish';
+import { renameOnlyKindZero, PROFILE_CHECK_FAILED_MESSAGE } from '../public-profile-publish';
 
 /** The canonical nsec-tree path token for the Professional Persona. */
 const PRO_PERSONA_DERIVATION_TOKEN = 'professional';
@@ -76,9 +76,13 @@ export function proModeBlockedReason(
 /**
  * Pro rename for a Pro profile that is NOT published through Signet's card
  * (`publicProfile.enabled` is not true): publish the NAME only. Looks up the
- * latest kind-0 and renames within it (every other key and tag kept verbatim);
- * with none usable it publishes `{ name, display_name }`. Never touches card
- * fields, the stored base or the publication state. Throws on publish failure.
+ * latest kind-0 and renames within it (every other key and tag kept verbatim).
+ * With none, it publishes `{ name, display_name }` ONLY when the lookup
+ * confirmed there is none (at least two relays answered EOSE empty, none timed
+ * out or errored). A lookup that threw, was unreachable or could not confirm
+ * absence refuses with a "couldn't check" error before anything is signed.
+ * Never touches card fields, the stored base or the publication state. Throws
+ * on refusal or publish failure.
  */
 export async function publishProNameOnly(
   proPublicKey: string,
@@ -87,11 +91,19 @@ export async function publishProNameOnly(
   lookupRelays: string[],
   relayUrl?: string,
 ): Promise<void> {
-  let found: Awaited<ReturnType<typeof fetchExistingProfile>> = null;
+  let found: Awaited<ReturnType<typeof fetchExistingProfile>>;
   try {
-    found = await fetchExistingProfile(proPublicKey, relayUrl ? [relayUrl, ...lookupRelays] : lookupRelays);
-  } catch { /* publish name-only */ }
-  const base = found && found !== 'unreachable' ? found.event : undefined;
+    found = await fetchExistingProfile(
+      proPublicKey,
+      relayUrl ? [relayUrl, ...lookupRelays] : lookupRelays,
+      undefined,
+      { confirmAbsence: true },
+    );
+  } catch {
+    throw new Error(PROFILE_CHECK_FAILED_MESSAGE);
+  }
+  if (found === 'unreachable') throw new Error(PROFILE_CHECK_FAILED_MESSAGE);
+  const base = found ? found.event : undefined;
   const renamed = renameOnlyKindZero(base, displayName);
   if (!renamed) return;
   const now = Math.floor(Date.now() / 1000);

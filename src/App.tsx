@@ -25,8 +25,11 @@ import { useChildContactOutbox } from './hooks/useChildContactOutbox';
 import { childRailExtraRelays, childRailRelay, guardianRailPubkey, guardianToChildRelays, publishesToChildOn, withChildRailRelay } from './lib/paired-child-rail';
 import { sanitizeDisplayName } from './lib/text-sanitize';
 import { vaultPurpose } from 'signet-protocol/experimental';
-import { rotatePrivateVaultDataset } from './lib/private-vault-sync';
-import { supportsPrivateVaultRotationLock } from './lib/private-vault-lock';
+import { changeProtectedCredentialBackupWords, enrolProtectedCredentials, rotatePrivateVaultDataset } from './lib/private-vault-sync';
+import { generateCredentialBackupWords, loadCredentialBackupState, requireCredentialBackupChoice, saveCredentialBackupState } from './lib/credential-backup-state';
+import { fetchCredentialsSync, SYNC_D_TAG as LEGACY_CREDENTIALS_TAG } from './lib/credentials-sync';
+import { getSyncSeen } from './lib/sync-seen';
+import { supportsPrivateVaultRotationLock, withPrivateVaultLock } from './lib/private-vault-lock';
 import { useChildContactPolicy, useChildContactPolicyPublisher } from './hooks/useChildContactPolicy';
 import { projectChildContactPolicy, sealChildContactPolicy } from './lib/child-contact-policy-wire';
 import { contactPolicySigningBackend } from './lib/contact-policy-signing-backend';
@@ -68,7 +71,7 @@ import { relayListWithDisabled } from './lib/relay-disable';
 import { toWire as profilesChangeWire } from './lib/personas-sync';
 import { toSyncWire as dependantChangeWire } from './lib/dependants-sync';
 import { usePrivateVaults, legacyVaultWriteAllowed, type PrivateVaultHealth } from './hooks/usePrivateVaults';
-import { hasLocalVaultTree, privateVaultJobs } from './lib/private-vault-jobs';
+import { hasLocalVaultTree, legacyCredentialVaultJob, privateVaultJobs, protectedCredentialVaultJob } from './lib/private-vault-jobs';
 import { buildIndependenceTransfer, independenceSourceRevision, independenceTransferProblem, publishIndependenceMirror } from './lib/independence-transfer';
 import { closeIndependenceSource, independenceDraftWords, listIndependenceArchives, newIndependenceDeviceId, readIndependenceSource } from './lib/independence-store';
 import type { IndependenceArchive } from './lib/independence-store';
@@ -84,7 +87,8 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import type { Page, CarouselRow, SignetIdentity, KnownPlace } from './types';
 import { resolveAuthSelectionIdentity, findRowForGuardianKeypair, findRowForDependant, resolveDependantCardSlot } from './lib/carousel-utils';
 import { resolveSelectedPubkey } from './lib/auth-selection';
-import { deleteOwnedBlob, deleteReplacedAvatar, deleteStoppedShareCopy, findSlotBlobs, type DeleteOutcome } from './lib/blob-deletion';
+import { deleteOwnedBlob, deleteStoppedShareCopy, findSlotBlobs, sweepOrphanBlobs, type DeleteOutcome } from './lib/blob-deletion';
+import { setSlotAvatar, clearSlotAvatar, avatarChangeOutcome } from './lib/avatar-send';
 import { PUBLIC_PICTURE_UPLOADER_DOMAIN, VENUE_PHOTO_UPLOADER_DOMAIN } from './lib/blossom-uploader';
 import { downscaleAvatar, uploadAvatar, uploadPublicPicture, fetchAvatar, uploadContactAvatar, AVATAR_MAX_EDGE_PX, PUBLIC_PICTURE_MAX_EDGE_PX, PUBLIC_BANNER_MAX_EDGE_PX } from './lib/avatar';
 import { generateContactAvatarKey } from './lib/photo-crypto';
@@ -130,6 +134,7 @@ import { useDependantStatusPublisher } from './hooks/useDependantStatusPublisher
 import { useDependantStatus } from './hooks/useDependantStatus';
 import { usePersonaInventoryPublisher } from './hooks/usePersonaInventoryPublisher';
 import { usePersonaInventory } from './hooks/usePersonaInventory';
+import { useBackdropBackfill } from './hooks/useBackdropBackfill';
 import { useBunkerServer, type BunkerRoute, type BunkerServeStatus } from './hooks/useBunkerServer';
 import { useEscalations } from './hooks/useEscalations';
 import {
@@ -172,6 +177,7 @@ import { BunkerApprovalModal } from './components/BunkerApprovalModal';
 import { Nip55ApprovalModal } from './components/Nip55ApprovalModal';
 import { useNip55Server } from './hooks/useNip55Server';
 import { phoneAppsKeyExpired } from './lib/phone-apps-window';
+import { nip55GrantFor } from './lib/nip55';
 import { usePreferences } from './hooks/usePreferences';
 import { ScannerSettingsProvider, usePublishScannerSettings } from './components/ScannerSettingsContext';
 import { useDocuments } from './hooks/useDocuments';
@@ -227,6 +233,7 @@ import { SettingsMenu } from './pages/SettingsMenu';
 import { GuardianSettings } from './pages/GuardianSettings';
 import { GuardianActivityRoute, ChildActivityRoute } from './pages/Activity';
 import { SecuritySettings } from './pages/SecuritySettings';
+import { CredentialBackupSettings, type CredentialBackupMode } from './components/CredentialBackupSettings';
 import { Profile } from './pages/Profile';
 import { Personas } from './pages/Personas';
 import { AdvancedSettings } from './pages/AdvancedSettings';
@@ -364,10 +371,14 @@ import { parseHeartwoodIdentities } from './lib/heartwood-identities';
 import { useExtraHeartwoodOperators } from './hooks/useExtraHeartwoodOperators';
 import type { HeartwoodMgmtClient } from './lib/heartwood-mgmt';
 import { useSignerLinkRecovery } from './hooks/useSignerLinkRecovery';
-import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS } from './lib/signing-backend';
+import { LocalSigningBackend, BunkerSigningBackend, Nip07SigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, generateBunkerClientSecret, CARD_REQUEST_TIMEOUT_MS, BunkerPubkeyMismatchError } from './lib/signing-backend';
 import { deriveRailKeypair, publishSnapshot, revokeCompanionGrant, SNAPSHOT_D_TAG } from './lib/companion-rail';
 import { ACK_KIND, buildPairingAckContent, parsePairingRequest } from './lib/companion-pair';
 import { routeNativeUrl, contactInviteFromNativeUrl, isUnactionableMysignetLink, NATIVE_LINK_NOTHING_TO_OPEN_COPY } from './lib/native-url';
+import { openKeepGameLink } from './lib/keep-games';
+import { useKeepInviteLink } from './hooks/useKeepInviteLink';
+import { dedupeAfterSettled } from './lib/keep-invite-link';
+import { KeepInviteConfirm } from './components/KeepInviteConfirm';
 import { ContactsGrantChildCode } from './components/ContactsGrantChildCode';
 import type { PairingRequest } from './lib/companion-pair';
 // Contacts v2 app grants (Phase E, Task 22). The approval screen, the pairing
@@ -415,6 +426,9 @@ import {
 import { identityKeypairs } from './lib/contacts-sync';
 import { deleteIdentityRecord } from './lib/db';
 import { forgetCardBackdrop } from './hooks/useCardBackdrop';
+import { buildDependantBackdropLookup } from './lib/backdrop-send';
+import { useGuardianBackdrops } from './hooks/useGuardianBackdrops';
+import { DependantBackdropContext } from './lib/backdrop-send-context';
 import { forgetSyncCacheKeys } from './lib/sync-decrypt-cache';
 import { forgetDerivedKeys, rememberDerivedKeysFor } from './lib/crypto-store';
 import { isAppInForeground, subscribeAppForeground } from './lib/app-foreground';
@@ -425,6 +439,8 @@ import { useChildRulesSync } from './hooks/useChildRulesSync';
 import { useChildRulesPublisher } from './hooks/useChildRulesPublisher';
 import { useChildActivityPublisher } from './hooks/useChildActivityPublisher';
 import { buildUnpairedNotice } from './lib/child-activity';
+import { clearThenPublishLegacyUnpair, legacyUnpairTarget, type LegacyUnpairTarget } from './lib/legacy-child-unpair';
+import { useLegacyChildUnpaired } from './hooks/useLegacyChildUnpaired';
 import { pendingRuleSeeds, phoneServedDependants, usesChildDirectPairing } from './lib/child-device-pairing';
 import { useChildAsks, type PendingChildAsk } from './hooks/useChildAsks';
 import { createSerialQueue } from './lib/contacts-v2-queue';
@@ -439,6 +455,9 @@ import { buildOwnerPersonaRoutes } from './lib/persona-bunker-routes';
 import { resolveDependantRouteSlots } from './lib/dependant-route-slots';
 import { resolveGuardianBackend, assertSigningIdentity, approvalGuardianPubkeys, approvalDependantSignable, isImportedGuardianPersona } from './lib/guardian-signing';
 import { backendsTargetId } from './lib/backends-target';
+import { signerRefusalReason, signerRefusalCopy, type SignerRefusalReason } from './lib/signer-refusal';
+import { checkRepairCode, refusalDeviceKind, RepairCodeError } from './lib/signer-repair';
+import { RepairSignerSheet } from './components/RepairSignerSheet';
 import { BunkerBackendRouter, createRouterWithRetry, routedSignerUnavailableMessage, resolveNpBunkerBackend, resolveSlotBunkerBackend, resolveServerTransportBackend } from './lib/bunker-router';
 import { addDependantRequestAllowed, childSiteAppId, buildChildDirectRoutes, childCarouselFilter, childAllowedPersonas, childDirectRelayPreferences, childDirectStubIdentity, childDirectWithheldSlots, childOwnActsBackend, childSignInBackend, escalationsAvailable, gatedSigningBackend, signInBunkerHandoff, isDirectChildInstall, legacyRailIdentity, childSignerKind, type ChildGateOutcome } from './lib/child-bunker';
 import { useChildConnectStall } from './hooks/useChildConnectStall';
@@ -502,8 +521,8 @@ import { useRosterWatch } from './hooks/useRosterWatch';
 import { isAuthSetUp, generateEncryptionKey, clearAuthData, getAuthMethod, authenticateGrace } from './lib/auth';
 import { resolveLegacyGuestKey, nextLegacyMigrationState, isLegacyUnprotectedInstall } from './lib/legacy-guest';
 import { PAGE_AUTH_CONTEXTS, type PurposeContext } from './lib/auth-purposes';
-import { forgetChildRuleCache, loadIdentityDecrypted, cleanupUnencryptedIdentities, purgeAllUserData, saveBunkerSecret, deleteBunkerSecret, setPairedChildIdentityApprovals, loadBunkerSecret, getPreferences, savePreferences, migrateCleartextBunkerUri, saveIdentityEncrypted, saveChildModeSession, loadChildModeSession, clearChildModeSession, loadDependantSignInFacts, savePairedChild, loadPairedChild, markPairedChildConnected, listPairedChildMetas, listAllGrantsIncludingTombstones, getChildSettings, saveConnectedClient, deleteConnectedClient, getConnectedClient, addAppBunkerPairingAndClearSecret as dbAddAppBunkerPairingAndClearSecret, ensureAppBunkerEndpoint as dbEnsureAppBunkerEndpoint, setAppBunkerPairingSecret as dbSetAppBunkerPairingSecret, listAppBunkerPairings as dbListAppBunkerPairings, removeAppBunkerPairing as dbRemoveAppBunkerPairing, repairPairedChild, clearPairedChildPersonaRevision, saveContactAvatar, clearGraceState, clearGraceKey, listCompanionGrants, saveCompanionGrant, getContacts, getKens, saveDependant, loadProPersonaDecrypted, saveProPersonaEncrypted } from './lib/db';
-import { stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences } from './lib/heartwood-strip';
+import { forgetChildRuleCache, loadIdentityDecrypted, cleanupUnencryptedIdentities, purgeAllUserData, saveBunkerSecret, deleteBunkerSecret, setPairedChildIdentityApprovals, loadBunkerSecret, getPreferences, savePreferences, migrateCleartextBunkerUri, saveIdentityEncrypted, saveChildModeSession, loadChildModeSession, clearChildModeSession, loadDependantSignInFacts, savePairedChild, loadPairedChild, markPairedChildConnected, listPairedChildMetas, listAllGrantsIncludingTombstones, getChildSettings, saveConnectedClient, deleteConnectedClient, getConnectedClient, addAppBunkerPairingAndClearSecret as dbAddAppBunkerPairingAndClearSecret, ensureAppBunkerEndpoint as dbEnsureAppBunkerEndpoint, setAppBunkerPairingSecret as dbSetAppBunkerPairingSecret, listAppBunkerPairings as dbListAppBunkerPairings, removeAppBunkerPairing as dbRemoveAppBunkerPairing, repairPairedChild, clearPairedChildPersonaRevision, saveContactAvatar, clearGraceState, clearGraceKey, listCompanionGrants, saveCompanionGrant, getContacts, getKens, loadProPersonaDecrypted, saveProPersonaEncrypted } from './lib/db';
+import { stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences, restoreDependantPrivateKeys } from './lib/heartwood-strip';
 import type { EnrolmentSlot } from './lib/heartwood-enrolment';
 import { deriveDependantOnDevice, deriveExtraPersonaOnDevice, trackDeviceDerive } from './lib/heartwood-dependant-create';
 import type { HeartwoodRequestFn } from './lib/heartwood-dependant-create';
@@ -761,7 +780,9 @@ function AppContent() {
   // `no-store`, so each update() reliably picks up the new worker.
   const { needRefresh, updateServiceWorker } = useSwUpdate();
 
-  const { identity, loading: identityLoading, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName, addPersona, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: reloadIdentity } = useIdentity(encryptionKey);
+  const { identity, loading: identityLoading, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName: updateDisplayNameRaw, addPersona: addPersonaRaw, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: reloadIdentity } = useIdentity(encryptionKey,
+    // `deleteOwnBlob` is declared further down; it only runs when a persona is deleted.
+    { deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server) });
   const activePubkey = identity ? getActivePubkey(identity) : undefined;
   const npActive = identity ? isNaturalPersonActive(identity) : false;
   // Session-level hide for the Android app promo. Snooze persistence lives in
@@ -816,6 +837,19 @@ function AppContent() {
   // status banner, the contacts-v2 import scope and every `isPairedChild ?`
   // branch below read THIS const — never a second copy of the same test.
   const isPairedChild = preferences.signingMode === 'paired-child';
+
+  // A child's phone never renames a persona or adds one: the guardian names
+  // and creates them on their phone (the persona inventory brings them here).
+  // The UI already withholds both; these are the second lock, so no screen,
+  // deep link or future caller can reach the writes.
+  const updateDisplayName = useCallback((...args: Parameters<typeof updateDisplayNameRaw>): ReturnType<typeof updateDisplayNameRaw> => {
+    if (isPairedChild) return Promise.reject(new Error(CHILD_SIDE_COPY.namesGuardianManaged));
+    return updateDisplayNameRaw(...args);
+  }, [isPairedChild, updateDisplayNameRaw]);
+  const addPersona = useCallback((...args: Parameters<typeof addPersonaRaw>): ReturnType<typeof addPersonaRaw> => {
+    if (isPairedChild) return Promise.reject(new Error(CHILD_SIDE_COPY.guardianManages));
+    return addPersonaRaw(...args);
+  }, [isPairedChild, addPersonaRaw]);
 
   // M1 (2026-07-02 audit): AppPreferences.bunkerUri carries a reusable
   // NIP-46 reauth secret and is encrypted at rest (see db.savePreferences).
@@ -931,8 +965,10 @@ function AppContent() {
   // Always use NP pubkey for dependant lookup — dependants are stored with guardianPubkey
   // as the NP key, so switching to persona must not lose sight of them.
   const guardianNpPubkey = identity?.naturalPerson.publicKey;
-  const { dependants, loading: dependantsLoading, loadedWithKey: dependantsLoadedWithKey, addDependant, importDependant, removeDependant: removeDependantRecord, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, updateDependantName, updateDependantPhoto, switchDependantPrimary, updateDependantPersonaName, activateDependantNaturalPerson, addDependantPersona, updatePersonaVisibility, removeDependantExtraPersona, reorderDependants, ensureDependantBunkerEndpoint, clearDependantBunkerEndpoint, saveDependantPairingSecret, bindDependantBunkerClient, setDependantPersonaAvatar, clearDependantPersonaAvatar, setDependantPersonaContactAvatar, clearDependantPersonaContactAvatar, setDependantPersonaPublicProfile, clearDependantPersonaPublicProfile, setDependantSlotNip05Check, setDepExtraPersonaHidden, reload: reloadDependants, loadFreshDependants } = useDependants(
+  const { dependants, loading: dependantsLoading, loadedWithKey: dependantsLoadedWithKey, addDependant, importDependant, removeDependant: removeDependantRecord, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, updateDependantName, updateDependantPhoto, switchDependantPrimary, updateDependantPersonaName, activateDependantNaturalPerson, addDependantPersona, updatePersonaVisibility, removeDependantExtraPersona, removeChildDevicePersona, reorderDependants, ensureDependantBunkerEndpoint, clearDependantBunkerEndpoint, saveDependantPairingSecret, bindDependantBunkerClient, setDependantPersonaAvatar, clearDependantPersonaAvatar, setDependantPersonaContactAvatar, clearDependantPersonaContactAvatar, setDependantPersonaBackdrop, setDependantPersonaPublicProfile, clearDependantPersonaPublicProfile, setDependantSlotNip05Check, setDepExtraPersonaHidden, reload: reloadDependants, loadFreshDependants, mutateDependantRecord, clearDependantBackdrops } = useDependants(
     guardianNpPubkey, identity?.id, encryptionKey,
+    // `deleteOwnBlob` is declared just below; it only runs when a removal or an unpair fires.
+    { deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server) },
   );
 
   // Blossom blob deletion (design 2026-10-07 §2). Signs with the HMAC uploader
@@ -944,9 +980,34 @@ function AppContent() {
   // reads the live key, so a closure kept across a lock cannot delete after it.
   const deleteOwnBlob = (domain: string, hash: string, server: string, key: string | null = encryptionKeyRef.current): Promise<DeleteOutcome> =>
     deleteOwnedBlob({ hash, server, domain, encryptionKey: key });
-  /** Delete the private avatar a Change/Remove just replaced (R3); resolves with the one-line result. */
-  const dropReplacedAvatar = (old: { hash: string; server: string } | undefined, newHash: string | undefined, key: string): Promise<string | undefined> =>
-    deleteReplacedAvatar(old, newHash, (domain, hash, server) => deleteOwnBlob(domain, hash, server, key));
+  // A guardian-set card backdrop for a dependant's persona goes to the child's
+  // phone, encrypted, over the persona inventory. This is the card-to-child link
+  // `useCardBackdrop` reads from context; a paired-child install gets none, so it
+  // never uploads. The key is read live at send time, and the upload is signed by
+  // the backdrop-domain HMAC uploader (never a key derived from the content key).
+  const dependantBackdropLookup = useMemo(() => buildDependantBackdropLookup({
+    isPairedChild,
+    dependants,
+    getKey: () => encryptionKeyRef.current,
+    blossomUrl: preferences.defaultBlossomUrl ?? DEFAULT_BLOSSOM_URL,
+    blossomConsent,
+    setSlot: (depId, target, meta, sentDigest, stillCurrent) => setDependantPersonaBackdrop(depId, target, meta
+      ? { hash: meta.hash, blossomUrl: meta.blossomUrl, keyHex: meta.keyHex, updatedAt: meta.updatedAt, sentDigest }
+      : null, { stillCurrent }),
+    deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server),
+  // `deleteOwnBlob` reads the live key from a ref, so it is not a dependency.
+  }), [isPairedChild, dependants, preferences.defaultBlossomUrl, blossomConsent, setDependantPersonaBackdrop]);
+  // Backdrops picked while no phone was paired (or before a re-pair) go out on their
+  // own once the dependants are loaded: the slots whose card would read "Send to ...".
+  const backdropSlotPubkeys = useMemo(() => dependants.flatMap(d => [
+    d.persona.publicKey, d.naturalPerson.publicKey, ...(d.extraPersonas ?? []).map(p => p.publicKey),
+  ]), [dependants]);
+  useBackdropBackfill({
+    enabled: !isPairedChild && blossomConsent && dependantsLoadedWithKey && !!encryptionKey,
+    encryptionKey,
+    slotPubkeys: backdropSlotPubkeys,
+    lookup: dependantBackdropLookup,
+  });
   // Home-ring backup nudge (spec §10) — replaces the retired no-lock nag in
   // the same slot. `identity` and `encryptionKey` gate it to the unlocked,
   // loaded state; the rule itself lives in `shouldShowBackupNudge`. Holding a
@@ -1009,11 +1070,11 @@ function AppContent() {
   // Every removal of a dependant on this device ends it as a scope for the
   // session (a sync may merge the record back; it must not become "Managing"
   // them again). The hook's own remover is not called anywhere else.
-  const removeDependant = useCallback(async (dependantId: string) => {
+  const removeDependant = useCallback(async (dependantId: string, opts?: { keepBlobs?: boolean }) => {
     // finally: the record is deleted before the hook's follow-up steps, so a
     // throw from one of those must still end the scope.
     try {
-      await removeDependantRecord(dependantId);
+      await removeDependantRecord(dependantId, opts);
     } finally {
       endDependantScope(dependantId);
     }
@@ -1071,6 +1132,21 @@ function AppContent() {
   // PWA update refs (avoid stale closures in effects)
   const encryptionKeyRef = useRef(encryptionKey);
   encryptionKeyRef.current = encryptionKey;
+  // Gap 5: once per unlock, delete the uploads a lock (or an unreachable server)
+  // left on Blossom with nothing pointing at them (`blob-orphan:` rows). Bound
+  // to this unlock's key; the sweep stops as soon as that key is no longer
+  // live. A paired-child install never uploads, so it has nothing to sweep.
+  const orphanSweepDoneRef = useRef(false);
+  useEffect(() => {
+    if (!encryptionKey) { orphanSweepDoneRef.current = false; return; }
+    if (isPairedChild || orphanSweepDoneRef.current) return;
+    orphanSweepDoneRef.current = true;
+    const key = encryptionKey;
+    void sweepOrphanBlobs({
+      deleter: (domain, hash, server) => deleteOwnedBlob({ hash, server, domain, encryptionKey: key }),
+      isLive: () => encryptionKeyRef.current === key,
+    });
+  }, [encryptionKey, isPairedChild]);
   // Owner-only recovery operations recheck identity/unlock after each await.
   async function authenticateWrappedBackup() {
     const ownerId = identityRef.current?.id;
@@ -1143,6 +1219,7 @@ function AppContent() {
   // See deps on the big signing-backend effect
   // near `identity?.encrypted, encryptionKey, activeDependantId`.
   const [pairedChildBumpCounter, setPairedChildBumpCounter] = useState(0);
+  const [inventoryMergeCount, setInventoryMergeCount] = useState(0);
   // One-shot anchor for SecuritySettings sub-sections. Set by callers that
   // route INTO Security settings to focus a specific control (currently just
   // the Bunker toggle from dep-pairing "Open Security" CTAs).
@@ -1518,6 +1595,29 @@ function AppContent() {
   // Bunker backend state (Heartwood NIP-46 remote signer)
   const [bunkerBackend, setBunkerBackend] = useState<BunkerSigningBackend | null>(null);
   const [signerStatus, setSignerStatus] = useState<'connected' | 'connecting' | 'unavailable' | null>(null);
+  // Set when the Heartwood ANSWERED the unlock/retry `connect` with a refusal
+  // (pairing removed, storage full, no free slots) rather than going quiet.
+  // Only meaningful while `signerStatus === 'unavailable'` (read it through
+  // `signerRefusal`); the effect below drops a stale value on the next status
+  // change (lock, retry, connect, disconnect).
+  const [signerRefusalRaw, setSignerRefusalRaw] = useState<SignerRefusalReason | null>(null);
+  const signerRefusal: SignerRefusalReason | null = signerStatus === 'unavailable' ? signerRefusalRaw : null;
+  // Whether the refused device is known to be a Heartwood — picks "Your
+  // Heartwood" or "Your signer" in the refusal copy.
+  const refusalDevice = refusalDeviceKind({
+    bunkerUri: preferences.bunkerUri,
+    naturalPersonPubkey: identity?.naturalPerson.publicKey,
+    heartwoodOwnerStyle: preferences.heartwoodOwnerStyle,
+  });
+  const refusalDeviceRef = useRef(refusalDevice);
+  refusalDeviceRef.current = refusalDevice;
+  const [repairSheetOpen, setRepairSheetOpen] = useState(false);
+  // Pair again is only for a refused pairing: a reconnect, a lock or any other
+  // state closes the sheet, so it never reopens over a working signer.
+  useEffect(() => { if (signerRefusal !== 'unpaired') setRepairSheetOpen(false); }, [signerRefusal]);
+  // The repair's candidate connection, so a lock can close it mid-attempt.
+  const repairCandidateRef = useRef<BunkerSigningBackend | null>(null);
+  useEffect(() => { if (signerStatus !== 'unavailable') setSignerRefusalRaw(null); }, [signerStatus]);
   // Per-slot routing over the Heartwood pairing (family-bunker §11.1.3).
   // Null when no bunker is connected OR the signer is not Heartwood-capable.
   const [bunkerRouter, setBunkerRouter] = useState<BunkerBackendRouter | null>(null);
@@ -1544,6 +1644,8 @@ function AppContent() {
   bunkerRouterRef.current = bunkerRouter;
   const signerStatusRef = useRef(signerStatus);
   signerStatusRef.current = signerStatus;
+  const signerRefusalRef = useRef(signerRefusal);
+  signerRefusalRef.current = signerRefusal;
   const routerProbeStateRef = useRef(routerProbeState);
   routerProbeStateRef.current = routerProbeState;
   const bunkerBackendRef = useRef(bunkerBackend);
@@ -1861,6 +1963,29 @@ function AppContent() {
   } | null>(null);
   const privateVaultHealth: PrivateVaultHealth = privateVaultStatus?.session === privateVaultSession
     ? privateVaultStatus.health : { phase: 'checking', datasets: {} };
+  const credentialBackupOwner = identity?.naturalPerson.publicKey;
+  const [credentialBackupModeRow, setCredentialBackupModeRow] = useState<{
+    owner: string; unlockKey: string; mode: CredentialBackupMode;
+  } | null>(null);
+  const credentialBackupMode = credentialBackupModeRow && credentialBackupModeRow.owner === credentialBackupOwner
+    && credentialBackupModeRow.unlockKey === encryptionKey ? credentialBackupModeRow.mode : 'checking';
+  const credentialsUseLegacy = credentialBackupMode === 'legacy';
+  const refreshCredentialBackupMode = useCallback(async (owner: string, unlockKey: string) => {
+    const mode = await loadCredentialBackupState(owner, unlockKey).then(s => s.mode, () => 'unavailable' as const);
+    if (encryptionKeyRef.current === unlockKey && identityRef.current?.naturalPerson.publicKey === owner) {
+      setCredentialBackupModeRow({ owner, unlockKey, mode });
+    }
+  }, []);
+  useEffect(() => {
+    if (!credentialBackupOwner || !encryptionKey || isPairedChild) {
+      setCredentialBackupModeRow(null);
+      return;
+    }
+    const check = () => { void refreshCredentialBackupMode(credentialBackupOwner, encryptionKey); };
+    check();
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [credentialBackupOwner, encryptionKey, isPairedChild, refreshCredentialBackupMode]);
   const legacyPrivateWrite = (dataset: Parameters<typeof legacyVaultWriteAllowed>[1]) =>
     !privateVaultSupported || legacyVaultWriteAllowed(privateVaultHealth, dataset);
   const legacyExcludedDirectories = [
@@ -2003,15 +2128,20 @@ function AppContent() {
   // StoredCredential records including merkleLeaves (encrypted in
   // transit via NIP-44). Receiver can do selective disclosure as if
   // the credential had been earned locally.
+  const legacyCredentialBackend = preferences.signingMode === 'bunker'
+    ? npBunkerBackend : nip07Backend ?? backends?.naturalPerson ?? null;
   const { remoteState: credentialsRemoteState } = useCredentialsSync({
-    publishEnabled: legacyPrivateWrite('credentials'),
+    readEnabled: credentialsUseLegacy,
+    publishEnabled: credentialsUseLegacy && legacyPrivateWrite('credentials'),
     identity: legacyRailIdentity(preferences.signingMode, identity),
-    npBackend: npBunkerBackend ?? nip07Backend ?? backends?.naturalPerson ?? null,
+    npBackend: legacyCredentialBackend,
     relays: syncRelays,
     encryptionKey,
     credentials,
     onRemoteMerged: reloadCredentials,
   });
+  const credentialBackupSourceReady = (credentialsRemoteState === 'present' || credentialsRemoteState === 'never-seen')
+    && (preferences.signingMode !== 'bunker' || (signerStatus === 'connected' && legacyCredentialBackend !== null));
 
   // Grants sync. Guardian with 2+ devices no
   // longer re-prompts on iPad after approving on phone. Publishes the
@@ -2119,14 +2249,15 @@ function AppContent() {
       try {
         for (const { dep, seed } of work) {
           for (const r of seed) await saveChildRule(r, key);
-          const fresh = (await loadFreshDependants(key)).find(d => d.id === dep.id);
-          if (fresh?.childDevice) await saveDependant({ ...fresh, childDevice: { ...fresh.childDevice, seedPending: undefined } }, key);
+          await mutateDependantRecord(dep.id, key, fresh => (fresh?.childDevice
+            ? { ...fresh, childDevice: { ...fresh.childDevice, seedPending: undefined } }
+            : null));
         }
         await reloadChildRules();
         await reloadDependants();
       } catch { /* retried on the next change */ } finally { seedingRef.current = false; }
     })();
-  }, [encryptionKey, isPairedChild, childRules, grantsForSync, dependants, loadFreshDependants, reloadChildRules, reloadDependants]);
+  }, [encryptionKey, isPairedChild, childRules, grantsForSync, dependants, mutateDependantRecord, reloadChildRules, reloadDependants]);
 
   useChildRulesSync({
     publishEnabled: !isPairedChild && legacyPrivateWrite('settings'),
@@ -2194,9 +2325,9 @@ function AppContent() {
       // Reload identity from IDB so the updated persona rows propagate
       // into React state and the carousel re-renders.
       await reloadIdentity();
+      setInventoryMergeCount(c => c + 1);
     },
   });
-
   const pairedContactPolicy = useChildContactPolicy({
     enabled: isPairedChild && !!encryptionKey, child: preferences.activeAccountId ?? identity?.id ?? null,
     key: encryptionKey, relayUrl: preferences.relayUrl ?? DEFAULT_RELAY_URL,
@@ -2403,6 +2534,25 @@ function AppContent() {
     inventoryPersonas: childLinkInventory,
     withheldSlots: slotResolveOpts.withheld,
     onRecordUpdated: async (r) => { await setPairedChildIdentityApprovals(r.id, r.identityApprovals ?? {}, r.identityPressedAt ?? {}); },
+  });
+  // A legacy phone-paired child learns of a Revoke from the guardian's
+  // unpaired notice (the direct reader is `childDeviceLink`). Either way the
+  // phone is "unpaired": banner, card notice with Pair again, no guardian backdrops.
+  const legacyChildUnpaired = useLegacyChildUnpaired({
+    record: preferences.signingMode === 'paired-child' ? pairedChildRecord : null,
+    encryptionKey,
+    relayUrl: preferences.relayUrl ?? DEFAULT_RELAY_URL,
+  });
+  const childUnpaired = childDeviceLink.unpaired || legacyChildUnpaired;
+  // The guardian's card backdrops for this child's personas: fetched while
+  // unlocked on a paired-child install, retried on every inventory apply. Not
+  // once the guardian has unpaired this phone: `markUnpaired` just dropped the
+  // rows, and the stored slots still name the (deleted) blobs.
+  useGuardianBackdrops({
+    enabled: preferences.signingMode === 'paired-child' && !!encryptionKey && !childUnpaired,
+    encryptionKey,
+    identity,
+    mergeCount: inventoryMergeCount,
   });
 
   // The child's gate (spec §8): the one choke point for sign-in, the child's
@@ -4499,7 +4649,7 @@ function AppContent() {
   refuseHeldNip55Ref.current = nip55.refuseHeld;
   // The remembered NIP-55 decisions, as the Connected apps page lists them; grants keep milliseconds, the page reads seconds.
   const phoneApps = useMemo<PhoneApp[]>(() => Object.entries(nip55.grants)
-    .map(([packageName, g]) => ({ packageName, label: g.label ?? null, pubkey: g.pubkey, allowAlways: g.allowAlways, denyAlways: g.denyAlways, grantedAt: Math.floor(g.grantedAt / 1000) }))
+    .flatMap(([packageName, grants]) => grants.map(g => ({ packageName, label: g.label ?? null, pubkey: g.pubkey, allowAlways: g.allowAlways, denyAlways: g.denyAlways, grantedAt: Math.floor(g.grantedAt / 1000) })))
     .sort((a, b) => b.grantedAt - a.grantedAt), [nip55.grants]);
   const nip55Identities = useMemo(() => {
     if (!identity) return [];
@@ -5477,12 +5627,11 @@ function AppContent() {
       if (mine.length > 0) return { signInLinkRecords: true, signInLinkUncertain, appLabel, appIcon };
     }
     if (place.kind === 'nip55') {
-      // A grant is pinned to one identity; a row for another identity gets no say over it.
-      const grant = place.nativePackage ? nip55.grants[place.nativePackage] : undefined;
-      const mine = !!grant && grant.pubkey.toLowerCase() === place.pubkey.toLowerCase();
+      const appGrants = place.nativePackage ? nip55.grants[place.nativePackage] : undefined;
+      const grant = nip55GrantFor(appGrants, place.pubkey);
       return {
-        nip55Grant: grant && mine ? { allowAlways: grant.allowAlways, denyAlways: grant.denyAlways } : null,
-        nip55OtherIdentity: !!grant && !mine,
+        nip55Grant: grant ? { allowAlways: grant.allowAlways, denyAlways: grant.denyAlways } : null,
+        nip55OtherIdentity: !!appGrants?.length && !grant,
         signedBy,
         appLabel,
         appIcon,
@@ -5778,8 +5927,8 @@ function AppContent() {
   const [pendingOperatorImportText, setPendingOperatorImportText] = useState<string | null>(null);
 
   // Live values for the DEV bench helpers below (the harness effect has [] deps).
-  const benchRef = useRef({ setRelayUrl, encryptionKey, dependants, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, reloadDependants });
-  benchRef.current = { setRelayUrl, encryptionKey, dependants, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, reloadDependants };
+  const benchRef = useRef({ setRelayUrl, encryptionKey, dependants, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, reloadDependants, mutateDependantRecord });
+  benchRef.current = { setRelayUrl, encryptionKey, dependants, updateAutonomyStage, updateAuditVisibility, updatePetitionOnDeny, reloadDependants, mutateDependantRecord };
   // The harness effect has [] deps, so the grant-set bump is read through a
   // ref too rather than captured from the first render's closure.
   const bumpContactsGrantSetRef = useRef(bumpContactsGrantSet);
@@ -5816,6 +5965,7 @@ function AppContent() {
       // moment the public (still-encrypted) record is what the pages hold.
       isIdentityDecrypted: () => encryptionKeyRef.current !== null && identityRef.current?.encrypted === false,
       getActivePubkey: () => identityRef.current ? getActivePubkey(identityRef.current) : null,
+      getSignerStatus: () => signerStatusRef.current,
       getContactInviteProgress: async () => {
         const key = benchRef.current.encryptionKey;
         if (!key) return null;
@@ -5885,13 +6035,14 @@ function AppContent() {
         bumpContactsGrantSetRef.current();
       },
       setDependantDefaultSchedule: async (pubkey: string, schedule: import('./types').GrantSchedule | undefined) => {
-        const { encryptionKey: key, dependants: deps, reloadDependants: reload } = benchRef.current;
+        const { encryptionKey: key, mutateDependantRecord: mutateDep, reloadDependants: reload } = benchRef.current;
         if (!key) throw new Error('locked');
-        const dep = deps.find(d => d.id === pubkey);
-        if (!dep) throw new Error('no such dependant');
-        const next = { ...dep } as typeof dep;
-        if (schedule) next.defaultSchedule = schedule; else delete next.defaultSchedule;
-        await saveDependant(next, key);
+        await mutateDep(pubkey, key, dep => {
+          if (!dep) throw new Error('no such dependant');
+          const next = { ...dep };
+          if (schedule) next.defaultSchedule = schedule; else delete next.defaultSchedule;
+          return next;
+        });
         await reload();
       },
     };
@@ -5935,6 +6086,8 @@ function AppContent() {
       // the next unlock never sees a stale value.
       signerAttemptGenRef.current++;
       setSignerStatus(null);
+      repairCandidateRef.current?.destroy();
+      repairCandidateRef.current = null;
       if (bunkerBackend) {
         bunkerBackend.destroy();
         setBunkerBackend(null);
@@ -6170,7 +6323,11 @@ function AppContent() {
               // discard its result instead of reviving a superseded router.
               startRouterProbe(bunker, clientSecret);
             })
-            .catch(() => { if (attemptIsCurrent()) setSignerStatus('unavailable'); });
+            .catch((err: unknown) => {
+              if (!attemptIsCurrent()) return;
+              setSignerRefusalRaw(signerRefusalReason(err));
+              setSignerStatus('unavailable');
+            });
         }).catch(() => { if (attemptIsCurrent()) setSignerStatus(null); });
         return;
       }
@@ -7277,6 +7434,7 @@ function AppContent() {
 
     // Save identity (encrypt with the new key — fields are empty but flag must be set)
     try {
+    await requireCredentialBackupChoice(npPubkey);
     await saveIdentityEncrypted(identityRecord, key);
     // M1: encrypt bunkerUri at rest — `key` is the freshly-generated
     // encryption key for this brand-new identity (global `encryptionKey`
@@ -7339,6 +7497,7 @@ function AppContent() {
     };
 
     // Save identity and preferences
+    await requireCredentialBackupChoice(npPubkey);
     await saveIdentityEncrypted(identityRecord, key);
     await savePreferences({ ...(await getPreferences()), activeAccountId: npPubkey, signingMode: 'nip07' });
 
@@ -7656,7 +7815,8 @@ function AppContent() {
     // A42: a direct child signs nothing here — its slots live on the family
     // Heartwood behind the gate, and the guardian manages their profiles.
     // The whole block is opt-in: a phone-only removal publishes nothing.
-    if (takeDownOnNostr && identity && !childDirect) {
+    // A paired child's phone holds none of the guardian's published profiles to take down.
+    if (takeDownOnNostr && identity && !childDirect && !isPairedChild) {
       const relayUrl = preferences.relayUrl ?? DEFAULT_RELAY_URL;
       const retractions: Array<Promise<unknown>> = [];
 
@@ -7951,6 +8111,81 @@ function AppContent() {
     if (result.state === 'cancelled') return 'Backup key change interrupted. Check its status after unlocking.';
     return 'The key change is unfinished. Existing backups are retained. Use Resume key change to try again; a signed handover may also finish during sync.';
   };
+  const credentialBackupSession = async () => {
+    const owner = credentialBackupOwner;
+    if (!owner || !identity || isPairedChild || activeDependant) return null;
+    const generation = rotationContext.current.generation;
+    const key = await requestFreshAuth({ purpose: 'credential-backup' });
+    if (!key) return null;
+    const isCurrent = () => encryptionKeyRef.current === key && identityRef.current?.naturalPerson.publicKey === owner
+      && rotationContext.current.generation === generation && pageRef.current === 'settings-security';
+    if (!isCurrent()) return null;
+    return { owner, key, isCurrent, identityId: identity.id };
+  };
+  const credentialBackupSyncArgs = async ({ owner, key, isCurrent, identityId }: NonNullable<Awaited<ReturnType<typeof credentialBackupSession>>>) => {
+    const fresh = await loadIdentityDecrypted(identityId, key);
+    if (!fresh || !isCurrent()) throw new Error('Unlock Signet and try again.');
+    const job = await legacyCredentialVaultJob({ identity: fresh, encryptionKey: key, deviceHeldKeys: preferences.signingMode === 'bunker',
+      bunker: bunkerBackend, isCurrent });
+    return { ...job, ownerPubkey: owner, encryptionKey: key, isCurrent, relays: syncRelays, now: Math.floor(Date.now() / 1000) };
+  };
+  const resyncCredentialBackup = async (isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    await reloadCredentials();
+    setPrivateVaultResync(prev => ({ token: (prev?.token ?? 0) + 1, purpose: vaultPurpose('credentials') }));
+  };
+  const configureCredentialBackup = async (words: string, confirmation: string | null) => {
+    if (!supportsPrivateVaultRotationLock()) throw new Error('This browser cannot coordinate the credential backup change across tabs.');
+    const restore = confirmation === null;
+    if (!restore && (!credentialBackupSourceReady || !credentialsUseLegacy
+      || confirmation.trim().toLowerCase().split(/\s+/).join(' ') !== words)) throw new Error('Check your existing backup and confirm the saved words.');
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup setup cancelled.';
+    const { owner, key, isCurrent } = session;
+    try {
+      const args = await credentialBackupSyncArgs(session);
+      const mergeOlderBackup = async () => {
+        const backend = legacyCredentialBackend;
+        if (!isCurrent() || !backend || backend.activePublicKeyHex !== owner) throw new Error('Unlock Signet to check the older credential backup.');
+        const seen = await getSyncSeen(owner, LEGACY_CREDENTIALS_TAG);
+        if (!isCurrent()) throw new Error('Credential backup session ended');
+        const remote = await fetchCredentialsSync(owner, backend, syncRelays.read, undefined, undefined, 'complete');
+        if (!isCurrent() || remote === 'unreachable' || (seen && (!remote || remote.createdAt < seen.createdAt))) {
+          throw new Error('The older credential backup could not be checked. Try again when connected.');
+        }
+        if (remote) await args.adapter.merge(JSON.stringify({ v: 1, credentials: remote.credentials }), remote.createdAt);
+      };
+      const result = await enrolProtectedCredentials(args, words.trim().toLowerCase().split(/\s+/).join(' '), restore, mergeOlderBackup);
+      await resyncCredentialBackup(isCurrent);
+      if (result.state === 'verified') return restore ? 'Credentials restored and verified.' : 'Protected credential backup verified.';
+      if (result.state === 'unusable') return 'The protected backup needs attention. Older credential backups on this device are paused.';
+      return 'Setup saved. Signet will retry the protected backup while open.';
+    } finally {
+      await refreshCredentialBackupMode(owner, key);
+    }
+  };
+  const changeCredentialBackupWords = async (replacementWords?: string) => {
+    if (!supportsPrivateVaultRotationLock()) throw new Error('This browser cannot coordinate the credential backup change across tabs.');
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup word change cancelled.';
+    try {
+      const result = await changeProtectedCredentialBackupWords(await credentialBackupSyncArgs(session), replacementWords);
+      await resyncCredentialBackup(session.isCurrent);
+      if (result.state === 'verified') return 'New backup words verified. Use them on your other devices.';
+      if (result.state === 'unusable') return 'The backup word change needs attention. Check the backup and relay settings.';
+      return result.state === 'cancelled' ? 'Backup word change interrupted. Check its status after unlocking.' : '';
+    } finally {
+      await refreshCredentialBackupMode(session.owner, session.key);
+    }
+  };
+  const enableLegacyCredentialBackup = async () => {
+    const session = await credentialBackupSession();
+    if (!session) return 'Backup setup cancelled.';
+    const { owner, key, isCurrent } = session;
+    await withPrivateVaultLock(owner, 'credentials', () => saveCredentialBackupState(owner, key, { mode: 'legacy' }, ['choose'], isCurrent));
+    await refreshCredentialBackupMode(owner, key);
+    return 'This device will check the older credential backups.';
+  };
   // Persist resolved Heartwood vault pubkeys across unlocks (vault-pubkey-cache.ts):
   // one store per unlock key, detached on lock. Bunker mode only — no other
   // backend resolves vault keys on a device.
@@ -7966,6 +8201,21 @@ function AppContent() {
   const [privateVaultApprovalDismissed, setPrivateVaultApprovalDismissed] = useState(false);
   // Bumped after a backup-key rotation so the rotated dataset's row re-reads its key version (#198).
   const [privateVaultResync, setPrivateVaultResync] = useState<{ token: number; purpose: string } | null>(null);
+  const credentialBackupPurpose = vaultPurpose('credentials');
+  const protectedBackupUsesOwnSchedule = privateVaultSupported && preferences.signingMode === 'bunker'
+    && ['enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode);
+  const protectedBackupChange = useMemo(() => Symbol(), [credentialBackupMode, credentials, identity, dependants]);
+  const [protectedBackupStatus, setProtectedBackupStatus] = useState<{
+    session: string; unlockKey: string; result: PrivateVaultHealth['datasets'][string];
+  } | null>(null);
+  const refreshModeAfterCredentialSync = (health: PrivateVaultHealth) => {
+    const state = health.datasets[credentialBackupPurpose]?.state;
+    if (health.phase === 'idle' && credentialBackupOwner && encryptionKey
+      && ((['enrolling', 'rotating'].includes(credentialBackupMode) && state === 'verified')
+        || (['enrolling', 'protected', 'rotating'].includes(credentialBackupMode) && state === 'unusable'))) {
+      void refreshCredentialBackupMode(credentialBackupOwner, encryptionKey);
+    }
+  };
   usePrivateVaults({
     sessionKey: identity && encryptionKey ? privateVaultSession : null,
     ownerPubkey: identity?.naturalPerson.publicKey ?? null,
@@ -7974,10 +8224,11 @@ function AppContent() {
     ready: contactsImport.status === 'done' && !dependantsLoading
       && (preferences.signingMode !== 'bunker' || signerStatus === 'connected')
       && !ownerHoldsBackups,
-    migrationReady: [personasRemoteState, dependantsRemoteState, credentialsRemoteState, grantsRemoteState,
+    migrationReady: (credentialBackupSourceReady || ['choose', 'enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode))
+      && [personasRemoteState, dependantsRemoteState, grantsRemoteState,
         contactsRemoteState, contactsV2RemoteState, contactsGrantsRemoteState]
         .every(state => state === 'present' || state === 'never-seen'),
-    changeToken: JSON.stringify([botsChangeVersion, personasRemoteState, dependantsRemoteState, credentialsRemoteState, grantsRemoteState,
+    changeToken: JSON.stringify([botsChangeVersion, personasRemoteState, dependantsRemoteState, credentialsRemoteState, credentialBackupMode, grantsRemoteState,
       contactsRemoteState, contactsV2RemoteState, contactsGrantsRemoteState, contactsChangeToken, contactsGrantsSetVersion,
       identity?.persona.displayName, identity?.naturalPerson.displayName,
       identity ? profilesChangeWire(identity) : null,
@@ -7991,17 +8242,47 @@ function AppContent() {
     // vault work never touches a device.
     paused: preferences.signingMode === 'bunker' && (pendingAuthRequest !== null || authApprovalInFlightKey !== null || heartwoodOwner.busy),
     relays: syncRelays,
-    jobs: isCurrent => privateVaultJobs({ identity: identity!, encryptionKey: encryptionKey!,
+    jobs: async isCurrent => (await privateVaultJobs({ identity: identity!, encryptionKey: encryptionKey!,
       deviceHeldKeys: preferences.signingMode === 'bunker', bunker: bunkerBackend,
       // A closure merged from another device's handover ends that dependant here too.
-      onDependantClosed: endDependantScope, isCurrent }),
+      onDependantClosed: endDependantScope, isCurrent }))
+      .filter(job => !protectedBackupUsesOwnSchedule || job.adapter.dataset !== 'credentials'),
     onMerged: refreshPrivateVaultData,
-    onHealth: health => setPrivateVaultStatus({ session: privateVaultSession, health }),
+    onHealth: health => {
+      setPrivateVaultStatus({ session: privateVaultSession, health });
+      refreshModeAfterCredentialSync(health);
+    },
+  });
+  // Once protected, credential sync uses the saved backup key and never queues a Heartwood card.
+  usePrivateVaults({
+    sessionKey: identity && encryptionKey ? privateVaultSession : null,
+    ownerPubkey: credentialBackupOwner ?? null,
+    encryptionKey,
+    supported: protectedBackupUsesOwnSchedule,
+    ready: !dependantsLoading,
+    changeToken: protectedBackupChange,
+    resync: privateVaultResync?.purpose === credentialBackupPurpose ? privateVaultResync : null,
+    relays: syncRelays,
+    jobs: async isCurrent => [protectedCredentialVaultJob({ identity: identity!, encryptionKey: encryptionKey!, isCurrent })],
+    onMerged: reloadCredentials,
+    onHealth: health => {
+      const result = health.datasets[credentialBackupPurpose];
+      setProtectedBackupStatus(result && encryptionKey ? { session: privateVaultSession, unlockKey: encryptionKey, result } : null);
+      refreshModeAfterCredentialSync(health);
+    },
   });
   // A failed contacts import keeps `ready` false, so no cycle starts and the
   // hook can only ever say "checking". Only the backup status reads this.
   const privateVaultStatusHealth: PrivateVaultHealth = contactsImport.status === 'error'
-    ? { ...privateVaultHealth, stopped: 'contacts-import' } : privateVaultHealth;
+    ? { ...privateVaultHealth, stopped: 'contacts-import' } : { ...privateVaultHealth };
+  if (protectedBackupUsesOwnSchedule) {
+    const { [credentialBackupPurpose]: earlierCredentialStatus, ...otherDatasets } = privateVaultHealth.datasets;
+    privateVaultStatusHealth.datasets = otherDatasets;
+    if (protectedBackupStatus?.session === privateVaultSession && protectedBackupStatus.unlockKey === encryptionKey) {
+      privateVaultStatusHealth.datasets[credentialBackupPurpose] = protectedBackupStatus.result;
+      if (privateVaultStatusHealth.total !== undefined && !earlierCredentialStatus) privateVaultStatusHealth.total++;
+    }
+  }
   // Which session's warning is on screen, so a re-check can't unmount it.
   const privateVaultWarningSession = useRef<string | null>(null);
   const privateVaultWarning = !!encryptionKey && privateVaultSupported
@@ -8092,7 +8373,9 @@ function AppContent() {
     const originalDeps = [...dependants];
     let originalPro = await loadProPersonaDecrypted(encryptionKey);
 
-    const strippedDepIds: string[] = [];
+    // Each stripped dependant as it was stored just before its strip (read in
+    // the dependant write queue), for the rollback.
+    const strippedOriginals: DependantIdentity[] = [];
     try {
       // 1. Strip the identity record — mnemonic + NP/Persona/Pro/
       // tree-derived-extras private keys whose token verified.
@@ -8112,12 +8395,13 @@ function AppContent() {
       // stripDependantKeys returns null for an imported dependant OR a
       // dependant with no verified tokens this run — leave it untouched,
       // don't save.
-      for (const dep of originalDeps) {
-        const s = stripDependantKeys(dep, verifiedTokens);
-        if (s) {
-          await saveDependant(s, encryptionKey);
-          strippedDepIds.push(dep.id);
-        }
+      for (const { id: depId } of originalDeps) {
+        let original: DependantIdentity | null = null;
+        const saved = await mutateDependantRecord(depId, encryptionKey, fresh => {
+          original = fresh;
+          return fresh ? stripDependantKeys(fresh, verifiedTokens) : null;
+        });
+        if (saved && original) strippedOriginals.push(original);
       }
     } catch (err) {
       // Rollback: best-effort, each restore in its own try so one restore
@@ -8129,11 +8413,12 @@ function AppContent() {
       if (originalPro !== null) {
         try { await saveProPersonaEncrypted(originalPro, encryptionKey); } catch { /* best-effort */ }
       }
-      for (const depId of strippedDepIds) {
-        const orig = originalDeps.find((d) => d.id === depId);
-        if (orig) {
-          try { await saveDependant(orig, encryptionKey); } catch { /* best-effort */ }
-        }
+      for (const orig of strippedOriginals) {
+        // Put back only the private keys the strip removed, onto the record as
+        // it is now, so an edit that landed meanwhile is kept.
+        try {
+          await mutateDependantRecord(orig.id, encryptionKey, cur => cur && restoreDependantPrivateKeys(cur, orig));
+        } catch { /* best-effort */ }
       }
       if (migrationRef.current) {
         const pending = migrationRef.current;
@@ -8148,7 +8433,7 @@ function AppContent() {
     // await, including refs held by older render closures. Failed writes above
     // retain the originals for rollback. This is reference cleanup, not secure
     // erasure of immutable strings or historical storage copies.
-    const removedKeys = clearMigratedKeyReferences(originalIdentity, originalDeps, verifiedTokens);
+    const removedKeys = clearMigratedKeyReferences(originalIdentity, [...originalDeps, ...strippedOriginals], verifiedTokens);
     originalPro = null;
     backendsIdentityId.current = null;
     for (const backend of [backends?.naturalPerson, backends?.persona, proBackend, extraBackend]) {
@@ -8422,6 +8707,8 @@ function AppContent() {
     if (!identity) return { ok: false, message: 'No identity loaded.' };
     // A42: never from a direct child's phone.
     if (childDirect) return { ok: false, message: CHILD_SIDE_COPY.guardianManages };
+    // A public profile is published only from the guardian's phone, never a child's.
+    if (isPairedChild) return { ok: false, message: CHILD_SIDE_COPY.publicProfileGuardianOnly };
     const relayUrl = preferences.relayUrl ?? DEFAULT_RELAY_URL;
 
 	    // Resolve the slot config + state + signing key.
@@ -8486,6 +8773,8 @@ function AppContent() {
 	          signingMode: preferences.signingMode,
 	          signerStatus,
 	          routerProbeState,
+	          refusal: signerRefusal,
+	          refusalDevice,
 	        }),
 	      };
 	    }
@@ -8622,7 +8911,7 @@ function AppContent() {
       if (nameFromRelay) await updateDisplayName(slotTarget, nameFromRelay);
     }
     return { ok: true };
-	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, routerProbeState, childDirect, askRelayProfileChoice]);
+	  }, [identity, dependants, preferences.relayUrl, preferences.signingMode, setPersonaPublicProfile, setDependantPersonaPublicProfile, updateDisplayName, syncRelays, encryptionKey, bunkerRouter, requestAuth, signerStatus, signerRefusal, refusalDevice, routerProbeState, childDirect, isPairedChild, askRelayProfileChoice]);
 
   /**
    * Phase 2F shared retract helper. Mirror of `publishPersonaProfile`:
@@ -8642,6 +8931,7 @@ function AppContent() {
   ): Promise<void> => {
     if (!identity) return;
     if (childDirect) return; // A42
+    if (isPairedChild) throw new Error(CHILD_SIDE_COPY.publicProfileGuardianOnly);
     let slot:
       | { publicKey: string; privateKey: string; publicProfile?: import('./types').PersonaPublicProfile }
       | undefined;
@@ -8691,7 +8981,7 @@ function AppContent() {
     } else {
       await clearPersonaPublicProfile(slotTarget);
     }
-  }, [identity, dependants, preferences.relayUrl, clearDependantPersonaPublicProfile, clearPersonaPublicProfile, bunkerRouter, childDirect]);
+  }, [identity, dependants, preferences.relayUrl, clearDependantPersonaPublicProfile, clearPersonaPublicProfile, bunkerRouter, childDirect, isPairedChild]);
 
   const handleRetryConnect = useCallback(async () => {
     if (!encryptionKey) return;
@@ -8783,8 +9073,11 @@ function AppContent() {
       // before the async probe so a stale/out-of-order resolution discards
       // its result instead of reviving a superseded router.
       startRouterProbe(bunker, clientSecret);
-    } catch {
-      if (signerAttemptGenRef.current === retryGen) setSignerStatus('unavailable');
+    } catch (err) {
+      if (signerAttemptGenRef.current === retryGen) {
+        setSignerRefusalRaw(signerRefusalReason(err));
+        setSignerStatus('unavailable');
+      }
     }
   }, [encryptionKey, bunkerBackend, bunkerRouter]);
 
@@ -8835,12 +9128,71 @@ function AppContent() {
   // the logic in `signer-relay-recovery.ts`.
   const { searching: signerSearching, onManualRetry: handleManualRetryConnect } = useSignerLinkRecovery({
     signerStatus,
+    signerRefused: signerRefusal !== null,
     signingMode: preferences.signingMode,
     encryptionKey,
     operator: heartwoodOperator,
     reloadPreferences,
     retryConnect: () => retryConnectRef.current(),
   });
+
+  // "Pair this phone again": the signer dropped this phone's pairing, so take a
+  // fresh code for the SAME signer and reconnect under the EXISTING client
+  // secret (the operator key's policy push and the device slot both key off
+  // that client pubkey). The live backend, state and stored URI stay exactly
+  // as they were until the new pairing has answered. Throws on any failure.
+  const handleRepairSigner = useCallback(async (newUri: string): Promise<void> => {
+    if (!encryptionKey) throw new Error('Unlock Signet first.');
+    if (isPairedChild || preferences.signingMode !== 'bunker') throw new Error("Couldn't pair this phone. Try again.");
+    const key = encryptionKey;
+    const stored = (await getPreferences(key)).bunkerUri;
+    // nostr-tools reads only a lower-case signer key; a code typed or scanned
+    // in upper case is the same key.
+    newUri = newUri.trim().replace(/^bunker:\/\/([0-9a-fA-F]{64})/, (_m, hex: string) => `bunker://${hex.toLowerCase()}`);
+    const check = checkRepairCode(newUri, stored ?? '');
+    if (!check.ok) throw new RepairCodeError(check.reason);
+    const clientSecret = await loadBunkerSecret(key);
+    if (!clientSecret) throw new Error("Couldn't pair this phone. Try again.");
+
+    // Read, don't bump: a failed repair must leave the live attempt untouched.
+    // Any newer attempt (retry, lock) changes this and cancels the swap.
+    const attemptGen = signerAttemptGenRef.current;
+    const candidate = new BunkerSigningBackend(clientSecret);
+    repairCandidateRef.current?.destroy();
+    repairCandidateRef.current = candidate;
+    try {
+      await candidate.reconnect(newUri, CARD_REQUEST_TIMEOUT_MS, undefined, true);
+      // Identity pin: the signer must answer as the key the stored pairing
+      // already names (a Heartwood answers as its master, the code's own key)
+      // or as this identity's own key (a generic signer such as nsec.app
+      // signs as the user, not as its signer key). Anything else is refused.
+      const answered = candidate.activePublicKeyHex.toLowerCase();
+      const allowed = [check.signerPubkey, identity?.naturalPerson.publicKey?.toLowerCase()].filter(Boolean);
+      if (!allowed.includes(answered)) throw new BunkerPubkeyMismatchError(check.signerPubkey, answered);
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
+      // Same encrypted-at-rest path as pairing (savePreferences encrypts bunkerUri).
+      await savePreferences({ ...(await getPreferences(key)), signingMode: 'bunker', bunkerUri: newUri }, key);
+      await reloadPreferences(key);
+      if (signerAttemptGenRef.current !== attemptGen) throw new Error('Connection cancelled');
+    } catch (err) {
+      candidate.destroy();
+      if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
+      throw err;
+    }
+    if (repairCandidateRef.current === candidate) repairCandidateRef.current = null;
+    signerAttemptGenRef.current++;
+    bunkerRouterGenRef.current++;
+    if (bunkerRouter) {
+      bunkerRouter.destroy();
+      setBunkerRouter(null);
+    }
+    setRouterProbeState(null);
+    if (bunkerBackend) bunkerBackend.destroy();
+    setBunkerBackend(candidate);
+    setSignerRefusalRaw(null);
+    setSignerStatus('connected');
+    startRouterProbe(candidate, clientSecret);
+  }, [encryptionKey, isPairedChild, preferences.signingMode, bunkerRouter, bunkerBackend, reloadPreferences, startRouterProbe, identity]);
 
   const handleApproveVerification = useCallback(() => {
     if (!pendingVerifyRequest) return;
@@ -9015,6 +9367,8 @@ function AppContent() {
     signingMode: preferences.signingMode,
     signerStatus: signerStatusRef.current,
     routerProbeState: routerProbeStateRef.current,
+    refusal: signerRefusalRef.current,
+    refusalDevice: refusalDeviceRef.current,
   }), [preferences.signingMode]);
 
   const assertApprovalStillPending = useCallback((request: AuthRequest | LoginRequest) => {
@@ -11722,10 +12076,14 @@ function AppContent() {
    * directly, bypassing `window.location`. Returns whether it found and
    * consumed a nostrconnect request.
    */
-  const consumeNostrConnectUrl = useCallback((search: string, cameByIntent = false): boolean => {
-    const params = new URLSearchParams(search);
-    const uri = params.get('nostrconnect');
-    if (!uri) return false;
+  /**
+   * The one place a nostrconnect invitation (from `?nostrconnect=`, or a raw
+   * `nostrconnect://` link the OS hands the APK) becomes a pending connect
+   * request and the approve-connect screen. Validation stays in
+   * `parseNostrConnectURI`. `callbackParam` is only ever present for the web
+   * carrier. Returns false when the invitation does not parse.
+   */
+  const openNostrConnectRequest = useCallback((uri: string, callbackParam: string | null, cameByIntent: boolean): boolean => {
     const request = parseNostrConnectURI(uri);
     if (!request) return false;
 
@@ -11734,10 +12092,7 @@ function AppContent() {
     // against the inner nostrconnect metadata's appUrl. A rejected
     // callback drops silently — pairing still succeeds; the user just
     // lands on home instead of being bounced.
-    const callback = parseCallback(params.get('callback'), request.appUrl);
-
-    // Clear the URL before routing so a page refresh doesn't re-trigger.
-    window.history.replaceState({ page: 'home' }, '', window.location.pathname);
+    const callback = parseCallback(callbackParam, request.appUrl);
 
     connectCameByIntentRef.current = cameByIntent;
     setPendingConnectRequest(request);
@@ -11745,6 +12100,16 @@ function AppContent() {
     navigateReplace('approve-connect');
     return true;
   }, [navigateReplace]);
+
+  const consumeNostrConnectUrl = useCallback((search: string, cameByIntent = false): boolean => {
+    const params = new URLSearchParams(search);
+    const uri = params.get('nostrconnect');
+    if (!uri) return false;
+    if (!openNostrConnectRequest(uri, params.get('callback'), cameByIntent)) return false;
+    // Clear the URL so a page refresh doesn't re-trigger.
+    window.history.replaceState({ page: 'home' }, '', window.location.pathname);
+    return true;
+  }, [openNostrConnectRequest]);
 
   useEffect(() => {
     consumeNostrConnectUrl(window.location.search);
@@ -11770,7 +12135,51 @@ function AppContent() {
   // as an App Link makes the web page's own mount-time
   // `window.location.search` effects inert inside the APK's WebView.
   const lastNativeUrlRef = useRef<string | null>(null);
+  // A `keep-invite` link from another app: held until the app is open and unlocked, checked against the Keeps saved on this
+  // phone (no network), then the owner is asked. Only their press opens My Keep (see useKeepInviteLink).
+  // The pages another app can open to ask for an answer (connect, pairing, contacts grant, app permission, add dependant,
+  // verification): while one has a pending request the Keep question waits, so it can neither cover the page nor let
+  // "Open Keep" walk away from the request.
+  const approvalPageOpen = (page === 'approve-auth' && !!pendingAuthRequest)
+    || (page === 'approve-connect' && !!pendingConnectRequest)
+    || (page === 'approve-companion-grant' && !!pendingPairingRequest)
+    || (page === 'contacts-grant-approve' && !!pendingContactsGrantV2)
+    || (page === 'approve-app-permission' && !!pendingAppPermissionRequest)
+    || (page === 'approve-add-dependant' && !!pendingAddDependantRequest)
+    || (page === 'approve-verification' && !!pendingVerifyRequest);
+  const keepInviteOtherPrompt = approvalPageOpen || showAuthPrompt || !!relayProfileAsk || !!bunkerPendingApproval || sheetChildAsks.length > 0 || !!nip55.pending || !!pendingAuthRequest;
+  const keepInviteLink = useKeepInviteLink({
+    // Child mode still being read at start-up ('unknown') waits, as a contact invite does; once on, the link is dropped.
+    loading: identityLoading || prefsLoading || dependantsLoading || childModeNow === 'unknown',
+    hasIdentity: !!identity,
+    pairedChild: isPairedChild,
+    dependantActive: !!activeDependant || childDirect || childModeNow === 'on',
+    unlocked: !!encryptionKey && !!identity && !identity.encrypted,
+    // A PIN prompt, a sign-in or signing approval, or a phone app's request comes first; the question waits for them to go.
+    otherPromptOpen: keepInviteOtherPrompt,
+    encryptionKey,
+    identityId: identity?.id,
+    onRefused: () => setNativeLinkNothingToOpen(true),
+    onOpen: () => navigateReplace('my-keep'),
+    // The exact-URL dedupe must not stop the owner trying the same link again: only that link's own entry is cleared.
+    onSettled: (url) => { lastNativeUrlRef.current = dedupeAfterSettled(lastNativeUrlRef.current, url); },
+  });
+  const holdKeepInvite = keepInviteLink.hold;
+  // A `keep-invite` link that arrived while the app was locked: ask for the unlock once, as opening My Keep does. The
+  // owner is asked about the Keep only after that.
+  const keepInviteUnlockAskedRef = useRef(false);
+  useEffect(() => {
+    if (!keepInviteLink.waitingForUnlock || encryptionKey) { keepInviteUnlockAskedRef.current = false; return; }
+    if (!shouldPromptUnlockForMyKeep({
+      onMyKeep: true, loading: identityLoading || prefsLoading, hasIdentity: !!identity, pairedChild: isPairedChild,
+      authSetUp: isAuthSetUp(), unlocked: !!pendingEncryptionKey, promptOpen: showAuthPrompt,
+      alreadyAsked: keepInviteUnlockAskedRef.current,
+    })) return;
+    keepInviteUnlockAskedRef.current = true;
+    void requestAuth({ purpose: 'unlock-app' });
+  }, [keepInviteLink.waitingForUnlock, identityLoading, prefsLoading, identity, isPairedChild, encryptionKey, pendingEncryptionKey, showAuthPrompt, requestAuth]);
   const lastNativeAppPermissionUrlRef = useRef<string | null>(null);
+  const lastNativeConnectUrlRef = useRef<string | null>(null);
   const launchUrlReadRef = useRef(false);
   const handleNativeUrl = useCallback((url: string) => {
     if (!url || lastNativeUrlRef.current === url) return;
@@ -11802,6 +12211,22 @@ function AppContent() {
         });
         return;
       }
+      case 'keep-invite':
+        // Held, never routed from here, for the same reason as `contacts-pair-v2` above: this callback can run on the
+        // first commit, before the account and its preferences have loaded. `useKeepInviteLink` carries on.
+        holdKeepInvite(action.invite, url);
+        return;
+      case 'keep-invite-invalid':
+        // A malformed Keep invite link is refused like any other mysignet.app link that holds nothing to open.
+        setNativeLinkNothingToOpen(true);
+        return;
+      case 'nostrconnect':
+        // A raw `nostrconnect://` link from another app on this phone: the same pipeline as the web carrier, and the
+        // calling app is returned to once the request is answered. A link that does not parse is refused aloud.
+        // No URL to clear: there is no query on the WebView location for this carrier.
+        if (openNostrConnectRequest(action.uri, null, true)) lastNativeConnectUrlRef.current = url;
+        else setNativeLinkNothingToOpen(true);
+        return;
       case 'root-carrier': {
         let search = '';
         try { search = new URL(action.href).search; } catch { return; }
@@ -11812,7 +12237,7 @@ function AppContent() {
           return;
         }
         // An App Link means another app launched us for this pairing.
-        consumeNostrConnectUrl(search, true);
+        if (consumeNostrConnectUrl(search, true)) lastNativeConnectUrlRef.current = url;
         return;
       }
       case 'none':
@@ -11824,7 +12249,7 @@ function AppContent() {
         if (isUnactionableMysignetLink(url, action)) setNativeLinkNothingToOpen(true);
         return;
     }
-  }, [consumeUrlAuthRequest, navigateReplace, consumeVerifyUrl, consumeAddDependantUrl, consumeAppPermissionUrl, consumeNostrConnectUrl]);
+  }, [consumeUrlAuthRequest, navigateReplace, consumeVerifyUrl, consumeAddDependantUrl, consumeAppPermissionUrl, consumeNostrConnectUrl, openNostrConnectRequest, holdKeepInvite]);
 
   // Deduplicate the launch/event copies while reviewing a request, but allow
   // the app to reopen its same still-valid link after an unlock was cancelled.
@@ -11834,6 +12259,18 @@ function AppContent() {
       lastNativeAppPermissionUrlRef.current = null;
     }
   }, [pendingAppPermissionRequest]);
+
+  // The same for a nostrconnect link: once its request has been answered, or the
+  // approve screen was left (a cancelled unlock goes home with the request still
+  // set), the calling app may send the identical link again and must be heard.
+  useEffect(() => {
+    if ((!pendingConnectRequest || page !== 'approve-connect')
+      && lastNativeConnectUrlRef.current !== null
+      && lastNativeUrlRef.current === lastNativeConnectUrlRef.current) {
+      lastNativeUrlRef.current = null;
+      lastNativeConnectUrlRef.current = null;
+    }
+  }, [pendingConnectRequest, page]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
@@ -12087,10 +12524,15 @@ function AppContent() {
       </div>
     ) : (
       <div style={{ background: 'var(--danger-light)', padding: '8px 16px', textAlign: 'center', fontSize: 14, color: 'var(--danger)' }}>
-        {signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
+        {signerRefusal ? signerRefusalCopy(signerRefusal, refusalDevice) : signerSearching ? 'Looking for your Heartwood on your other relays…' : 'Signer unavailable'}
         <button onClick={handleManualRetryConnect} disabled={signerSearching} className="btn btn-ghost" style={{ marginLeft: 8, fontSize: 14, padding: '2px 8px' }}>
           Retry
         </button>
+        {signerRefusal === 'unpaired' && (
+          <button onClick={() => setRepairSheetOpen(true)} className="btn btn-primary" style={{ marginLeft: 8, fontSize: 14, padding: '2px 8px' }}>
+            Pair again
+          </button>
+        )}
       </div>
     )
   ) : null;
@@ -12275,6 +12717,14 @@ function AppContent() {
       </button>
     </div>
   ) : null;
+  const keepInviteNoticeBanner = keepInviteLink.notice ? (
+    <div role="status" data-testid="keep-invite-app-notice" style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-secondary)', padding: '12px 16px', fontSize: 13, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+      <span>{keepInviteLink.notice}</span>
+      <button onClick={keepInviteLink.dismissNotice} className="btn btn-ghost" style={{ fontSize: 13, padding: '4px 12px' }}>
+        {CONTACTS_GRANT_DISMISS_LABEL}
+      </button>
+    </div>
+  ) : null;
   const nativeLinkNothingToOpenBanner = nativeLinkNothingToOpen ? (
     <div role="status" style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg-secondary)', padding: '12px 16px', fontSize: 13, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
       <span>{NATIVE_LINK_NOTHING_TO_OPEN_COPY}</span>
@@ -12330,6 +12780,7 @@ function AppContent() {
   // Never in child mode: it names the guardian's backup rails and edits the guardian's relay list.
   const privateVaultBanner = !isPairedChild && childModeNow === 'off' && encryptionKey ? <PrivateVaultStatus key={privateVaultSession}
     onRotate={privateVaultSupported && !activeDependant && supportsPrivateVaultRotationLock() ? rotatePrivateBackup : undefined}
+    canRotate={purpose => purpose !== vaultPurpose('credentials') || credentialsUseLegacy}
     onDisableRelay={disableVaultRelay}
     canDisableRelay={url => relayListWithDisabled(preferences, url) !== null}
     health={privateVaultSupported ? privateVaultStatusHealth : { phase: 'unsupported', datasets: {} }}
@@ -12378,9 +12829,9 @@ function AppContent() {
       />
     );
   };
-  const childApprovalsBanner = (childDeviceLink.unpaired || childReadyVisible || (childDirect && childTransportKeysUnreadable)) ? (
+  const childApprovalsBanner = (childUnpaired || childReadyVisible || (childDirect && childTransportKeysUnreadable)) ? (
     <>
-      {childDeviceLink.unpaired ? (
+      {childUnpaired ? (
         <div role="alert" style={{ background: 'var(--bg-secondary)', padding: '8px 16px', fontSize: 13, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <span>{CHILD_SIDE_COPY.unpaired}</span>
           <button className="btn btn-secondary btn-sm" style={{ flexShrink: 0 }} onClick={() => navigateTo('paired-child-repair')}>{CHILD_SIDE_COPY.pairAgain}</button>
@@ -12394,10 +12845,10 @@ function AppContent() {
   ) : null;
   const topBannersFor = (signer: React.ReactNode) => (updateBanner || signer || syncBackupBanner || privateVaultApprovalBanner || ownerAgainBanner
     || contactsBackupTooLargeBanner
-    || contactsGrantsBackupBanner || contactsGrantsSkippedBanner || contactsGrantPairedChildBanner || nativeLinkNothingToOpenBanner || childModeInviteDroppedBanner || addDependantRefusedBanner || appPermissionNoticeBanner
+    || contactsGrantsBackupBanner || contactsGrantsSkippedBanner || contactsGrantPairedChildBanner || nativeLinkNothingToOpenBanner || childModeInviteDroppedBanner || keepInviteNoticeBanner || addDependantRefusedBanner || appPermissionNoticeBanner
     || personasSkippedBanner || restoreNoBackupBanner || childApprovalsBanner) ? (
     <div className="app-notices">{updateBanner}{signer}{syncBackupBanner}{privateVaultApprovalBanner}{ownerAgainBanner}{contactsBackupTooLargeBanner}
-      {contactsGrantsBackupBanner}{contactsGrantsSkippedBanner}{contactsGrantPairedChildBanner}{nativeLinkNothingToOpenBanner}{childModeInviteDroppedBanner}{addDependantRefusedBanner}{appPermissionNoticeBanner}
+      {contactsGrantsBackupBanner}{contactsGrantsSkippedBanner}{contactsGrantPairedChildBanner}{nativeLinkNothingToOpenBanner}{childModeInviteDroppedBanner}{keepInviteNoticeBanner}{addDependantRefusedBanner}{appPermissionNoticeBanner}
       {personasSkippedBanner}{restoreNoBackupBanner}{childApprovalsBanner}</div>
   ) : null;
   const topBanners = topBannersFor(signerBanner);
@@ -12414,7 +12865,16 @@ function AppContent() {
   ) : null;
 
   // On-demand auth prompt overlay — rendered on any page that triggers requestAuth
-  const authOverlay = relayProfileOverlay ?? (showAuthPrompt ? (
+  // Lowest of the prompts: never over, and never in place of, a PIN prompt or an approval.
+  const keepInviteOverlay = keepInviteLink.confirm && !keepInviteOtherPrompt ? (
+    <KeepInviteConfirm
+      keepName={keepInviteLink.confirm.keepName}
+      gameName={keepInviteLink.confirm.gameName}
+      onOpen={keepInviteLink.accept}
+      onLater={keepInviteLink.decline}
+    />
+  ) : null;
+  const authOverlayBase = relayProfileOverlay ?? (showAuthPrompt ? (
     <div
       style={{ position: 'fixed', inset: 0, zIndex: Z.overlay, background: 'var(--scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       onClick={(e) => { if (e.target === e.currentTarget) handleContextualAuthDeclined(); }}
@@ -12427,7 +12887,21 @@ function AppContent() {
         />
       </div>
     </div>
-  ) : null);
+  ) : keepInviteOverlay);
+
+  // "Pair this phone again" sheet — owner bunker mode only, opened from the
+  // signer banner. Rides with authOverlay so it shows on every page.
+  const authOverlay = (
+    <>
+      {authOverlayBase}
+      <RepairSignerSheet
+        open={repairSheetOpen && signerRefusal === 'unpaired' && !!encryptionKey && !isPairedChild && preferences.signingMode === 'bunker'}
+        onClose={() => setRepairSheetOpen(false)}
+        onRepair={handleRepairSigner}
+        device={refusalDevice}
+      />
+    </>
+  );
 
   // NIP-46 bunker server approval UI (Phase 2).
   // Rendered alongside authOverlay on every page so inbound sign_event
@@ -12718,10 +13192,11 @@ function AppContent() {
         deps: keepDepsFor(identity, encryptionKey),
         canSign: persona => holdsKeyFor(identity, persona),
         personas: accountPersonas(identity),
-        // Play here hands stampede://keep/<K>/<secret> to Android through the WebView: Capacitor's
+        // Play here hands <game>://keep/<K>/<secret> to Android through the WebView: Capacitor's
         // bridge sends a link to another host to ACTION_VIEW (Bridge.launchIntent). Same call as the other
         // external links in this app. Not offered on the web.
-        openApp: isNativeApp() ? (link: string) => { window.open(link, '_blank', 'noopener'); } : undefined,
+        // Only an allowlisted game's own link is ever passed on (see keep-games.ts).
+        openApp: isNativeApp() ? (link: string) => { openKeepGameLink(link, l => { window.open(l, '_blank', 'noopener'); }); } : undefined,
         activePersona: carousel.activeIdentity.publicKey
           ? { pubkey: carousel.activeIdentity.publicKey.toLowerCase(), name: personaNameMap(identity)[carousel.activeIdentity.publicKey.toLowerCase()] || 'this persona' }
           : null,
@@ -12738,6 +13213,8 @@ function AppContent() {
         liveSignerPubkey: bunkerBackend?.activePublicKeyHex,
       })}
       onKeepsFound={() => { void setShowMyKeep(true); }}
+      invitePrefill={keepInviteLink.pending}
+      onInvitePrefillDone={keepInviteLink.clearPending}
     />);
   }
 
@@ -13022,7 +13499,7 @@ function AppContent() {
   });
   if (page === 'settings-security') {
     return renderSettingsPage('settings-security', 'Security & Backup', (
-      <SecuritySettings
+      <><SecuritySettings
         identity={identity}
         securityTier={securityTier}
         onSetSecurityTier={setSecurityTier}
@@ -13046,6 +13523,18 @@ function AppContent() {
         onConsumeFocus={() => setPendingSecurityFocus(null)}
         onMarkBackedUp={handleMarkBackedUp}
       />
+      {!isPairedChild && !activeDependant && childModeNow === 'off' && encryptionKey && <CredentialBackupSettings key={privateVaultSession}
+        mode={credentialBackupMode}
+        canCreate={privateVaultSupported && (preferences.signingMode !== 'bunker' || bunkerRouter !== null)}
+        canRestore={privateVaultSupported}
+        canRotate={privateVaultSupported && supportsPrivateVaultRotationLock()}
+        usesHeartwood={preferences.signingMode === 'bunker'}
+        sourceReady={credentialBackupSourceReady}
+        onCreateWords={async () => await credentialBackupSession() ? generateCredentialBackupWords() : null}
+        onEnrol={configureCredentialBackup}
+        onChangeWords={changeCredentialBackupWords}
+        onUseLegacy={enableLegacyCredentialBackup}
+      />}</>
     ), privateVaultBanner);
   }
 
@@ -13076,7 +13565,8 @@ function AppContent() {
       <Layout title="Profile" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
         <Profile
           identity={identity!}
-          onUpdateName={async (name) => { await updateDisplayName(name, encryptionKey!); }}
+          onUpdateName={async (name) => { await updateDisplayName('natural-person', name); }}
+          nameManagedNote={isPairedChild ? CHILD_SIDE_COPY.namesGuardianManaged : undefined}
           onUpdatePhoto={() => navigateTo('photo-capture')}
           ownBadge={ownBadge}
           knownPlaceCount={knownPlaceCountActive}
@@ -13085,19 +13575,21 @@ function AppContent() {
           onGoToProfessional={() => navigateTo('settings-professional')}
           onSaveProName={async (name) => {
             if (!identity || !encryptionKey || !effectiveProBackend) return;
+            const publishedThroughSignet = identity.professionalPersona?.publicProfile?.enabled === true;
+            if (proPersonaPubkey && !publishedThroughSignet) {
+              // Not published through Signet: name only, no card fields, and
+              // neither the stored base nor the publication state is touched.
+              // Done BEFORE the saved name changes: when the current profile
+              // cannot be checked it refuses, and nothing has been changed.
+              await publishProNameOnly(proPersonaPubkey, name, effectiveProBackend, syncRelays.read, preferences.relayUrl ?? DEFAULT_RELAY_URL);
+            }
             await updateDisplayName('professional-persona', name);
-            if (proPersonaPubkey) {
-              if (identity.professionalPersona?.publicProfile?.enabled === true) {
-                // Published through Signet: the lossless path (three-way merge,
-                // base updated). The name override is needed because `identity`
-                // in this closure predates the save.
-                const r = await publishPersonaProfile('professional-persona', undefined, { displayNameOverride: name });
-                if (!r.ok) throw new Error(r.message || 'Could not publish the name.');
-              } else {
-                // Not published through Signet: name only, no card fields, and
-                // neither the stored base nor the publication state is touched.
-                await publishProNameOnly(proPersonaPubkey, name, effectiveProBackend, syncRelays.read, preferences.relayUrl ?? DEFAULT_RELAY_URL);
-              }
+            if (proPersonaPubkey && publishedThroughSignet) {
+              // Published through Signet: the lossless path (three-way merge,
+              // base updated). The name override is needed because `identity`
+              // in this closure predates the save.
+              const r = await publishPersonaProfile('professional-persona', undefined, { displayNameOverride: name });
+              if (!r.ok) throw new Error(r.message || 'Could not publish the name.');
             }
           }}
         />
@@ -13664,6 +14156,7 @@ function AppContent() {
         onDisablePublicProfile={async () => {
           await retractPersonaProfile(slotTarget, depPubkey);
         }}
+        publicProfileGuardianOnly={isPairedChild}
         onRepublish={async () => {
           // Republish is the already-enabled path: same publisher, no
           // confirm modal (PersonaAdvanced fires this directly). The
@@ -13757,9 +14250,9 @@ function AppContent() {
             await retractPersonaProfile(pubkey, depPubkey);
           } catch { /* §6.10 best-effort */ }
         }}
-        onDeletePersona={async (pubkey) => {
+        onDeletePersona={isPairedChild ? undefined : async (pubkey) => {
           // A42: a child's personas are the guardian's to remove.
-          if (childDirect) throw new Error(CHILD_SIDE_COPY.guardianManages);
+          if (childDirect || isPairedChild) throw new Error(CHILD_SIDE_COPY.guardianManages);
           // §9 Q8: 5s race budget for retract-before-purge, then hard-delete.
           // Resolve the extra to check for a published profile we should
           // try to retract first.
@@ -13793,7 +14286,9 @@ function AppContent() {
           if (depPubkey) {
             await removeDependantExtraPersona(depPubkey, pubkey);
           } else {
-            await removeExtraPersona(pubkey);
+            // Its avatar and backdrop blobs go once the slot is gone (best
+            // effort, never awaited here: it cannot hold or fail the delete).
+            void (await removeExtraPersona(pubkey)).deletion;
           }
           // Its device-local card backdrop goes with it.
           await forgetCardBackdrop(pubkey);
@@ -13876,7 +14371,15 @@ function AppContent() {
             await contactsV2.reload();
           }
           await retractDepProfilesBeforePurge(dep);
-          await removeDependant(depPubkey);
+          // A legacy phone-paired child is told once the record is gone (never
+          // before: see `clearThenPublishLegacyUnpair`). The endpoint is read
+          // from the record as stored now, and captured before the delete.
+          let unpairTarget: LegacyUnpairTarget | null = null;
+          try {
+            const stored = encryptionKey ? (await loadFreshDependants(encryptionKey)).find(d => d.id === depPubkey) : undefined;
+            unpairTarget = legacyUnpairTarget(stored ?? dep, [preferences.relayUrl ?? DEFAULT_RELAY_URL]);
+          } catch { /* best effort */ }
+          await clearThenPublishLegacyUnpair(unpairTarget, () => removeDependant(depPubkey));
           navigateBack();
         } : undefined}
         contactsLoading={familyContacts.loading}
@@ -14917,7 +15420,8 @@ function AppContent() {
       preferPersonaForSignIns,
       preferredPersonaPubkey,
       originMemory: originPolicyForRequest,
-      onAddPersona: async (displayName: string) => {
+      // A child's phone cannot add personas (the guardian does), so the picker must not offer the button.
+      onAddPersona: isPairedChild ? undefined : async (displayName: string) => {
         const key = encryptionKey || await requestAuth({ purpose: 'mutate-persona', action: 'create', personaName: displayName });
         if (!key) throw new Error('Authentication required');
         return addPersona(displayName, key, { deviceDerive: extraPersonaDeviceDeriveTracked });
@@ -15456,7 +15960,9 @@ function AppContent() {
               const synced = await syncPrivateVaultDataset({ ...profiles, ownerPubkey: guardian, encryptionKey: key,
                 relays: syncRelays, isCurrent: current(key), now: Math.floor(Date.now() / 1000) });
               if (synced.state !== 'verified') throw new Error('Their new backup is verified and this device has stopped managing their old identity. The family handover backup is still pending. Unlock and retry to finish syncing it.');
-              await removeDependant(dep.id);
+              // The handed-over child's own install still points at the avatars
+              // this phone uploaded for it: keep every blob.
+              await removeDependant(dep.id, { keepBlobs: true });
               bumpContactsV2();
             };
             // A crash/offline failure after local cutover resumes the durable
@@ -15557,7 +16063,8 @@ function AppContent() {
               // are gone with the record. Best-effort, fire-and-forget
               // semantics inside retractDepProfilesBeforePurge.
               await retractDepProfilesBeforePurge(dep);
-              await removeDependant(depId);
+              // Same as the independence handover: the dependant's own install keeps its pictures.
+              await removeDependant(depId, { keepBlobs: true });
             } catch {
               // Surface via the ceremony's error state — the onComplete
               // caller in TransitionCeremony catches and displays.
@@ -15586,9 +16093,10 @@ function AppContent() {
     onDependantUpdated: async (dep) => {
       const key = encryptionKey || await requestAuth({ purpose: 'manage-dependant', action: 'pair-device', depName: dep.displayName });
       if (!key) throw new Error('Authentication required');
-      const fresh = (await loadFreshDependants(key)).find(d => d.id === dep.id);
-      if (!fresh) throw new Error('Dependant not found');
-      await saveDependant({ ...fresh, bunkerEndpoint: dep.bunkerEndpoint, childDevice: dep.childDevice }, key);
+      await mutateDependantRecord(dep.id, key, fresh => {
+        if (!fresh) throw new Error('Dependant not found');
+        return { ...fresh, bunkerEndpoint: dep.bunkerEndpoint, childDevice: dep.childDevice };
+      });
       await reloadDependants();
     },
     onRulesChanged: () => { void reloadChildRules(); },
@@ -15597,7 +16105,12 @@ function AppContent() {
       if (!key) return null;
       return (await loadFreshDependants(key)).find(d => d.id === id) ?? null;
     },
-    clearChildDevice: async (id) => { await clearChildDevice(id); await reloadDependants(); },
+    clearChildDevice: async (id) => {
+      await clearChildDevice(id);
+      // The phone is unpaired: stop sending it card backdrops and delete what it held. Best effort.
+      await clearDependantBackdrops(id).catch(() => undefined);
+      await reloadDependants();
+    },
     onOpenOperatorImport: () => navigateTo('settings-advanced'),
   } : undefined);
 
@@ -15629,7 +16142,20 @@ function AppContent() {
           clearDependantBunkerEndpoint={async (pubkey) => {
             const key = encryptionKey || await requestAuth({ purpose: 'manage-dependant', action: 'pair-device', depName: activeDependant.displayName });
             if (!key) throw new Error('Authentication required');
-            return clearDependantBunkerEndpoint(pubkey, key);
+            // Once the endpoint has gone, tell the child's phone it was revoked:
+            // the unpaired notice, signed by the endpoint key, addressed to the
+            // phone's client key, on the inventory's relays. What it needs is
+            // captured here, BEFORE the clear, and it is published only after
+            // the clear has saved: a notice for an endpoint that survived
+            // would undo a re-pair onto it. Best effort and capped at 5 s;
+            // offline or refused, the revoke still completes.
+            let target: LegacyUnpairTarget | null = null;
+            try {
+              const fresh = (await loadFreshDependants(key)).find(d => d.id === pubkey);
+              // Legacy pairings only: a direct (Heartwood) one has its own notice.
+              target = legacyUnpairTarget(fresh, [preferences.relayUrl ?? DEFAULT_RELAY_URL]);
+            } catch { /* best effort */ }
+            return clearThenPublishLegacyUnpair(target, () => clearDependantBunkerEndpoint(pubkey, key));
           }}
           saveDependantPairingSecret={async (pubkey, secret) => {
             const key = encryptionKey || await requestAuth({ purpose: 'manage-dependant', action: 'pair-device', depName: activeDependant.displayName });
@@ -15706,12 +16232,8 @@ function AppContent() {
               // A51: the phone stops offering it too — the rules payload's `personas` drops it.
               const key = encryptionKey || await requestAuth({ purpose: 'manage-dependant', action: 'permissions', depName: dep.displayName });
               if (!key) throw new Error('Authentication required');
-              const fresh = (await loadFreshDependants(key)).find(d => d.id === dep.id);
-              if (fresh?.childDevice) {
-                const removed = [...new Set([...(fresh.childDevice.removedPersonas ?? []), persona.toLowerCase()])];
-                await saveDependant({ ...fresh, childDevice: { ...fresh.childDevice, removedPersonas: removed } }, key);
-                await reloadDependants();
-              }
+              // The backdrop sent for it is cleared and its blob deleted; the card keeps it.
+              if (await removeChildDevicePersona(dep.id, persona, key)) await reloadDependants();
             }}
             onOpenStage={() => openPersonaAdvanced({ slotTarget: resolveDependantCardSlot(dep).slotTarget, depPubkey: dep.id })}
             onUnpaired={() => navigateBack()}
@@ -16027,6 +16549,7 @@ function AppContent() {
           </div> : null;
         })}
       {isPairedChild ? childReadyNotice : null}
+      <DependantBackdropContext.Provider value={dependantBackdropLookup}>
       <Carousel
         onHandshake={async (resolved, choose) => {
           const key = encryptionKey ?? await requestAuth({ purpose: 'unlock-app' });
@@ -16158,7 +16681,7 @@ function AppContent() {
         addPersonaHeartwoodHold={heartwoodHoldCount > 0}
         onAddDependant={() => navigateTo('add-dependant')}
         childDormant={preferences.signingMode === 'paired-child' && childIsDormant}
-        childSignerKind={childSignerKind({ signingMode: preferences.signingMode, direct: childDirect, routerUp: !!bunkerRouter, unlocked: !!encryptionKey, stalled: childConnectStalled, lost: childHeartwoodLost, unpaired: childDeviceLink.unpaired })}
+        childSignerKind={childSignerKind({ signingMode: preferences.signingMode, direct: childDirect, routerUp: !!bunkerRouter, unlocked: !!encryptionKey, stalled: childConnectStalled, lost: childHeartwoodLost, unpaired: childUnpaired })}
         onPairAgain={() => navigateTo('paired-child-repair')}
         cachedGuardianName={cachedGuardianName}
         dependantById={Object.fromEntries(dependants.map(d => [d.id, d]))}
@@ -16170,7 +16693,7 @@ function AppContent() {
         dependantsCount={dependants.length}
         isPairedChild={isPairedChild}
         blurIdentityNames={blurIdentityNames}
-        onRenameActive={async (target, name) => {
+        onRenameActive={isPairedChild ? undefined : async (target, name) => {
           // `target` is the slot of the row that was edited (Carousel resolves
           // it via `resolveRenameTarget`), NOT `identity.primaryKeypair` — on a
           // persona-primary install those differ, and naming a nameless real
@@ -16184,6 +16707,7 @@ function AppContent() {
         // the kind-0 editor + name editor inline. Phase 3 of the persona-
         // card-as-source-of-truth refactor. ───
         onSavePersonaConfig={async (target, config) => {
+          if (isPairedChild) throw new Error(CHILD_SIDE_COPY.publicProfileGuardianOnly);
           if (!identity) return;
           let currentState: import('./types').PersonaPublicProfile | undefined;
           if (target === 'natural-person') currentState = identity.naturalPerson.publicProfile;
@@ -16197,8 +16721,9 @@ function AppContent() {
           if (!result.ok) throw new Error(result.message || 'Republish failed.');
         }}
         // R2/R4: picture/banner blobs this install uploaded and no stored slot references any more.
-        onDeletePublicBlob={(hash, server) => deleteOwnBlob(PUBLIC_PICTURE_UPLOADER_DOMAIN, hash, server)}
+        onDeletePublicBlob={isPairedChild ? undefined : (hash, server) => deleteOwnBlob(PUBLIC_PICTURE_UPLOADER_DOMAIN, hash, server)}
         onUploadPersonaPicture={async (file, kind, crop) => {
+          if (isPairedChild) throw new Error(CHILD_SIDE_COPY.publicProfileGuardianOnly);
           const blossomUrl = preferences.defaultBlossomUrl ?? DEFAULT_BLOSSOM_URL;
           if (!blossomUrl) throw new Error('Set a Blossom server in Advanced Settings first.');
           if (!blossomConsent) throw new Error('Enable Blossom uploads in Advanced Settings first.');
@@ -16294,25 +16819,38 @@ function AppContent() {
             throw new Error('Enable Blossom uploads in Advanced Settings first.');
           }
           const downscaled = await downscaleAvatar(file, AVATAR_MAX_EDGE_PX, crop);
-          const metadata = await uploadAvatar(downscaled, blossomUrl, blossomConsent, key);
-          const oldAvatar = findSlotBlobs(identity, target).avatar;
-          await setPersonaAvatar(target, metadata);
-          // R3: the replaced avatar goes from the server now that nothing points at it.
-          // Started now, not awaited: the UI is already up to date and a slow server
-          // must not hold the spinner or the share-copy refresh below (M2).
-          const deletion = dropReplacedAvatar(oldAvatar, metadata.hash, key);
+          // Gap 6: newest set/clear on the slot wins; a lock mid-upload saves
+          // nothing and leaves the blob for the next unlock's orphan sweep; the
+          // replaced avatar (read from the record being replaced) is deleted
+          // under the key live at that moment. See `avatar-send.ts`.
+          const res = await setSlotAvatar({
+            slotKey: `owner:${identity?.id ?? ''}:${target}`,
+            encryptionKey: key,
+            getKey: () => encryptionKeyRef.current,
+            upload: () => uploadAvatar(downscaled, blossomUrl, blossomConsent, key),
+            saveSlot: meta => setPersonaAvatar(target, meta),
+            deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server),
+          });
+          if (!res.ok) return avatarChangeOutcome(res);
           // Keep the contact-share avatar current (only if sharing was already enabled).
           try {
             await pushContactAvatar({ target, plaintext: new Uint8Array(await downscaled.arrayBuffer()), requireExisting: true });
           } catch { /* best-effort — never block the primary avatar set */ }
-          return { deletion };
+          // Started, not awaited: a slow server must not hold the spinner (M2).
+          return { deletion: res.deletion };
         }}
         onClearPersonaAvatar={isPairedChild ? undefined : async (target) => {
           const key = encryptionKey || await requestAuth({ purpose: 'mutate-persona', action: 'remove-avatar' });
           if (!key) throw new Error('Authentication required');
-          const oldAvatar = findSlotBlobs(identity, target).avatar;
-          await clearPersonaAvatar(target);
-          return { deletion: dropReplacedAvatar(oldAvatar, undefined, key) }; // M2: the line shows when the delete lands
+          const res = await clearSlotAvatar({
+            slotKey: `owner:${identity?.id ?? ''}:${target}`,
+            encryptionKey: key,
+            getKey: () => encryptionKeyRef.current,
+            clearSlot: () => clearPersonaAvatar(target),
+            deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server),
+          });
+          if (!res.ok) return avatarChangeOutcome(res);
+          return { deletion: res.deletion }; // M2: the line shows when the delete lands
         }}
         // Device-local NIP-05 check result — persisted straight to IDB, no
         // auth prompt (mirrors the read-only nature of the check itself;
@@ -16337,25 +16875,36 @@ function AppContent() {
             throw new Error('Enable Blossom uploads in Advanced Settings first.');
           }
           const downscaled = await downscaleAvatar(file, AVATAR_MAX_EDGE_PX, crop);
-          const metadata = await uploadAvatar(downscaled, blossomUrl, blossomConsent, key);
-          const oldAvatar = findSlotBlobs(dependants.find(d => d.id === depPubkey), target).avatar;
-          await setDependantPersonaAvatar(depPubkey, target, metadata);
-          // R3: the replaced avatar goes from the server now that nothing points at it.
-          // Started now, not awaited: the UI is already up to date and a slow server
-          // must not hold the spinner or the share-copy refresh below (M2).
-          const deletion = dropReplacedAvatar(oldAvatar, metadata.hash, key);
+          // Same guards as the owner set above (gap 6). The save reads the
+          // dependant fresh in the dependant write queue, so a backdrop or a
+          // sync that landed during the upload is kept.
+          const res = await setSlotAvatar({
+            slotKey: `${depPubkey}:${target}`,
+            encryptionKey: key,
+            getKey: () => encryptionKeyRef.current,
+            upload: () => uploadAvatar(downscaled, blossomUrl, blossomConsent, key),
+            saveSlot: meta => setDependantPersonaAvatar(depPubkey, target, meta),
+            deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server),
+          });
+          if (!res.ok) return avatarChangeOutcome(res);
           // Keep the contact-share avatar current (only if sharing was already enabled).
           try {
             await pushContactAvatar({ target, depPubkey, plaintext: new Uint8Array(await downscaled.arrayBuffer()), requireExisting: true });
           } catch { /* best-effort */ }
-          return { deletion };
+          return { deletion: res.deletion };
         }}
         onClearDepPersonaAvatar={async (depPubkey, target) => {
           const key = encryptionKey || await requestAuth({ purpose: 'mutate-persona', action: 'remove-avatar', depName: dependants.find(d => d.id === depPubkey)?.displayName });
           if (!key) throw new Error('Authentication required');
-          const oldAvatar = findSlotBlobs(dependants.find(d => d.id === depPubkey), target).avatar;
-          await clearDependantPersonaAvatar(depPubkey, target);
-          return { deletion: dropReplacedAvatar(oldAvatar, undefined, key) }; // M2: the line shows when the delete lands
+          const res = await clearSlotAvatar({
+            slotKey: `${depPubkey}:${target}`,
+            encryptionKey: key,
+            getKey: () => encryptionKeyRef.current,
+            clearSlot: () => clearDependantPersonaAvatar(depPubkey, target),
+            deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server),
+          });
+          if (!res.ok) return avatarChangeOutcome(res);
+          return { deletion: res.deletion }; // M2: the line shows when the delete lands
         }}
         onDepNip05Checked={async (depPubkey, target, result, checkedAt) => {
           await setDependantSlotNip05Check(depPubkey, target, { result, checkedAt });
@@ -16418,6 +16967,7 @@ function AppContent() {
         })()}
       </Carousel>
       {authOverlay}{nip55Overlay}{homeApprovalOverlay}
+      </DependantBackdropContext.Provider>
           {handoffPickerOverlay}
     </>
   );

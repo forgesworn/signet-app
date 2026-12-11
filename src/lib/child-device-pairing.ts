@@ -18,8 +18,14 @@ import type { RememberedGrant } from '../types/grants';
 import type { ChildRule } from '../types/child-rules';
 import type { PendingChildRevoke } from './db';
 
-/** Firmware MAX_CONNECT_SLOTS. */
+/** Firmware MAX_CONNECT_SLOTS before it reported its own cap: what a device that does not say is taken to hold. */
 export const MAX_CONNECT_SLOTS = 16;
+
+/** The pairing cap the device reported (`get_status.max_client_slots`), 16 when it did not. */
+export function maxConnectSlots(status: { maxClientSlots?: number } | null | undefined): number {
+  const n = status?.maxClientSlots;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : MAX_CONNECT_SLOTS;
+}
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const TREE_PATH_RE = /^dependant-\d+$/;

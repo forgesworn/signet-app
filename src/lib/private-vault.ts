@@ -10,6 +10,9 @@ import { LocalSigningBackend } from './signing-backend';
 import type { DecryptingSigningBackend } from './signing-backend';
 import { sealVaultPayload, openVaultPayload } from './vault-envelope';
 import { relayTimeout } from './relay-operations';
+import { ProtectedCredentialVault, type VaultEventSource } from './protected-credential-vault';
+
+export type VaultBackupBackend = DecryptingSigningBackend | ProtectedCredentialVault;
 
 export function localVaultBackend(mnemonic: string, dataset: VaultDataset, rotation = 0): LocalSigningBackend {
   const child = vaultIdentityFromMnemonic(mnemonic, dataset, rotation);
@@ -38,18 +41,26 @@ export interface PreparedVaultSnapshot { checkpoint: NostrEvent; chunks: NostrEv
 /** Preparation has no relay writes. All chunks must publish before the checkpoint. */
 export async function prepareVaultSnapshot(args: {
   plaintext: string; dataset: VaultDataset; rotation: number; sequence: number; createdAt: number;
-  vault: DecryptingSigningBackend; device: DecryptingSigningBackend; maxBucket?: number; nextRotation?: number;
+  vault: VaultBackupBackend; device: DecryptingSigningBackend; maxBucket?: number; nextRotation?: number;
 }): Promise<PreparedVaultSnapshot> {
   const { plaintext, vault, device } = args;
+  if (vault instanceof ProtectedCredentialVault
+    && (args.dataset !== 'credentials' || args.rotation !== 0 || args.nextRotation !== undefined)) {
+    throw new Error('Protected backups currently support credentials at rotation zero');
+  }
   if (args.nextRotation !== undefined && (!Number.isSafeInteger(args.nextRotation)
     || args.nextRotation <= args.rotation || args.nextRotation > 0xffff_ffff)) throw new Error('Invalid next vault rotation');
   if (vault.activePublicKeyHex === device.activePublicKeyHex) throw new Error('Vault and device keys must differ');
   const maxBucket = args.maxBucket ?? 65536;
   if (![4096, 8192, 16384, 32768, 65536].includes(maxBucket)) throw new Error('Invalid vault padding bucket');
+  const seal = (body: string, role: 'checkpoint' | 'chunk', limit: number) =>
+    vault instanceof ProtectedCredentialVault
+      ? vault.seal(body, role, device.activePublicKeyHex, args.createdAt, limit)
+      : sealVaultPayload(body, vault, { maxBucket: limit });
   const parts = splitVaultPlaintext(plaintext, maxBucket - 4);
   const chunks: NostrEvent[] = [];
   for (const part of parts) {
-    const content = await sealVaultPayload(part, vault, { maxBucket });
+    const content = await seal(part, 'chunk', maxBucket);
     if (!content) throw new Error('Could not encrypt vault chunk');
     const event = await device.signEvent({ kind: VAULT_EVENT_KIND, pubkey: device.activePublicKeyHex,
       created_at: args.createdAt, tags: [['d', vaultContentHash(content)]], content });
@@ -63,7 +74,7 @@ export async function prepareVaultSnapshot(args: {
       contentBytes: new TextEncoder().encode(e.content).length })) };
   const raw = JSON.stringify(manifest);
   if (!parseVaultCheckpoint(raw, manifest)) throw new Error('Invalid vault checkpoint');
-  const content = await sealVaultPayload(raw, vault, { maxBucket: 8192 });
+  const content = await seal(raw, 'checkpoint', 8192);
   if (!content || new TextEncoder().encode(content).length > MAX_VAULT_CONTROL_BYTES) throw new Error('Vault checkpoint exceeds signer limit');
   const checkpoint = await vault.signEvent({ kind: VAULT_EVENT_KIND, pubkey: vault.activePublicKeyHex,
     created_at: args.createdAt, tags: [['d', vaultCheckpointTag(vault.activePublicKeyHex, device.activePublicKeyHex)]], content });
@@ -80,12 +91,16 @@ export async function prepareVaultSnapshot(args: {
 export const VAULT_RELAY_READ_TIMEOUT_MS = 20_000;
 
 /** `open` stays unbounded: it can wait on a device approval for up to 60 s. */
-export function relayVaultReader(relays: readonly string[], backend: DecryptingSigningBackend): VaultReader {
-  const reader = createVaultRelayReader(relays, (content, author) =>
-    openVaultPayload(content, backend, author, { legacyFallback: false }));
-  return { ...reader,
+export function relayVaultReader(relays: readonly string[], backend: VaultBackupBackend, source?: VaultEventSource): VaultReader {
+  const open: VaultReader['open'] = (content, author) => backend instanceof ProtectedCredentialVault
+    ? backend.open(content, author)
+    : openVaultPayload(content, backend, author, { legacyFallback: false });
+  const reader = source ? { ...source, open } : createVaultRelayReader(relays, open);
+  const events: VaultEventSource = {
     checkpoints: (author, dTag) => relayTimeout(reader.checkpoints(author, dTag), VAULT_RELAY_READ_TIMEOUT_MS),
-    chunk: eventId => relayTimeout(reader.chunk(eventId), VAULT_RELAY_READ_TIMEOUT_MS) };
+    chunk: eventId => relayTimeout(reader.chunk(eventId), VAULT_RELAY_READ_TIMEOUT_MS),
+  };
+  return backend instanceof ProtectedCredentialVault ? backend.reader(events) : { ...events, open: reader.open };
 }
 export { fetchVaultEvents } from 'signet-protocol/experimental';
 

@@ -183,6 +183,18 @@ describe('useChildDevicePairing — preconditions', () => {
     expect(st.phase === 'blocked' && st.reason).toBe('slots-full');
     expect(st.phase === 'blocked' && st.labels?.[15]).toBe('app-15');
   });
+  it('a device that reports 32 slots is not full at 16, and is at 32', async () => {
+    const big = { ...STATUS, maxClientSlots: 32 };
+    mList.mockResolvedValue(Array.from({ length: 16 }, (_, i) => slot({ slotIndex: i, label: `app-${i}` })));
+    const s = setup({ operatorStatus: big });
+    act(() => s.hook.result.current.start()); await flush();
+    expect(s.hook.result.current.state.phase).not.toBe('blocked');
+    mList.mockResolvedValue(Array.from({ length: 32 }, (_, i) => slot({ slotIndex: i, label: `app-${i}` })));
+    const s2 = setup({ operatorStatus: big });
+    act(() => s2.hook.result.current.start()); await flush();
+    const st = s2.hook.result.current.state;
+    expect(st.phase === 'blocked' && st.reason).toBe('slots-full');
+  });
   it('list_clients failing → offline', async () => {
     mList.mockRejectedValue(new Error('timeout waiting for device (list_clients)'));
     const s = setup();

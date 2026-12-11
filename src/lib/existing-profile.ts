@@ -28,7 +28,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import type { PersonaPublicProfile, PublicProfileBase, PublicProfileConfig } from '../types';
 import { isValidRelayUrl } from './relay-url';
 import { verifiedAuthoredEvents } from './event-verify';
-import { fetchFromRelay } from './lookup-relay';
+import { fetchFromRelay, fetchFromRelayDetailed, type RelayRead } from './lookup-relay';
 import { parseKindZeroContent, toPublicProfileBase } from './public-profile-publish';
 
 /** Public relays that commonly carry profiles for keys that never touched ours. */
@@ -78,6 +78,33 @@ export function resolveLookupRelays(
   return { all, callerRelays };
 }
 
+/**
+ * How one relay answered, for a caller that must tell "nothing there" from
+ * "could not tell". `eose`: finished, so an empty result is a real answer.
+ * `excluded`: refused by policy (CLOSED `auth-required:` / `restricted:`),
+ * which says nothing either way. `failed`: timed out, errored or CLOSED for
+ * any other reason, so its silence proves nothing.
+ */
+export type RelayOutcome = { url: string; state: 'eose' | 'excluded' | 'failed' };
+
+/** CLOSED reasons that mean "not for you" rather than "something went wrong" (NIP-01 / NIP-42). */
+const POLICY_CLOSE_RE = /^(auth-required|restricted):/i;
+
+function toOutcome(url: string, read: RelayRead): RelayOutcome {
+  if (read.status === 'eose') return { url, state: 'eose' };
+  if (read.status === 'closed' && POLICY_CLOSE_RE.test(read.reason)) return { url, state: 'excluded' };
+  return { url, state: 'failed' };
+}
+
+/**
+ * True only when absence is confirmed: at least two relays finished with EOSE
+ * and found nothing, and none timed out or errored. Policy refusals
+ * (`excluded`) count towards neither side. Anything else is "unknown".
+ */
+export function confirmsAbsence(outcomes: readonly RelayOutcome[]): boolean {
+  return outcomes.filter(o => o.state === 'eose').length >= 2 && !outcomes.some(o => o.state === 'failed');
+}
+
 /** One event seen on the relays, with where it was seen. */
 export interface GatheredEvent {
   event: NostrEvent;
@@ -110,29 +137,37 @@ export async function gatherAuthoredEvents(args: {
   timeoutMs: number;
   includeLookupRelays?: boolean;
   budgetMs?: number;
-}): Promise<{ events: GatheredEvent[]; callerRelays: string[] } | null> {
+  /** Also report how each relay answered (`outcomes`); off by default. */
+  detailed?: boolean;
+}): Promise<{ events: GatheredEvent[]; callerRelays: string[]; outcomes?: RelayOutcome[] } | null> {
   const { all, callerRelays } = resolveLookupRelays(args.relays, args.includeLookupRelays !== false);
   if (all.length === 0) return null;
 
+  const read = args.detailed
+    ? (url: string): Promise<RelayRead> => fetchFromRelayDetailed(url, args.filters, args.timeoutMs)
+    : async (url: string): Promise<RelayRead> => {
+        const events = await queryRelay(url, args.filters, args.timeoutMs);
+        return events === null ? { status: 'failed' } : { status: 'eose', events };
+      };
   const results = await Promise.all(all.map(async (url) => {
-    const query = queryRelay(url, args.filters, args.timeoutMs);
-    if (args.budgetMs === undefined) return { url, events: await query };
+    const query = read(url);
+    if (args.budgetMs === undefined) return { url, read: await query };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), args.budgetMs); });
+    const expired = new Promise<RelayRead>(resolve => { timer = setTimeout(() => resolve({ status: 'failed' }), args.budgetMs); });
     try {
-      return { url, events: await Promise.race([query, expired]) };
+      return { url, read: await Promise.race([query, expired]) };
     } finally {
       clearTimeout(timer);
     }
   }));
 
-  const reached = results.filter(r => r.events !== null);
+  const reached = results.filter(r => r.read.status !== 'failed');
   if (reached.length === 0) return null;
 
   // Dedupe by id across relays, remembering where each id was seen.
   const byId = new Map<string, GatheredEvent>();
-  for (const { url, events } of reached) {
-    for (const ev of events ?? []) {
+  for (const { url, read: r } of reached) {
+    for (const ev of r.status === 'failed' ? [] : r.events) {
       if (!ev || typeof ev.id !== 'string' || !args.kinds.includes(ev.kind)) continue;
       if (typeof ev.pubkey !== 'string' || !args.authors.has(ev.pubkey.toLowerCase())) continue;
       const existing = byId.get(ev.id);
@@ -140,7 +175,11 @@ export async function gatherAuthoredEvents(args: {
       else byId.set(ev.id, { event: ev, seenOn: [url] });
     }
   }
-  return { events: Array.from(byId.values()), callerRelays };
+  return {
+    events: Array.from(byId.values()),
+    callerRelays,
+    ...(args.detailed ? { outcomes: results.map(r => toOutcome(r.url, r.read)) } : {}),
+  };
 }
 
 /**
@@ -170,29 +209,49 @@ export function pickNewestVerified(candidates: GatheredEvent[], author: string):
  * `relays` are the caller's own (the user's read relays; onboarding has none
  * and passes the default relay). `includeLookupRelays: false` restricts the
  * lookup to exactly `relays` (the dev-relay onboarding branch).
+ *
+ * `confirmAbsence: true` is for a caller that will WRITE the replaceable
+ * kind-0 from what it reads, where "no profile" must never be a guess. The
+ * result then means: a profile = found (any valid event from the author, even
+ * if other relays failed); `null` = absence CONFIRMED (see `confirmsAbsence`);
+ * `'unreachable'` = UNKNOWN (a single empty answer, a timeout or error, or
+ * events that would not verify), and an unknown must never sign or publish.
+ * A malformed pubkey is unknown too. A verified event whose content is not a
+ * JSON object has nothing to preserve, so it reads as `null` only when the
+ * relays' answers would confirm absence anyway.
  */
 export async function fetchExistingProfile(
   pubkey: string,
   relays: string[],
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
-  opts?: { includeLookupRelays?: boolean },
+  opts?: { includeLookupRelays?: boolean; confirmAbsence?: boolean },
 ): Promise<ExistingProfile | null | 'unreachable'> {
-  if (typeof pubkey !== 'string' || !HEX64.test(pubkey)) return null;
+  const strict = opts?.confirmAbsence === true;
+  if (typeof pubkey !== 'string' || !HEX64.test(pubkey)) return strict ? 'unreachable' : null;
   const author = pubkey.toLowerCase();
 
   const filter = { kinds: [0], authors: [author], limit: 5 } as NostrFilter;
   const gathered = await gatherAuthoredEvents({
     filters: [filter], kinds: [0], authors: new Set([author]), relays, timeoutMs,
     includeLookupRelays: opts?.includeLookupRelays,
+    detailed: strict,
   });
   if (!gathered) return 'unreachable';
 
   // Signature check AFTER the author pin and BEFORE the sort's winner is
   // taken, so a forged event can never be the "newest" that hides the genuine one.
   const winner = pickNewestVerified(gathered.events, author);
-  if (!winner) return null;
+  if (!winner) {
+    if (!strict) return null;
+    // Events exist but none verified: not an absence. Otherwise absent only
+    // when the relays' answers confirm it.
+    return gathered.events.length === 0 && confirmsAbsence(gathered.outcomes ?? []) ? null : 'unreachable';
+  }
   const profile = parseKindZeroContent(winner.event.content);
-  if (!profile) return null;
+  // Content that is not a JSON object has nothing to preserve, but it is only
+  // the newest event relays showed us: when writing, treat it as absent only if
+  // the answers would have confirmed absence anyway.
+  if (!profile) return strict && !confirmsAbsence(gathered.outcomes ?? []) ? 'unreachable' : null;
 
   const relay = winner.seenOn.find(u => gathered.callerRelays.includes(u)) ?? winner.seenOn[0];
   return { event: winner.event, profile, base: toPublicProfileBase(winner.event), relay };

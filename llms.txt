@@ -2,6 +2,8 @@
 
 > Identity verification app for the Signet protocol, built on Nostr. A React 19 single-page app (also packaged for Android with Capacitor) that holds a person's keys on their own device, signs "Sign in with Signet" requests from websites, answers NIP-46 remote-signing requests, and acts as a NIP-55 signer for Android apps on the same phone.
 
+Needs: A browser, or Android via Capacitor. Nostr relays (wss:// in production); keys stay on the device. No money; the web build is static, so no server of its own.
+
 Websites integrate through a redirect (or relay) sign-in flow. The redirect callback returns a signed kind 21236 Nostr event split across query parameters. The README section below states exactly what is signed and how to verify it.
 
 ## ForgeSworn ecosystem

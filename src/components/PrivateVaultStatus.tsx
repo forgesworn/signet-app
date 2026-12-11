@@ -42,9 +42,10 @@ const STOPPED_COPY: Record<NonNullable<PrivateVaultHealth['stopped']>, string> =
   'contacts-import': 'Signet could not prepare your contacts for backup, and backups wait for that step. Lock and unlock Signet to try again.',
 };
 
-export function PrivateVaultStatus({ health, importedDependants, onRotate, onDisableRelay, canDisableRelay }: {
+export function PrivateVaultStatus({ health, importedDependants, onRotate, canRotate, onDisableRelay, canDisableRelay }: {
   health: PrivateVaultHealth; importedDependants: number;
   onRotate?: (purpose: string) => Promise<string>;
+  canRotate?: (purpose: string) => boolean;
   /** Switch one write relay off (kept in the list, reversible in Advanced settings). */
   onDisableRelay?: (url: string) => void;
   /** False when switching that relay off would do nothing (no other write relay, not in the list). Absent means yes. */
@@ -112,7 +113,7 @@ export function PrivateVaultStatus({ health, importedDependants, onRotate, onDis
         ? `verified on ${status.confirmedRelays?.length ?? 0} relay(s)` : status.state}
         {status.rotation !== undefined && <span> · key version {status.rotation}</span>}
         {status.rotationPending !== undefined && <span> · key change unfinished</span>}
-        {onRotate && (status.state === 'verified' || status.rotationPending !== undefined) && <button
+        {onRotate && (canRotate?.(purpose) ?? true) && (status.state === 'verified' || status.rotationPending !== undefined) && <button
           className="btn btn-ghost" disabled={busy !== null}
           aria-label={`${status.rotationPending !== undefined ? 'Resume key change for' : 'Change backup key for'} ${purpose.replace('signet:vault:', '')}`}
           onClick={() => void rotate(purpose)}>

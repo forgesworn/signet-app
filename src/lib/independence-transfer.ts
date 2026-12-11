@@ -156,7 +156,8 @@ export async function publishIndependenceMirror(args: {
             let verified = false;
             for (const relay of state.confirmed?.relays ?? []) {
               current();
-              const restored = await readVaultHeads(args.io?.(dataset, recovery).reader(relay) ?? relayVaultReader([relay], recovery), {
+              const source = args.io?.(dataset, recovery).reader(relay);
+              const restored = await readVaultHeads(relayVaultReader([relay], recovery, source), {
                 author: recovery.activePublicKeyHex, purpose: `signet:vault:${dataset}`, rotation: 0,
                 sequenceFloors: { [device.activePublicKeyHex]: state.confirmed!.sequence }, now: args.now });
               if (restored.state === 'ready' && restored.snapshots.some(s => s.plaintext === plaintext && s.event.id === state.confirmed?.eventId)) { verified = true; break; }

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { parseSignEventTemplate, describeEventTemplate, parseInboundRequest, MAX_NIP46_CONTENT, MAX_NIP46_PARAMS } from './nip46-server';
+import type { InboundNIP46Request } from './nip46-server';
 import type { NostrEvent } from 'signet-protocol';
 import type { DecryptingSigningBackend } from './signing-backend';
 
@@ -23,14 +24,42 @@ describe('parseInboundRequest — input bounds (security audit 2026-06-15)', () 
     expect(nip44Decrypt).not.toHaveBeenCalled();
   });
 
-  it('rejects a request with too many params', async () => {
+  const parse = (plaintext: string) =>
+    parseInboundRequest(makeEvent('cipher'), { nip44Decrypt: async () => plaintext } as unknown as DecryptingSigningBackend);
+  const refusedAs = (id: string): InboundNIP46Request => ({ id, method: '', params: [], clientPubkey: 'a'.repeat(64), invalid: true });
+
+  it('refuses a request with too many params, keeping its id for the reply', async () => {
     const tooMany = JSON.stringify({
       id: '1', method: 'sign_event',
       params: Array.from({ length: MAX_NIP46_PARAMS + 1 }, (_, i) => String(i)),
     });
-    const backend = { nip44Decrypt: async () => tooMany } as unknown as DecryptingSigningBackend;
-    const result = await parseInboundRequest(makeEvent('cipher'), backend);
-    expect(result).toBeNull();
+    expect(await parse(tooMany)).toEqual(refusedAs('1'));
+  });
+
+  it('refuses "params": null (a go-nostr nil slice) rather than reading it as empty', async () => {
+    expect(await parse('{"id":"go-1","method":"get_public_key","params":null}')).toEqual(refusedAs('go-1'));
+  });
+
+  it.each([
+    ['missing params', '{"id":"r","method":"get_public_key"}'],
+    ['params an object', '{"id":"r","method":"get_public_key","params":{}}'],
+    ['a non-string param', '{"id":"r","method":"sign_event","params":[1]}'],
+    ['missing method', '{"id":"r","params":[]}'],
+    ['empty method', '{"id":"r","method":"","params":[]}'],
+    ['over-long method', JSON.stringify({ id: 'r', method: 'm'.repeat(65), params: [] })],
+  ])('refuses %s by id', async (_label, plaintext) => {
+    expect(await parse(plaintext)).toEqual(refusedAs('r'));
+  });
+
+  it.each([
+    ['no id', '{"method":"get_public_key","params":null}'],
+    ['a numeric id', '{"id":7,"method":"get_public_key","params":[]}'],
+    ['an empty id', '{"id":"","method":"get_public_key","params":[]}'],
+    ['an over-long id', JSON.stringify({ id: 'i'.repeat(65), method: 'get_public_key', params: [] })],
+    ['an array', '[1,2]'],
+    ['not JSON', 'not json'],
+  ])('drops a request with %s: there is nothing to answer', async (_label, plaintext) => {
+    expect(await parse(plaintext)).toBeNull();
   });
 
   it('accepts a normal in-bounds request', async () => {
@@ -39,6 +68,7 @@ describe('parseInboundRequest — input bounds (security audit 2026-06-15)', () 
     const result = await parseInboundRequest(makeEvent('cipher'), backend);
     expect(result).not.toBeNull();
     expect(result!.method).toBe('sign_event');
+    expect(result!.invalid).toBeUndefined();
   });
 });
 

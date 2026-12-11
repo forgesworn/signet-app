@@ -72,10 +72,10 @@ describe('independent directory mirror', () => {
     const { plan } = fixture(), result = plan();
     const events = new Map<string, NostrEvent>();
     await publishIndependenceMirror({ ...result, encryptionKey: KEY, relays: ['wss://relay.example'], now: NOW,
-      isCurrent: () => true, io: (_dataset, backend) => ({
+      isCurrent: () => true, io: () => ({
         publish: async event => { events.set(event.id, event); return true; },
         reader: () => ({ checkpoints: async author => [...events.values()].filter(e => e.pubkey === author),
-          chunk: async id => events.get(id) ?? null, open: (content, author) => openVaultPayload(content, backend, author, { legacyFallback: false }) }),
+          chunk: async id => events.get(id) ?? null }),
       }) });
     const restoredIdentity = { ...result.identity, persona: { ...result.identity.persona, displayName: '', displayNameUpdatedAt: 0 } };
     await saveIdentityEncrypted(restoredIdentity, KEY);
@@ -102,7 +102,7 @@ describe('independent directory mirror', () => {
     const words = await independenceDraftWords(dependant.id, KEY, () => true);
     expect(await independenceDraftWords(dependant.id, KEY, () => true)).toBe(words);
     await expect(publishIndependenceMirror({ ...plan(), encryptionKey: KEY, relays: ['wss://relay.example'], now: NOW,
-      isCurrent: () => true, io: () => ({ publish: async () => true, reader: () => ({ checkpoints: async () => [], chunk: async () => null, open: async () => null }) }) }))
+      isCurrent: () => true, io: () => ({ publish: async () => true, reader: () => ({ checkpoints: async () => [], chunk: async () => null }) }) }))
       .rejects.toThrow('could not be restored');
     expect(await getDependants(dependant.guardianPubkey, KEY)).toHaveLength(1);
     expect(await listContactOperationsV2(`dependant:${dependant.id}`, KEY)).toHaveLength(operations.length);

@@ -15,7 +15,10 @@ interface Props {
   /** Navigate to the Professional gateway page. Omit to hide the section (e.g. the paired-child surface). */
   onGoToProfessional?: () => void;
   /** Save an updated Professional persona display name and re-publish kind-0. */
-  onSaveProName?: (name: string) => void;
+  /** May reject (e.g. the current profile could not be checked); the message is shown under the field. */
+  onSaveProName?: (name: string) => void | Promise<void>;
+  /** Set on a child's own phone: the name is shown plain, with this line, and cannot be edited. */
+  nameManagedNote?: string;
 }
 
 export function Profile({
@@ -28,12 +31,23 @@ export function Profile({
   onNavigateBadgeEmbed,
   onGoToProfessional,
   onSaveProName,
+  nameManagedNote,
 }: Props) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(identity.naturalPerson.displayName);
   const [busy, setBusy] = useState(false);
+  const [proNameError, setProNameError] = useState<string | null>(null);
 
   const tierLocked = (ownBadge?.tier ?? 0) >= 3;
+  const handleSaveProName = async (name: string) => {
+    setProNameError(null);
+    try {
+      await onSaveProName?.(name);
+    } catch (err) {
+      setProNameError(err instanceof Error && err.message ? err.message : 'Could not save the name. Try again.');
+    }
+  };
+
   const handleSaveName = async () => {
     if (!nameDraft.trim() || nameDraft === identity.naturalPerson.displayName) {
       setEditingName(false);
@@ -55,7 +69,9 @@ export function Profile({
 
         <div className="row">
           <span>Name</span>
-          {tierLocked ? (
+          {nameManagedNote ? (
+            <span className="row-meta">{identity.naturalPerson.displayName}</span>
+          ) : tierLocked ? (
             <span className="row-meta">{identity.naturalPerson.displayName} (locked)</span>
           ) : editingName ? (
             <div style={{ display: 'flex', gap: 6 }}>
@@ -75,6 +91,7 @@ export function Profile({
             </button>
           )}
         </div>
+        {nameManagedNote && <p className="row-sub" role="note" style={{ margin: '0 0 8px' }}>{nameManagedNote}</p>}
 
         <div className="row">
           <span>Verification photo</span>
@@ -117,8 +134,9 @@ export function Profile({
                 maxLength={100}
                 className="input input-sm"
                 style={{ width: '100%' }}
-                onBlur={(e) => onSaveProName?.(e.target.value.trim())}
+                onBlur={(e) => { void handleSaveProName(e.target.value.trim()); }}
               />
+              {proNameError && <p role="alert" className="field-hint" style={{ color: 'var(--danger)' }}>{proNameError}</p>}
             </div>
           )}
         </div>

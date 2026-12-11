@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fetchFromRelay } from './lookup-relay';
+import { fetchFromRelay, fetchFromRelayDetailed } from './lookup-relay';
 import { parseFollowList } from './nostr-follows';
 
 // Minimal fake WebSocket: tests drive open/message/error by hand.
@@ -37,6 +37,43 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('fetchFromRelayDetailed (how the relay answered, for deciding "nothing there")', () => {
+  it('EOSE with nothing is an eose answer', async () => {
+    const p = fetchFromRelayDetailed('wss://r.example', FILTERS, 1000);
+    sock().open();
+    sock().deliver(['EOSE', subId()]);
+    expect(await p).toEqual({ status: 'eose', events: [] });
+  });
+
+  it('CLOSED keeps the relay\'s reason, so auth-required is not mistaken for an empty answer', async () => {
+    const p = fetchFromRelayDetailed('wss://r.example', FILTERS, 1000);
+    sock().open();
+    sock().deliver(['CLOSED', subId(), 'auth-required: sign in first']);
+    expect(await p).toEqual({ status: 'closed', reason: 'auth-required: sign in first', events: [] });
+  });
+
+  it('CLOSED without a reason string gives an empty reason', async () => {
+    const p = fetchFromRelayDetailed('wss://r.example', FILTERS, 1000);
+    sock().open();
+    sock().deliver(['CLOSED', subId()]);
+    expect(await p).toEqual({ status: 'closed', reason: '', events: [] });
+  });
+
+  it('a timeout after the socket opened is failed, not the partial set', async () => {
+    const p = fetchFromRelayDetailed('wss://r.example', FILTERS, 1000);
+    sock().open();
+    sock().deliver(['EVENT', subId(), ev()]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await p).toEqual({ status: 'failed' });
+  });
+
+  it('a socket error is failed', async () => {
+    const p = fetchFromRelayDetailed('wss://r.example', FILTERS, 1000);
+    sock().onerror?.();
+    expect(await p).toEqual({ status: 'failed' });
+  });
 });
 
 describe('fetchFromRelay', () => {

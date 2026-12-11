@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { verifyEvent } from 'signet-protocol';
 import { generateSecretKey, getPublicKey, verifyEvent as verifyNostrEvent } from 'nostr-tools/pure';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { LocalSigningBackend, BunkerSigningBackend, createLocalBackends, createLocalBackendsFromKeyMaterial, RELAY_READY_CAP_MS } from './signing-backend';
+import { SignerRefusedError } from './signer-refusal';
 
 // Deterministic test fixture derived from the standard BIP-39 all-zeros mnemonic.
 // Do not change these values — they are stable cross-environment fixtures.
@@ -426,6 +427,8 @@ const bunkerMock = vi.hoisted(() => ({
   sent: [] as string[],
   /** Fake signers closed. */
   closed: 0,
+  /** When set, the fake signer's `connect` rejects with this (nostr-tools rejects with the raw error string). */
+  connectError: null as unknown,
 }));
 
 vi.mock('nostr-tools/nip46', () => ({
@@ -437,7 +440,11 @@ vi.mock('nostr-tools/nip46', () => ({
   BunkerSigner: {
     fromBunker: () => ({
       getPublicKey: async () => { bunkerMock.sent.push('get_public_key'); return bunkerMock.pubkeyReply; },
-      sendRequest: async (method: string) => { bunkerMock.sent.push(method); return 'ack'; },
+      sendRequest: async (method: string) => {
+        bunkerMock.sent.push(method);
+        if (method === 'connect' && bunkerMock.connectError !== null) throw bunkerMock.connectError;
+        return 'ack';
+      },
       close: async () => { bunkerMock.closed += 1; },
     }),
   },
@@ -666,6 +673,39 @@ describe('BunkerSigningBackend pubkey normalisation', () => {
       vi.useRealTimers();
     }
     expect(backend.activePublicKeyHex).toBe(CANONICAL);
+  });
+});
+
+describe('BunkerSigningBackend connect refusals', () => {
+  const CLIENT_SECRET = 'a'.repeat(64);
+  afterEach(() => { bunkerMock.connectError = null; });
+
+  async function reconnectResending() {
+    const backend = new BunkerSigningBackend(CLIENT_SECRET);
+    return backend.reconnect('bunker://x?relay=wss://relay.example', 30_000, undefined, true);
+  }
+
+  it('a device "unauthorised" reply to connect becomes a typed unpaired refusal', async () => {
+    bunkerMock.connectError = 'unauthorised';
+    const err = await reconnectResending().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SignerRefusedError);
+    expect((err as SignerRefusedError).reason).toBe('unpaired');
+    expect((err as SignerRefusedError).deviceMessage).toBe('unauthorised');
+  });
+
+  it('names a full device and a full client list', async () => {
+    bunkerMock.connectError = 'could not persist client policy; request was not applied';
+    expect(await reconnectResending().catch((e: unknown) => (e as SignerRefusedError).reason)).toBe('storage-full');
+    bunkerMock.connectError = 'client_capacity: remove an unused device from this pairing first';
+    expect(await reconnectResending().catch((e: unknown) => (e as SignerRefusedError).reason)).toBe('capacity');
+  });
+
+  it('any other connect failure is rethrown unchanged', async () => {
+    const boom = new Error('relay exploded');
+    bunkerMock.connectError = boom;
+    expect(await reconnectResending().catch((e: unknown) => e)).toBe(boom);
+    bunkerMock.connectError = 'some other device error';
+    expect(await reconnectResending().catch((e: unknown) => e)).toBe('some other device error');
   });
 });
 

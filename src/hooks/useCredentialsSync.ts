@@ -25,6 +25,7 @@ import { createSyncDecryptCache } from '../lib/sync-decrypt-cache';
 import { resolveHookRelays } from '../lib/sync-relays';
 import { getSyncSeen, setSyncSeen, classifyFetchOutcome, type SyncRemoteState } from '../lib/sync-seen';
 import { schedulePublish, type PendingPublish } from '../lib/pending-publish';
+import { runLegacyCredentialTask } from '../lib/credential-backup-state';
 
 const PUBLISH_DEBOUNCE_MS = 1000;
 
@@ -36,6 +37,7 @@ function hashCredentials(credentials: StoredCredential[]): string {
 interface Options {
   /** False after a verified private-vault migration; legacy reads remain permanent. */
   publishEnabled?: boolean;
+  readEnabled?: boolean;
   identity: SignetIdentity | null;
   npBackend: DecryptingSigningBackend | null;
   /** Whole configured relay pool (see `sync-relays.ts`). Wins over `relayUrl` when present. */
@@ -47,7 +49,7 @@ interface Options {
   onRemoteMerged?: () => void;
 }
 
-export function useCredentialsSync({ publishEnabled = true,  identity, npBackend, relays, relayUrl, encryptionKey, credentials, onRemoteMerged }: Options): { remoteState: SyncRemoteState | null } {
+export function useCredentialsSync({ publishEnabled = true, readEnabled = true, identity, npBackend, relays, relayUrl, encryptionKey, credentials, onRemoteMerged }: Options): { remoteState: SyncRemoteState | null } {
   const effectiveRelays = resolveHookRelays(relays, relayUrl);
   const readRelaysKey = effectiveRelays.read.join('|');
   const writeRelaysKey = effectiveRelays.write.join('|');
@@ -89,7 +91,10 @@ export function useCredentialsSync({ publishEnabled = true,  identity, npBackend
       lastPublishedHashRef.current = '';
       setRemoteState(null);
     }
-    if (!identity || !npBackend || effectiveRelays.read.length === 0 || !encryptionKey) return;
+    if (!readEnabled || !identity || !npBackend || effectiveRelays.read.length === 0 || !encryptionKey) {
+      setRemoteState(null);
+      return;
+    }
 
     let cancelled = false;
     setHydrated(false); // new sync target — re-gate publish until this run completes
@@ -126,13 +131,17 @@ export function useCredentialsSync({ publishEnabled = true,  identity, npBackend
           return;
         }
 
-        const local = await db.getAllCredentials(encryptionKey);
-        const { merged, toSave } = mergeCredentialLists(local, remote.credentials);
-        if (cancelled) return;
-        for (const c of toSave) {
-          await db.saveCredential(c, encryptionKey);
-        }
-        if (cancelled) return;
+        const result = await runLegacyCredentialTask(authorPubkey, encryptionKey, () => !cancelled, async () => {
+          const local = await db.getAllCredentials(encryptionKey);
+          const { merged, toSave } = mergeCredentialLists(local, remote.credentials);
+          for (const c of toSave) {
+            if (cancelled) return;
+            await db.saveCredential(c, encryptionKey);
+          }
+          return { merged, toSave };
+        });
+        if (!result || cancelled) return;
+        const { merged, toSave } = result;
         lastRemoteCreatedAtRef.current = remote.createdAt;
         await setSyncSeen(authorPubkey, CREDENTIALS_SYNC_D_TAG, { eventId: remote.eventId, createdAt: remote.createdAt });
         if (cancelled) return;
@@ -162,7 +171,7 @@ export function useCredentialsSync({ publishEnabled = true,  identity, npBackend
 
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readRetry,identity, npBackend, readRelaysKey, encryptionKey, decryptCache, onRemoteMerged]);
+  }, [readEnabled, readRetry, identity, npBackend, readRelaysKey, encryptionKey, decryptCache, onRemoteMerged]);
 
   // Debounced publish on mutation. Gated on `hydrated` (M7) — see above.
   useEffect(() => {
@@ -184,7 +193,8 @@ export function useCredentialsSync({ publishEnabled = true,  identity, npBackend
       try {
         const hash = hashCredentials(credentials);
         if (hash === lastPublishedHashRef.current) return;
-        const ok = await publishCredentialsSync(credentials, publishingBackend, effectiveRelays.write);
+        const ok = await runLegacyCredentialTask(identity.naturalPerson.publicKey, encryptionKey, () => !cancelled,
+          () => publishCredentialsSync(credentials, publishingBackend, effectiveRelays.write));
         if (ok && syncAuthorRef.current === identity.naturalPerson.publicKey) lastPublishedHashRef.current = hash;
       } catch {
         // I2: a rejecting signEvent/nip44Encrypt must not escape a bare

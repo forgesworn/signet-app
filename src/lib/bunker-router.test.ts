@@ -14,6 +14,7 @@ import {
   classifyProbeError,
 } from './bunker-router';
 import type { RouterProbeState } from './bunker-router';
+import { signerRefusalCopy } from './signer-refusal';
 import { buildServerPairingUrl } from './bunker-url';
 import { buildOwnerPersonaRoutes } from './persona-bunker-routes';
 import type { BunkerSigningBackend } from './signing-backend';
@@ -635,6 +636,19 @@ describe('routedSignerUnavailableMessage', () => {
   });
   it('non-Heartwood signer', () => {
     expect(routedSignerUnavailableMessage({ ...base, routerProbeState: 'unsupported' })).toMatch(/Heartwood/);
+  });
+  it('a refusal replaces "not reachable" with the banner copy', () => {
+    const down = { ...base, signerStatus: 'unavailable' as const };
+    expect(routedSignerUnavailableMessage({ ...down, refusal: 'unpaired' })).toBe(signerRefusalCopy('unpaired'));
+    expect(routedSignerUnavailableMessage({ ...down, refusal: 'storage-full' })).toBe(signerRefusalCopy('storage-full'));
+    expect(routedSignerUnavailableMessage({ ...down, refusal: 'capacity' })).toBe(signerRefusalCopy('capacity'));
+    expect(routedSignerUnavailableMessage({ ...down, refusal: 'unpaired', refusalDevice: 'signer' })).toBe(signerRefusalCopy('unpaired', 'signer'));
+    expect(routedSignerUnavailableMessage({ ...down, refusal: null })).toMatch(/not reachable/);
+    expect(routedSignerUnavailableMessage(down)).toMatch(/not reachable/);
+  });
+  it('a refusal is ignored once the signer is connected, or while locked', () => {
+    expect(routedSignerUnavailableMessage({ ...base, refusal: 'unpaired', routerProbeState: 'retrying' })).toMatch(/Retrying/);
+    expect(routedSignerUnavailableMessage({ ...base, unlocked: false, refusal: 'unpaired' })).toMatch(/Unlock/);
   });
   it('no signer at all keeps the original copy', () => {
     expect(routedSignerUnavailableMessage({ ...base, signingMode: undefined, signerStatus: null })).toMatch(/no local signing key/);
