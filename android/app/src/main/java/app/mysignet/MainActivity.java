@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -60,6 +61,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SignetNativePlugin.class);
         captureLaunchReferrer(getIntent());
         super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
         // The WebView renderer is a separate process whose priority is waived
         // while the page is not visible; a backgrounded bunker page is not.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bridge != null) {

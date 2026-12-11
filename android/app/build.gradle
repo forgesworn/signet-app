@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
-apply plugin: 'kotlin-android'
+
+// Gradle 9.6+ deprecates reading rootProject.ext values implicitly (Capacitor 9 guide).
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 // Release signing reads from a keystore.properties OUTSIDE the repo
 // (default ~/.android-keystores/signet-app-keystore.properties, override via
@@ -35,7 +42,6 @@ android {
     defaultConfig {
         applicationId "app.mysignet"
         minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode derivedVersionCode
         versionName pkgVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -65,7 +71,7 @@ android {
         }
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (keystorePropsFile.exists()) {
                 signingConfig signingConfigs.release
             }
@@ -76,14 +82,17 @@ android {
         // android.util.Log in the NIP-55 hand-off; the JVM tests do not need it to do anything.
         unitTests.returnDefaultValues = true
     }
-    kotlinOptions {
-        jvmTarget = "21"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
     }
 }
 
 repositories {
     flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+        dirs 'libs'
     }
 }
 
@@ -97,7 +106,6 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.17'
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 
     implementation "androidx.biometric:biometric:1.1.0"
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
