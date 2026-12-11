@@ -66,7 +66,9 @@ export default defineConfig({
       globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
       // The main bundle is the whole app and must be precached for offline use;
       // it outgrew Workbox's 2 MiB default (the build fails rather than skip it).
-      maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+      // Vite 8.4 folds the shared chunks index.html used to preload (db, derive,
+      // nip44, secp256k1...) into it: the same bytes at startup, one file of ~3.2 MB.
+      maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
     },
     devOptions: {
       enabled: false,
