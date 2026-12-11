@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handoffPolicy } from './heartwood-handoff';
 import { BunkerRequestTimeoutError } from './signing-backend';
+import { DEVICE_TEXT_MAX } from './heartwood-mgmt-error-copy';
 import {
   SITE_LINK_BUSY_COPY,
   SITE_LINK_CREATE,
@@ -136,9 +137,9 @@ describe('signInLinkDeviceErrorCopy', () => {
   ])('%s', (msg, copy) => {
     expect(signInLinkDeviceErrorCopy(msg, 'Alice')).toBe(copy);
   });
-  it('cuts unknown device text at 120 characters', () => {
-    const out = signInLinkDeviceErrorCopy('z'.repeat(300), 'A');
-    expect(out).toBe(`Your Heartwood refused this: ${'z'.repeat(120)}.`);
+  it('cuts unknown device text at the shared device-text limit', () => {
+    const out = signInLinkDeviceErrorCopy('z'.repeat(DEVICE_TEXT_MAX + 50), 'A');
+    expect(out).toBe(`Your Heartwood refused this: ${'z'.repeat(DEVICE_TEXT_MAX)}.`);
   });
   it('the hold line names the host', () => {
     expect(signInLinkHoldCopy('kithmoot.com')).toBe('Hold the button on your Heartwood for 2 seconds. It shows LINK kithmoot.com. A short press cancels.');
