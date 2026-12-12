@@ -26,6 +26,16 @@ export function isNaturalPersonActive(identity: SignetIdentity): boolean {
   return identity.naturalPersonActive ?? identity.naturalPerson.displayName.trim() !== '';
 }
 
+/**
+ * The name a guardian's status sends to each child's phone. A name left in a
+ * dormant real-identity slot was never set up as theirs to show, so it is not
+ * sent: the child sees the persona name.
+ */
+export function guardianNameForChildren(identity: SignetIdentity | null): string | undefined {
+  if (!identity) return undefined;
+  return (isNaturalPersonActive(identity) && identity.naturalPerson.displayName) || identity.persona.displayName || undefined;
+}
+
 /** Why the primary keypair can't move to a real identity that is still dormant. */
 export const REAL_IDENTITY_DORMANT_PRIMARY_COPY = "Your real identity isn't set up yet, so it can't be your primary keypair. Set it up first.";
 

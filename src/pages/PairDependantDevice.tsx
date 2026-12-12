@@ -72,9 +72,13 @@ interface Props {
   };
 }
 
+/** A code the Bunker never stored would only be refused, so it is never shown. */
+const CODE_NOT_SAVED = "The pairing code couldn't be saved, so it wouldn't have worked. Try again.";
+
 type Stage =
   | { kind: 'preparing' }
   | { kind: 'ready'; endpoint: DependantBunkerEndpoint; secret: string; secretIssuedAt: number }
+  | { kind: 'bound' }
   | { kind: 'revoking' }
   | { kind: 'revoked' }
   | { kind: 'error'; message: string };
@@ -101,6 +105,12 @@ function LegacyPairDependantDevice({
   const [stage, setStage] = useState<Stage>({ kind: 'preparing' });
   const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.floor(PAIRING_SECRET_TTL_MS / 1000));
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const boundClient = dependant.bunkerEndpoint?.authorizedClientPubkey;
+  const boundClientRef = useRef(boundClient);
+  boundClientRef.current = boundClient;
+  /** The phone already paired when the current code was first shown. */
+  const boundAtStartRef = useRef<string | undefined>(undefined);
 
   // Capture the latest callback refs in a ref so the mount-effect below
   // isn't re-fired every time the parent re-renders (it passes inline
@@ -143,10 +153,10 @@ function LegacyPairDependantDevice({
         const secret = generatePairingSecret();
         // Persist the secret BEFORE showing the QR so the bunker server
         // always sees a matching secret even if the child scans
-        // instantly. Best-effort — if this fails, fall back to showing
-        // the QR anyway; the server will just reject the pair.
-        await saveSecretRef.current(dependant.id, secret).catch(() => { /* tolerated */ });
+        // instantly. No save, no code.
+        await saveSecretRef.current(dependant.id, secret).catch(() => { throw new Error(CODE_NOT_SAVED); });
         if (cancelled) return;
+        boundAtStartRef.current = boundClientRef.current;
         setStage({ kind: 'ready', endpoint, secret, secretIssuedAt: Date.now() });
       } catch (err) {
         if (cancelled) return;
@@ -154,7 +164,7 @@ function LegacyPairDependantDevice({
       }
     })();
     return () => { cancelled = true; };
-  }, [dependant.id, bunkerServerEnabled]);
+  }, [dependant.id, bunkerServerEnabled, attempt]);
 
   // Countdown ticker — auto-rotate the secret when it expires. Rotation
   // persists the new secret to IDB BEFORE the QR visually updates, so
@@ -167,19 +177,20 @@ function LegacyPairDependantDevice({
     let cancelled = false;
     const stageEndpoint = stage.endpoint;
     const stageIssuedAt = stage.secretIssuedAt;
+    let rotating = false;
     const tick = async () => {
-      if (cancelled) return;
+      if (cancelled || rotating) return;
       const elapsed = Date.now() - stageIssuedAt;
       const remainingMs = PAIRING_SECRET_TTL_MS - elapsed;
       if (remainingMs <= 0) {
         const secret = generatePairingSecret();
+        // The save may wait on a PIN prompt: no second rotation behind it.
+        rotating = true;
         try {
           await saveSecretRef.current(dependant.id, secret);
         } catch {
-          // If the persist fails we still rotate the visible QR so the
-          // user sees a fresh code — but warn via `remainingSeconds` drift
-          // next tick. Worst case: the server keeps accepting the previous
-          // secret until the next successful rotation.
+          if (!cancelled) setStage({ kind: 'error', message: CODE_NOT_SAVED });
+          return;
         }
         if (cancelled) return;
         setStage({ kind: 'ready', endpoint: stageEndpoint, secret, secretIssuedAt: Date.now() });
@@ -196,6 +207,13 @@ function LegacyPairDependantDevice({
       clearInterval(id);
     };
   }, [stage, dependant.id]);
+
+  // The child's phone has paired: stop. Each further code would let whoever
+  // scanned it next take the child's place.
+  useEffect(() => {
+    if (stage.kind !== 'ready' || !boundClient) return;
+    if (boundClient !== boundAtStartRef.current && boundClient !== stage.endpoint.authorizedClientPubkey) setStage({ kind: 'bound' });
+  }, [stage, boundClient]);
 
   const handleRevoke = useCallback(async () => {
     setStage({ kind: 'revoking' });
@@ -238,8 +256,19 @@ function LegacyPairDependantDevice({
   if (stage.kind === 'error') {
     return (
       <div className="fade-in" style={{ padding: 24 }}>
-        <p style={{ color: 'var(--danger)' }}>{stage.message}</p>
-        <button className="btn" onClick={onBack} style={{ marginTop: 16 }}>Back</button>
+        <p role="alert" style={{ color: 'var(--danger)' }}>{stage.message}</p>
+        <button className="btn btn-primary" onClick={() => { setStage({ kind: 'preparing' }); setAttempt(n => n + 1); }} style={{ marginTop: 16, width: '100%' }}>Try again</button>
+        <button className="btn" onClick={onBack} style={{ marginTop: 8, width: '100%' }}>Back</button>
+      </div>
+    );
+  }
+
+  if (stage.kind === 'bound') {
+    return (
+      <div className="fade-in" style={{ padding: 24 }}>
+        <h2>{dependant.displayName}'s phone is paired</h2>
+        <p style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>Their sign-ins now come to you for approval.</p>
+        <button className="btn btn-primary" onClick={onBack} style={{ marginTop: 16, width: '100%' }}>Done</button>
       </div>
     );
   }

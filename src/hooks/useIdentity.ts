@@ -56,10 +56,33 @@ export function useIdentity(
   // records or reload them into state after a lock cleared them.
   const liveKeyRef = useRef(encryptionKey);
   useEffect(() => { liveKeyRef.current = encryptionKey; }, [encryptionKey]);
+  // Only the newest load may write state: one that a lock (or an unlock)
+  // overtook would put decrypted records back, or hide the decrypted ones.
+  const loadSeqRef = useRef(0);
+  // True once state speaks for the live key. A failed load before that has
+  // nothing to show, and the app must say so instead of offering onboarding.
+  const settledRef = useRef(false);
+  const [loadError, setLoadError] = useState(false);
   const deleteBlobRef = useRef(options?.deleteBlob);
   deleteBlobRef.current = options?.deleteBlob;
 
-  const loadAll = useCallback(async () => {
+  const applyLoaded = useCallback((seq: number, all: SignetIdentity[], activeAccountId?: string) => {
+    if (seq !== loadSeqRef.current) return;
+    setIdentities(all);
+    setActiveIdentity(all.find(i => i.id === activeAccountId) || all[0] || null);
+    hasLoadedOnce.current = true;
+    settledRef.current = true;
+    setLoadError(false);
+    setLoading(false);
+  }, []);
+
+  const loadFailed = useCallback((seq: number) => {
+    if (seq !== loadSeqRef.current || settledRef.current) return;
+    setLoadError(true);
+    setLoading(false);
+  }, []);
+
+  const readDecrypted = useCallback(async (encryptionKey?: string | null) => {
     const raw = await db.getAllIdentities();
     let all = raw;
     if (encryptionKey) {
@@ -80,40 +103,50 @@ export function useIdentity(
       );
       all = migrated.filter((i): i is import('../types').SignetIdentity => i !== null);
     }
-    setIdentities(all);
-    const prefs = await db.getPreferences();
-    const active = prefs.activeAccountId
-      ? all.find(i => i.id === prefs.activeAccountId) || all[0]
-      : all[0];
-    setActiveIdentity(active || null);
-    // M9: must also be set here, not just in loadPublic — otherwise a
-    // device that unlocks on first mount (before loadPublic ever runs,
-    // e.g. biometric auto-unlock) never trips the "lock" branch below on
-    // its FIRST lock, and the synchronous state-clear is skipped.
-    hasLoadedOnce.current = true;
-    setLoading(false);
-  }, [encryptionKey]);
+    return all;
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    try {
+      // The key that is live now, not the one the caller's closure holds: a
+      // write that waited for an unlock must reload under the new key.
+      const all = await readDecrypted(liveKeyRef.current);
+      const prefs = await db.getPreferences();
+      // M9: applyLoaded sets hasLoadedOnce here too, not just in loadPublic —
+      // otherwise a device that unlocks on first mount (before loadPublic ever
+      // runs, e.g. biometric auto-unlock) never trips the "lock" branch below
+      // on its FIRST lock, and the synchronous state-clear is skipped.
+      applyLoaded(seq, all, prefs.activeAccountId);
+    } catch (err) {
+      loadFailed(seq);
+      throw err;
+    }
+  }, [applyLoaded, loadFailed, readDecrypted]);
 
   // Load public identity data (no decryption) on mount, even without encryption key.
   // When encryption key is provided, reload with decrypted private keys.
   const loadPublic = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     // db.getAllIdentities() already excludes the bunkerSecret/
     // professionalPersona marker rows and dependant:-prefixed
     // DependantIdentity rows (2026-07-02 audit) — no further filtering needed.
-    const identityRecords = await db.getAllIdentities();
-    setIdentities(identityRecords);
-    const prefs = await db.getPreferences();
-    const active = prefs.activeAccountId
-      ? identityRecords.find(i => i.id === prefs.activeAccountId) || identityRecords[0]
-      : identityRecords[0];
-    setActiveIdentity(active || null);
-    hasLoadedOnce.current = true;
-    setLoading(false);
-  }, []);
+    try {
+      const identityRecords = await db.getAllIdentities();
+      const prefs = await db.getPreferences();
+      applyLoaded(seq, identityRecords, prefs.activeAccountId);
+    } catch (err) {
+      loadFailed(seq);
+      throw err;
+    }
+  }, [applyLoaded, loadFailed]);
 
   useEffect(() => {
+    settledRef.current = false;
+    // A failure is reported through `loadError`.
+    const reported = () => {};
     if (encryptionKey) {
-      loadAll();
+      loadAll().catch(reported);
     } else if (hasLoadedOnce.current) {
       // encryptionKey cleared (lock). M9 (2026-07-02 audit): clear the
       // decrypted state SYNCHRONOUSLY first — `loadPublic()` below is
@@ -125,10 +158,10 @@ export function useIdentity(
       // repo's convention that React state clears immediately on lock.
       setIdentities([]);
       setActiveIdentity(null);
-      loadPublic();
+      loadPublic().catch(reported);
     } else {
       // First mount — load public data from IndexedDB
-      loadPublic();
+      loadPublic().catch(reported);
     }
   }, [loadAll, loadPublic, encryptionKey]);
 
@@ -1242,7 +1275,7 @@ export function useIdentity(
     await loadAll();
   }, [activeIdentity, loadAll, encryptionKey]);
 
-  return { identity: activeIdentity, identities, loading, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, remove, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName, addPersona, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: loadAll };
+  return { identity: activeIdentity, identities, loading, loadError, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, remove, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName, addPersona, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: loadAll };
 }
 
 /**

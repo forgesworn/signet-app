@@ -18,7 +18,8 @@ function now(): number {
 /**
  * Build a kind-30202 roster EventTemplate that appends newStaffPubkey to the
  * existing member list. If newStaffPubkey is already present, it is not
- * duplicated. Optionally assigns a sub-role label to the new member.
+ * duplicated. Optionally assigns a sub-role label to the new member. The
+ * event replaces the whole roster, so `existingDelegates` must be carried over.
  *
  * The event is unsigned — the caller signs it via `proBackend.signEvent(template)`.
  */
@@ -27,6 +28,7 @@ export function buildRosterAppendEvent(
   existingMembers: RosterMember[],
   newStaffPubkey: string,
   newMemberRole: string = '',
+  existingDelegates: string[] = [],
 ): EventTemplate {
   // Deduplicate: if the pubkey is already in the roster, don't add again.
   const alreadyPresent = existingMembers.some(m => m.pubkey === newStaffPubkey);
@@ -52,6 +54,7 @@ export function buildRosterAppendEvent(
       ['identifier', ctx.identifier],
       ['entity', ctx.entityName],
       ...memberTags,
+      ...existingDelegates.map(d => ['delegate', d]),
     ],
     content: '',
   };

@@ -15,7 +15,7 @@
   --bg-input: #F5F1E6;
   --text-primary: #0E2A47;
   --text-secondary: #596979;
-  --text-muted: #6B7886;
+  --text-muted: #5C6977;
   --accent: #0E2A47;
   --accent-hover: #173A5E;
   --accent-light: #E4E9EF;
@@ -27,11 +27,16 @@
   --brand-mist: #A7B0B8;
   --brand-gold-text: #8A6D2E;
   --brand-gold-light: #F3EAD3;
-  --success: #059669;
+  /* Status colours are text colours first: each passes 4.5:1 on every surface
+     and on its own tint (global.contrast.test.ts). White text needs
+     --danger-fill behind it, and text on --success needs --on-success. */
+  --success: #047355;
   --success-light: #D1FAE5;
-  --warning: #D97706;
+  --on-success: #FAF7ED;
+  --warning: #92400E;
   --warning-light: #FEF3C7;
-  --danger: #DC2626;
+  --danger: #B91C1C;
+  --danger-fill: #B91C1C;
   --danger-light: #FEE2E2;
   --border: rgba(14, 42, 71, 0.14);
   --shadow: 0 1px 2px rgba(14, 42, 71, 0.06);
@@ -71,7 +76,7 @@
   --bg-input: #0C2338;
   --text-primary: #FAF7ED;
   --text-secondary: #A7B0B8;
-  --text-muted: #7D8A97;
+  --text-muted: #9AA5B0;
   --accent: #C9A962;
   --accent-hover: #D6BA7A;
   --accent-light: rgba(201, 169, 98, 0.16);
@@ -79,11 +84,13 @@
   --on-accent: #0E2A47;
   --brand-gold-text: #D9BF84;
   --brand-gold-light: rgba(201, 169, 98, 0.14);
-  --success: #10B981;
+  --success: #34D399;
+  --on-success: #0E2A47;
   --success-light: #064E3B;
-  --warning: #F59E0B;
-  --warning-light: #78350F;
-  --danger: #EF4444;
+  --warning: #FBBF24;
+  --warning-light: #6B2F0D;
+  --danger: #FCA5A5;
+  --danger-fill: #DC2626;
   --danger-light: #7F1D1D;
   --border: rgba(250, 247, 237, 0.14);
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -105,7 +112,7 @@
     --bg-input: #0C2338;
     --text-primary: #FAF7ED;
     --text-secondary: #A7B0B8;
-    --text-muted: #7D8A97;
+    --text-muted: #9AA5B0;
     --accent: #C9A962;
     --accent-hover: #D6BA7A;
     --accent-light: rgba(201, 169, 98, 0.16);
@@ -113,11 +120,13 @@
     --on-accent: #0E2A47;
     --brand-gold-text: #D9BF84;
     --brand-gold-light: rgba(201, 169, 98, 0.14);
-    --success: #10B981;
+    --success: #34D399;
+    --on-success: #0E2A47;
     --success-light: #064E3B;
-    --warning: #F59E0B;
-    --warning-light: #78350F;
-    --danger: #EF4444;
+    --warning: #FBBF24;
+    --warning-light: #6B2F0D;
+    --danger: #FCA5A5;
+    --danger-fill: #DC2626;
     --danger-light: #7F1D1D;
     --border: rgba(250, 247, 237, 0.14);
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
@@ -258,7 +267,7 @@ h3 { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
 .btn-tile-selected:hover:not(:disabled) { background: var(--accent-light); }
 
 .btn-danger {
-  background: var(--danger);
+  background: var(--danger-fill);
   color: #FFFFFF;
 }
 
@@ -407,9 +416,8 @@ h3 { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
   border-color: var(--warning);
 }
 
-/* A problem line (a refusal, a failed action). Text stays text-primary: the danger
-   colour on danger-light is under 4.5:1 in both themes, so the colour is carried
-   by the border instead. */
+/* A problem line (a refusal, a failed action). Text stays text-primary and
+   the border carries the colour. */
 .status-problem {
   padding: 8px 10px;
   background: var(--danger-light);

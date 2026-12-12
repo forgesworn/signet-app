@@ -44,7 +44,7 @@ import {
 } from '../lib/child-sign-asks';
 import { childOutcomeForSignerError, type ChildActivityEntry, type ConnectedChildApp } from '../lib/child-activity';
 import type { ChildGateError, ChildGateMethod, ChildGateOutcome } from '../lib/child-bunker';
-import { publishEvent, subscribeEvents } from '../lib/relay-service';
+import { publishAsk, subscribeAsks } from '../lib/ask-relay';
 import { observeStampedCalls } from '../lib/signing-backend';
 
 export type { ChildGateOutcome, ChildGateError, ChildGateMethod } from '../lib/child-bunker';
@@ -107,7 +107,11 @@ export interface ChildGateRequest {
   method: ChildGateMethod;
   template?: UnsignedEvent;
   peer?: string;
-  /** False: raise an ask but do not hold the caller (NIP-55 content provider) ⇒ `asked`. */
+  /**
+   * False: the caller cannot wait (NIP-55 content provider). What would need
+   * the guardian answers `asked` and nothing is sent: the app comes back with
+   * an intent, which raises the one ask.
+   */
   wait?: boolean;
   /**
    * D6: the app's claim for a kind-30420 app-permission request (the app's
@@ -138,9 +142,12 @@ export interface ChildGateTransport {
   publish(event: NostrEvent, relays: string[]): Promise<{ ok: boolean; message: string }>;
   subscribe(filters: NostrFilter[], relays: string[], onEvent: (ev: NostrEvent) => void): () => void;
 }
+/** Waits between tries to send an ask; a phone just woken may need a moment to get its network back. */
+const ASK_PUBLISH_RETRY_MS: readonly number[] = [2_000, 5_000, 10_000, 15_000];
+
 const defaultTransport: ChildGateTransport = {
-  publish: (event, relays) => publishEvent(event, { relays }),
-  subscribe: (filters, relays, onEvent) => subscribeEvents(filters, relays, onEvent),
+  publish: publishAsk,
+  subscribe: subscribeAsks,
 };
 
 export interface UseChildGateOpts {
@@ -160,6 +167,8 @@ export interface UseChildGateOpts {
   now?: () => number;
   /** Test seam: how long an ask is held (default the ask TTL). */
   askTimeoutMs?: number;
+  /** Test seam: the waits between tries to send an ask. */
+  publishRetryMs?: readonly number[];
   /**
    * Run once the gate has allowed a request (signed, or an ask approved) and
    * BEFORE its request stamp is reserved: a deferred ("Later") persona's
@@ -183,7 +192,7 @@ export interface ChildGateAskRecord {
   /** Unix seconds. */
   since: number;
   /** `sent`: raised for a caller that could not wait (the answer applies to its next try). `withdrawn`: the child cancelled it. */
-  state: 'waiting' | 'sent' | 'approved' | 'denied' | 'expired' | 'withdrawn';
+  state: 'waiting' | 'unsent' | 'approved' | 'denied' | 'expired' | 'withdrawn';
 }
 export const CHILD_GATE_ASK_HISTORY_MAX = 50;
 /** A60: a forwarded request whose result never comes back is forgotten after this. */
@@ -245,6 +254,7 @@ export function useChildGate(opts: UseChildGateOpts): ChildGate {
   const nowRef = useRef(opts.now ?? (() => Date.now()));
   nowRef.current = opts.now ?? (() => Date.now());
   const askTimeoutMs = opts.askTimeoutMs ?? CHILD_SIGN_ASK_TTL_S * 1000;
+  const retryMs = opts.publishRetryMs ?? ASK_PUBLISH_RETRY_MS;
   const beforeStampRef = useRef(opts.beforeStamp);
   beforeStampRef.current = opts.beforeStamp;
 
@@ -391,6 +401,8 @@ export function useChildGate(opts: UseChildGateOpts): ChildGate {
       ? decideChildRequest({ rules, persona, template, appId: req.appId, siteOrigin: req.siteOrigin, nowMs, rateState: rateBefore, appPermission: req.appPermission, appPermissionApproved: req.appPermissionApproved })
       : decideChildCrypto({ rules, persona, appId: req.appId, method: req.method as 'nip44_encrypt' | 'nip44_decrypt', peer: req.peer!.toLowerCase(), nowMs, rateState: rateBefore });
     const verdict = decide(at.rules);
+    // The same request comes back as one that can wait, and is counted then.
+    if (verdict.verdict === 'ask' && req.wait === false) return { ok: false, error: 'asked' };
     rateRef.current = checkRateLimit(rateRef.current, nowMs).newState;
 
     const forward = (outcome: 'signed' | 'approved', target?: string) =>
@@ -443,7 +455,6 @@ export function useChildGate(opts: UseChildGateOpts): ChildGate {
     const clientPriv = rec.clientKeypair.privateKey;
     const clientPub = rec.clientKeypair.publicKey;
     const railPub = rec.railPubkey;
-    const wait = req.wait !== false;
 
     return new Promise<ChildGateOutcome>((resolve) => {
       let done = false;
@@ -465,17 +476,8 @@ export function useChildGate(opts: UseChildGateOpts): ChildGate {
         setPendingAsks(prev => prev.filter(p => p.id !== id));
         resolve(outcome);
       };
-      // The caller does not wait: the ask stays live on the guardian's phone
-      // (an "always" there lets the next attempt through), nothing held here.
-      const record: ChildGateAskRecord = { id, targetLabel: ask.targetLabel, persona, kind: ask.kind, scope: ask.scope ?? `kind:${ask.kind}`, since: nowS, state: wait ? 'waiting' : 'sent' };
+      const record: ChildGateAskRecord = { id, targetLabel: ask.targetLabel, persona, kind: ask.kind, scope: ask.scope ?? `kind:${ask.kind}`, since: nowS, state: 'waiting' };
       noteAsk(record);
-      if (!wait) {
-        emit({ ...base, kind, outcome: 'asked', target });
-        void transportRef.current.publish(ev, relays).catch(() => { /* the next attempt asks again */ });
-        done = true;
-        resolve({ ok: false, error: 'asked' });
-        return;
-      }
       held.current.set(id, { id, settle });
       abort?.addEventListener('abort', onAbort);
       setPendingAsks(prev => [...prev, { id, targetLabel: ask.targetLabel, since: nowS }]);
@@ -514,10 +516,21 @@ export function useChildGate(opts: UseChildGateOpts): ChildGate {
           });
         },
       );
-      const unsent = () => { emit({ ...base, kind, outcome: 'denied', target }); answerAsk(id, 'denied'); settle({ ok: false, error: 'unsent' }); };
-      void transportRef.current.publish(ev, relays).then((r) => { if (!r.ok) unsent(); }).catch(unsent);
+      // The same signed event each time, so the guardian sees one card however
+      // many of the tries arrive.
+      void (async () => {
+        for (let i = 0; i <= retryMs.length; i++) {
+          if (i > 0) await new Promise(r => setTimeout(r, retryMs[i - 1]));
+          if (done) return;
+          try { if ((await transportRef.current.publish(ev, relays)).ok) return; } catch { /* tried again */ }
+        }
+        if (done) return;
+        emit({ ...base, kind, outcome: 'failed', target });
+        answerAsk(id, 'unsent');
+        settle({ ok: false, error: 'unsent' });
+      })();
     });
-  }, [prepare, forwardFor, emit, askTimeoutMs, noteAsk, answerAsk, lostPairing]);
+  }, [prepare, forwardFor, emit, askTimeoutMs, retryMs, noteAsk, answerAsk, lostPairing]);
 
   const noteConnectedApp = useCallback((app: ConnectedChildApp) => {
     setConnectedApps(prev => {

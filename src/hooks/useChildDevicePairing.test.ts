@@ -386,6 +386,26 @@ describe('useChildDevicePairing — request, check words, mint', () => {
     expect(mRevoke.mock.calls[0][1]).toEqual({ slotIndex: 3, secretFingerprint: 'ab'.repeat(32) });
   });
 
+  it('a closing reply no relay took is sent again, and said when it never went', async () => {
+    for (const heals of [true, false]) {
+      const s = await toConfirm();
+      const listed = mintOk(s.c, dependant.persona.publicKey);
+      mList.mockImplementation(async () => { const policy = mMint.mock.calls.at(-1)?.[1].policy; return policy ? [listed(policy)] : []; });
+      let calls = 0;
+      (t as unknown as { publish: () => Promise<unknown> }).publish = async () => {
+        calls++;
+        if (calls === 1) throw new Error('socket closed');
+        return { ok: heals, message: '' };
+      };
+      await act(async () => { const done = s.hook.result.current.confirmMatch(); await vi.advanceTimersByTimeAsync(5_000); await done; });
+      expect(s.hook.result.current.state).toMatchObject({ phase: 'paired' });
+      expect((s.hook.result.current.state as { warning?: string }).warning).toBe(heals ? undefined : CHILD_DEVICE_COPY.pairedNotConfirmedWarning);
+      expect(calls).toBe(heals ? 2 : 3);
+      s.hook.unmount();
+      mMint.mockClear();
+    }
+  });
+
   it('re-pair revokes the old slot only after the new one binds', async () => {
     const s = await toConfirm();
     const persona = dependant.persona.publicKey;

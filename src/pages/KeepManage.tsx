@@ -341,7 +341,7 @@ function PassRow({ pass, title, now, busy, onRevoke }: {
         ) : (
           <>
             <button className="btn btn-ghost" disabled={busy} onClick={() => { setConfirming(false); onRevoke(pass); }}
-              style={{ ...smallBtn, color: '#fff', background: 'var(--danger)' }}>
+              style={{ ...smallBtn, color: '#fff', background: 'var(--danger-fill)' }}>
               Confirm
             </button>
             <button className="btn btn-ghost" disabled={busy} onClick={() => setConfirming(false)} style={smallBtn}>Cancel</button>

@@ -1,3 +1,4 @@
+import { WORDS_LIMIT_COPY, WORDS_RESTORE_COPY } from '../lib/recovery-words-copy';
 import { useState, useEffect } from 'react';
 import { QRScanner } from '../components/QRScanner';
 import { useCamera } from '../hooks/useCamera';
@@ -51,7 +52,9 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
   const [credScanError, setCredScanError] = useState('');
   const [credentialSaved, setCredentialSaved] = useState(false);
   const [savedEventJsons, setSavedEventJsons] = useState<string[]>([]);
-  const { publish, publishing, published, error: publishError } = usePublishCredential(relayUrl);
+  // Each credential is its own event, so this is set only once all are accepted.
+  const [allPublished, setAllPublished] = useState(false);
+  const { publish, publishing, error: publishError } = usePublishCredential(relayUrl);
 
   useEffect(() => {
     if (phase !== 'backup') return;
@@ -138,6 +141,10 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
       const npCred = p['naturalPerson'] as Partial<StoredCredential> | undefined;
       const personaCred = p['persona'] as Partial<StoredCredential> | undefined;
 
+      // Success is claimed only for what was really stored below.
+      const eventJsons: string[] = [];
+      let saved = 0;
+
       if (npCred && npCred.id && npCred.verifierPubkey) {
         const idStr = String(npCred.id);
         const vpStr = String(npCred.verifierPubkey);
@@ -155,6 +162,8 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
           merkleLeaves: (typeof npCred.merkleLeaves === 'object' && npCred.merkleLeaves !== null && !Array.isArray(npCred.merkleLeaves)) ? npCred.merkleLeaves as Record<string, string> : undefined,
         };
         await db.saveCredential(cred, encryptionKey ?? undefined);
+        saved++;
+        if (cred.event) eventJsons.push(cred.event);
       }
       if (personaCred && personaCred.id && personaCred.verifierPubkey) {
         const pIdStr = String(personaCred.id);
@@ -173,10 +182,16 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
           merkleLeaves: (typeof personaCred.merkleLeaves === 'object' && personaCred.merkleLeaves !== null && !Array.isArray(personaCred.merkleLeaves)) ? personaCred.merkleLeaves as Record<string, string> : undefined,
         };
         await db.saveCredential(cred, encryptionKey ?? undefined);
+        saved++;
+        if (cred.event) eventJsons.push(cred.event);
       }
-      const eventJsons: string[] = [];
-      if (npCred?.event) eventJsons.push(String(npCred.event));
-      if (personaCred?.event) eventJsons.push(String(personaCred.event));
+      const offered = [npCred, personaCred].filter(Boolean).length;
+      if (saved === 0 || saved < offered) {
+        setCredScanError(saved === 0
+          ? "We couldn't save your verification. Ask your verifier to show the code again."
+          : 'Only part of your verification was saved. Ask your verifier to show the code again.');
+        return;
+      }
       setSavedEventJsons(eventJsons);
       setCredentialSaved(true);
     } catch {
@@ -281,7 +296,7 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
           </p>
 
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: 12 }}>
-            19 words. Write them down in order. They restore your whole Signet — every persona and dependant — on a new phone or a family Heartwood.
+            19 words. Write them down in order. {WORDS_RESTORE_COPY} {WORDS_LIMIT_COPY}
           </p>
           <RecoveryWordsGrid words={words} />
 
@@ -343,9 +358,9 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
                 Verified! Your credentials have been saved.
               </div>
 
-              {relayUrl && allowPublish && (
+              {relayUrl && allowPublish && savedEventJsons.length > 0 && (
                 <div style={{ marginTop: 8 }}>
-                  {published ? (
+                  {allPublished ? (
                     <p style={{ color: 'var(--success)', fontWeight: 600, textAlign: 'center' }}>
                       Published
                     </p>
@@ -357,8 +372,9 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
                         onClick={async () => {
                           for (const evJson of savedEventJsons) {
                             const ok = await publish(evJson);
-                            if (!ok) break;
+                            if (!ok) return;
                           }
+                          setAllPublished(true);
                         }}
                         style={{ width: '100%' }}
                       >
@@ -441,7 +457,7 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
                 marginBottom: 16,
               }}
             >
-              Connected to verifier. Your details have been sent. Wait for them to confirm.
+              Verifier's code read. Signet has not sent them anything. Show them your ID, then wait for them to show you a credentials code.
             </div>
             <button
               className="btn btn-primary"
@@ -509,7 +525,7 @@ export function GetVerified({ identity, onMarkBackedUp, relayUrl, encryptionKey,
         )}
 
         <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-          This will send your details to their app for confirmation.
+          Scanning does not send your details. Your verifier checks your ID in person.
         </p>
 
         {allowPublish && (

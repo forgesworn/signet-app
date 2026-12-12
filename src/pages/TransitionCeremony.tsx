@@ -291,8 +291,9 @@ export function TransitionCeremony({ dependant, onComplete, onBack, contactsGate
               <div>
                 <div style={{ fontWeight: 700, marginBottom: 4 }}>Keep recovery access</div>
                 <div style={{ fontSize: '0.85rem', fontWeight: 400, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  You retain the ability to recover {name}'s identity from your mnemonic. Choose this
-                  if {name} wants a safety net.
+                  {removeGuardian
+                    ? `${name} is removed from this phone, and their own phone and apps stop working as them. They get no recovery words. Only your recovery words can bring the keys back.`
+                    : `Nothing changes. ${name}'s keys still come from your recovery words.`}
                 </div>
               </div>
             </button>
@@ -361,7 +362,9 @@ export function TransitionCeremony({ dependant, onComplete, onBack, contactsGate
                 marginBottom: 16,
               }}
             >
-              Recovery access retained. You can still derive {name}'s keys from your mnemonic.
+              {removeGuardian
+                ? `${name} will be removed from this phone and left with no way to sign in as themselves. If they should carry on using this identity, choose independent keys instead.`
+                : `Your recovery words still cover ${name}'s keys. Nothing else changes.`}
             </div>
             <button
               className="btn btn-ghost"
@@ -456,8 +459,9 @@ export function TransitionCeremony({ dependant, onComplete, onBack, contactsGate
             </div>
             {effectiveRemoveGuardian && (
               <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: 6, marginBottom: 0, lineHeight: 1.5 }}>
-                {name} will need to visit a professional verifier to get new credentials without your
-                guardian tag.
+                {effectiveRotateKeys
+                  ? `${name} will need to visit a professional verifier to get new credentials without your guardian tag.`
+                  : `${name} will be removed from this phone. Their own phone and apps will stop working as them, and they get no recovery words.`}
               </p>
             )}
           </div>
@@ -567,7 +571,9 @@ export function TransitionCeremony({ dependant, onComplete, onBack, contactsGate
             </p>
           ) : (
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.95rem', lineHeight: 1.6, margin: '0 auto', maxWidth: 320 }}>
-              {name}'s autonomy preferences have been updated.
+              {removeGuardian
+                ? `${name} has been removed from this phone. Their own phone and apps can no longer sign as them.`
+                : `Nothing has changed. You are still ${name}'s guardian.`}
             </p>
           )}
         </div>

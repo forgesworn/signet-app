@@ -38,9 +38,21 @@ export const SIGN_IN_LINK_UNAVAILABLE_COPY = "None of the Heartwoods this phone 
 export const SIGN_IN_LINK_SIGNER_MISMATCH_COPY = "This sign-in was signed by a different key than the one chosen, so no link was made. Try again, or choose the other option.";
 export const SIGN_IN_LINK_NO_OPERATOR_COPY = "This phone no longer has the operator key for the Heartwood this site signs on. Add it in Advanced settings, or choose Forget on this phone and remove the link in Sapwood.";
 export const SIGN_IN_LINK_CANT_CARRY_COPY = "This sign-in can't carry a link to your Heartwood. Choose the other option.";
-/** The note under the Straight option when the request arrived by relay or QR, where nothing proves where it came from. */
+/** Shown on every sign-in or age check that arrived by relay or QR, where nothing proves where it came from. */
 export function signInLinkUnverifiedOriginCopy(host: string): string {
   return `My Signet can't confirm this request came from ${host}. Use this only if you started signing in on ${host} yourself.`;
+}
+/**
+ * Whether approving also pairs the site with this phone's Bunker, which then
+ * signs for it without asking. Mirrors `signInBunkerHandoff` in the approval.
+ */
+export function signInPairsWithBunker(i: {
+  bunkerOn: boolean; request: SignInRequestShape; dependant: boolean; childDirect: boolean; combinedPermission: boolean; straightToHeartwood: boolean;
+}): boolean {
+  return i.bunkerOn && signInRequestIsRelay(i.request) && !i.dependant && !i.childDirect && !i.combinedPermission && !i.straightToHeartwood;
+}
+export function signInPairsWithBunkerCopy(host: string): string {
+  return `Your Bunker is on, so ${host} will also be able to sign and decrypt as this identity without asking you each time. You can stop this in Connected apps.`;
 }
 /** What Forget on this phone says once a link's slot could not be taken off the Heartwood. */
 export const SIGN_IN_LINK_FORGET_HERE_COPY = 'The link may still be on your Heartwood. You can remove it in Sapwood.';

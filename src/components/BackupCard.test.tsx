@@ -2,6 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { BackupCard } from './BackupCard';
+import { Z } from '../lib/z-index';
 
 const DEFAULT_COPY = {
   title: 'Write down your recovery words',
@@ -44,4 +45,12 @@ describe('BackupCard', () => {
     const { container } = render(<BackupCard onBackup={() => {}} onDismiss={() => {}} {...DEFAULT_COPY} />);
     expect(container.textContent).not.toMatch(/guest|provisional|burner/i);
   });
+});
+
+it('is laid over the carousel, above its cards and below approvals', () => {
+  render(<BackupCard onBackup={() => {}} onDismiss={() => {}} {...DEFAULT_COPY} />);
+  const { position, zIndex } = screen.getAllByRole('region').at(-1)!.style;
+  expect(position).toBe('fixed');
+  expect(Number(zIndex)).toBeGreaterThan(Z.carouselDot);
+  expect(Number(zIndex)).toBeLessThan(Z.carouselOverlay);
 });

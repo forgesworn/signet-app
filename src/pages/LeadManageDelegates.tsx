@@ -16,18 +16,17 @@ import { shortNpub } from '../lib/signet';
 
 import { useState } from 'react';
 import { buildRosterEvent, buildRosterUpdate } from '../lib/professional/role-anchor';
-import type { AnchorContext, RosterMember } from '../lib/professional/role-anchor';
+import type { AnchorContext } from '../lib/professional/role-anchor';
 import { runProGate } from '../lib/professional/pro-gates';
 import type { SigningBackend } from '../lib/signing-backend';
 import { publishEvent } from '../lib/relay-service';
+import { fetchLatestRoster, ROSTER_NOT_ACCEPTED, ROSTER_UNREADABLE } from './LeadAddStaff';
 import { nip19 } from 'nostr-tools';
 import type { PurposeContext } from '../lib/auth-purposes';
 
 interface Props {
   /** Current delegates (hex pubkeys). */
   currentDelegates: string[];
-  /** Current roster members — preserved in full on every update. */
-  currentMembers: RosterMember[];
   /** Anchor context for the lead's firm. */
   anchorCtx: AnchorContext;
   /** Pro persona signing backend. */
@@ -60,7 +59,6 @@ function decodeNpubToHex(npub: string): string | null {
 
 export function LeadManageDelegates({
   currentDelegates,
-  currentMembers,
   anchorCtx,
   proBackend,
   onComplete,
@@ -150,15 +148,20 @@ export function LeadManageDelegates({
     setConfirmWorking(true);
     setConfirmError(null);
     try {
+      // Read again: staff added since this page loaded must stay on the list.
+      const base = await fetchLatestRoster(anchorCtx, proBackend.activePublicKeyHex);
+      if (!base) throw new Error(ROSTER_UNREADABLE);
+      const current = { currentMembers: base.members, currentDelegates: base.delegates };
       const updated =
         confirmAction.type === 'add'
-          ? buildRosterUpdate({ currentMembers, currentDelegates, addDelegate: confirmAction.delegateHex })
-          : buildRosterUpdate({ currentMembers, currentDelegates, removeDelegate: confirmAction.delegateHex });
+          ? buildRosterUpdate({ ...current, addDelegate: confirmAction.delegateHex })
+          : buildRosterUpdate({ ...current, removeDelegate: confirmAction.delegateHex });
 
       const template = buildRosterEvent(anchorCtx, updated.members, updated.delegates);
       const unsigned = { ...template, pubkey: proBackend.activePublicKeyHex };
       const signed = await proBackend.signEvent(unsigned);
-      await publishEvent(signed as Parameters<typeof publishEvent>[0]);
+      const result = await publishEvent(signed as Parameters<typeof publishEvent>[0]);
+      if (!result.ok) throw new Error(ROSTER_NOT_ACCEPTED);
 
       setConfirmAction(null);
       onComplete();

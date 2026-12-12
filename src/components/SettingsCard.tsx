@@ -429,8 +429,8 @@ export function InlineAvatarRow({
   return (
     <div className="row">
       <div className="row-main">
-        <span className="row-label">Picture shown to you</span>
-        <span className="row-sub">Private to this device. Nobody else sees it.</span>
+        <span className="row-label">Profile picture</span>
+        <span className="row-sub">Stored encrypted. Sites you sign in to with this identity can see it.</span>
         {error && <span className="slot-row-error">{error}</span>}
         {note && <span className="row-sub" role="status">{note}</span>}
       </div>

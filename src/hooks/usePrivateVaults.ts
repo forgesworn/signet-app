@@ -86,6 +86,8 @@ export function usePrivateVaults(options: {
   supported: boolean;
   ready: boolean;
   migrationReady?: boolean;
+  /** The older credential backup could not be opened, so credentials alone wait. */
+  holdCredentials?: boolean;
   changeToken: string | symbol;
   /** Bump to re-run once after `needsApproval` (the user is at the device). */
   approveToken?: number;
@@ -208,7 +210,8 @@ export function usePrivateVaults(options: {
           }
           const result = await syncPrivateVaultDataset({ ...job,
             ownerPubkey: options.ownerPubkey!, encryptionKey: options.encryptionKey!,
-            relays: opts.current.relays, allowInitialPublish: opts.current.migrationReady, isCurrent: valid, now: Math.floor(Date.now() / 1000) });
+            relays: opts.current.relays, allowInitialPublish: opts.current.migrationReady
+              && !(opts.current.holdCredentials && job.adapter.dataset === 'credentials'), isCurrent: valid, now: Math.floor(Date.now() / 1000) });
           if (!valid()) return;
           merged ||= !!result.merged;
           const purpose = vaultPurpose(job.adapter.dataset);

@@ -15,6 +15,7 @@
  *                 child's phone.
  */
 import type { DependantIdentity, ExtraPersona, SignetIdentity } from '../types';
+import { isNaturalPersonActive } from './identity-display';
 import { sanitizeDisplayName } from './text-sanitize';
 
 export interface WipeItem {
@@ -38,6 +39,8 @@ export interface DeviceWipeInput {
   activeGrantCount: number;
   /** A child's phone paired straight to the Heartwood: the takedown never runs. */
   childDirect: boolean;
+  /** Empty while locked: the list is rebuilt once the unlock has loaded them. */
+  bots?: readonly { publicKey: string; label: string; source: string; removedAt?: number; holdsKey?: boolean }[];
   /**
    * A Heartwood router can sign for slots that hold no local key, so the
    * takedown can still retract their profiles. Defaults to false.
@@ -108,6 +111,12 @@ export function buildDeviceWipeInventory(input: DeviceWipeInput): DeviceWipeInve
     });
   }
 
+  for (const bot of input.bots ?? []) {
+    // A derived bot comes back with the words; one whose key is not here has nothing to lose.
+    if (bot.source === 'derived' || bot.removedAt !== undefined || bot.holdsKey === false) continue;
+    phoneOnly.push({ id: `bot:${bot.publicKey}`, label: `"${safeName(bot.label, 'Unnamed')}" bot (separate key)` });
+  }
+
   if (signingMode === 'bunker') {
     recoverable.push({
       id: 'heartwood-keys',
@@ -153,6 +162,37 @@ export function buildDeviceWipeInventory(input: DeviceWipeInput): DeviceWipeInve
   }
 
   return { phoneOnly, recoverable, takedown: { profiles, appGrants } };
+}
+
+export interface SignerSwitchInventory {
+  /** Removed from this device when a signer takes over (see `stripIdentityForSigner`). */
+  cleared: WipeItem[];
+  /** Imported accounts: the words cannot bring them back, so their keys stay. */
+  kept: WipeItem[];
+  /** False when the identity is an imported key with no recovery words. */
+  hasWords: boolean;
+}
+
+/** What connecting a signer clears from this device, named for the confirm step. */
+export function buildSignerSwitchInventory(identity: SignetIdentity): SignerSwitchInventory {
+  // A locked record holds neither, and an imported key always shows itself once unlocked.
+  const hasWords = identity.mnemonic !== '' || !(identity.naturalPerson.privateKey || identity.persona.privateKey);
+  const extras = identity.extraPersonas ?? [];
+  const keyOf = (slot: { publicKey: string; displayName: string }): WipeItem => ({
+    id: slot.publicKey, label: `The key for "${safeName(slot.displayName, 'Unnamed')}"`,
+  });
+  return {
+    hasWords,
+    cleared: [
+      ...(hasWords ? [{ id: 'recovery-words', label: 'Your recovery words' }] : []),
+      ...(identity.naturalPerson.publicKey && isNaturalPersonActive(identity) ? [keyOf(identity.naturalPerson)] : []),
+      ...(identity.persona.publicKey ? [keyOf(identity.persona)] : []),
+      ...extras.filter((ep) => !isImportedExtra(ep)).map(keyOf),
+    ],
+    // A key held on a Heartwood was never on this device.
+    kept: extras.filter((ep) => isImportedExtra(ep) && !ep.heartwoodKey)
+      .map((ep) => ({ id: ep.publicKey, label: `"${safeName(ep.displayName, 'Unnamed')}" (imported account)` })),
+  };
 }
 
 /** "2 public profiles will be blanked · 1 connected app loses access" */

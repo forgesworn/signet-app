@@ -136,3 +136,25 @@ describe('A52: child rules storage', () => {
     vi.doUnmock('./crypto-store');
   });
 });
+
+describe('a standing online-play rule in storage', () => {
+  it('keeps its app-install binding, warm and cold, and drops one that is not valid', async () => {
+    const db = await import('./db');
+    const installKey = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    const rule = {
+      id: 'online-play', dependantId: 'd'.repeat(64), persona: 'a'.repeat(64), scope: 'app-permission', target: 'site:https://twang.example' as const,
+      decision: 'allow' as const, createdAt: 1, updatedAt: 1, expiresAt: 9_000_000_000_000, appPermission: { v: 1 as const, appId: 'twang', installKey },
+    };
+    const key = '7'.repeat(64);
+    const read = async () => (await db.listChildRules('d'.repeat(64), key)).find(r => r.id === rule.id);
+    await db.saveChildRule(rule, key);
+    expect(await read()).toEqual(rule);
+    db.forgetChildRuleCache();
+    expect(await read()).toEqual(rule);
+    await db.saveChildRule({ ...rule, appPermission: { v: 1, appId: 'twang', installKey: 'nope' } }, key);
+    db.forgetChildRuleCache();
+    const kept = await read();
+    expect(kept?.decision).toBe('allow');
+    expect(kept?.appPermission).toBeUndefined();
+  });
+});

@@ -47,7 +47,7 @@ import { resolveAuditVisibility } from '../lib/audit-visibility';
 import { replyPersonas } from '../lib/child-device-pairing';
 import { isValidRelayUrl } from '../lib/relay-url';
 import { listChildRules, loadChildAskHistory, saveChildAskHistory, saveChildRule, type ApprovedOnceKinds } from '../lib/db';
-import { publishEvent, subscribeEvents } from '../lib/relay-service';
+import { publishAsk, subscribeAsks } from '../lib/ask-relay';
 import type { OnceEntry } from '../lib/policy-push';
 import { appPermissionAskDetails } from '../lib/app-permission';
 
@@ -85,8 +85,8 @@ export interface ChildAskTransport {
   subscribe(filters: NostrFilter[], relays: string[], onEvent: (ev: NostrEvent) => void): () => void;
 }
 const defaultTransport: ChildAskTransport = {
-  publish: (event, relays) => publishEvent(event, { relays }),
-  subscribe: (filters, relays, onEvent) => subscribeEvents(filters, relays, onEvent),
+  publish: publishAsk,
+  subscribe: subscribeAsks,
 };
 
 export interface UseChildAsksOpts {

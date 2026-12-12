@@ -29,6 +29,10 @@ export interface RearmAlwaysOnInput {
   prefsLoading: boolean;
   /** `AppPreferences.backgroundBunkerEnabled` */
   enabledPref: boolean | undefined;
+  /** The Bunker switch. Off pauses always-on; the preference is kept for when it is back on. */
+  bunkerEnabled: boolean;
+  /** The identity is being deleted: nothing may start serving for it again. */
+  deleting: boolean;
   /** Always-on serving is already armed on this page. */
   serving: boolean;
   /** An arm is already in flight on this page. */
@@ -47,6 +51,8 @@ export function shouldRearmAlwaysOn(i: RearmAlwaysOnInput): boolean {
     && i.unlocked
     && !i.prefsLoading
     && i.enabledPref === true
+    && i.bunkerEnabled
+    && !i.deleting
     && !i.serving
     && !i.inFlight
     && i.servePubkeyCount > 0;
@@ -63,6 +69,8 @@ export interface PromptUnlockForAlwaysOnInput {
   promptOpen: boolean;
   /** `AppPreferences.backgroundBunkerEnabled` */
   enabledPref: boolean | undefined;
+  /** The Bunker switch: off means always-on is paused, so there is nothing to unlock for. */
+  bunkerEnabled: boolean;
   pairedChild: boolean;
 }
 
@@ -79,5 +87,6 @@ export function shouldPromptUnlockForAlwaysOn(i: PromptUnlockForAlwaysOnInput): 
     && !i.unlocked
     && !i.promptOpen
     && i.enabledPref === true
+    && i.bunkerEnabled
     && !i.pairedChild;
 }

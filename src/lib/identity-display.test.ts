@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { SignetIdentity } from '../types';
-import { resolveLandingKeypair, shouldBlurIdentity } from './identity-display';
+import { guardianNameForChildren, resolveLandingKeypair, shouldBlurIdentity } from './identity-display';
 
 function makeIdentity(o: Partial<SignetIdentity> = {}): SignetIdentity {
   return {
@@ -15,6 +15,22 @@ describe('resolveLandingKeypair — persona-first', () => {
   it('always lands on the persona, even for a natural-person-primary identity', () => {
     expect(resolveLandingKeypair(makeIdentity({ primaryKeypair: 'natural-person' }))).toBe('persona');
     expect(resolveLandingKeypair(makeIdentity({ primaryKeypair: 'persona' }))).toBe('persona');
+  });
+});
+
+describe('guardianNameForChildren', () => {
+  it('sends the real name only when the real identity is set up', () => {
+    expect(guardianNameForChildren(makeIdentity({ naturalPersonActive: true }))).toBe('Real');
+    expect(guardianNameForChildren(makeIdentity({ naturalPersonActive: false }))).toBe('Anon');
+  });
+  it('keeps the name of records from before the flag', () => {
+    expect(guardianNameForChildren(makeIdentity())).toBe('Real');
+  });
+  it('falls back to the persona name, then to none', () => {
+    const unnamed = { publicKey: 'a'.repeat(64), privateKey: '', displayName: '' };
+    expect(guardianNameForChildren(makeIdentity({ naturalPersonActive: true, naturalPerson: unnamed }))).toBe('Anon');
+    expect(guardianNameForChildren(makeIdentity({ naturalPersonActive: false, persona: unnamed }))).toBeUndefined();
+    expect(guardianNameForChildren(null)).toBeUndefined();
   });
 });
 

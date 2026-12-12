@@ -147,3 +147,23 @@ describe('publish/fetch', () => {
     if (r && typeof r === 'object') expect(r.rules).toHaveLength(1);
   });
 });
+
+describe('a standing online-play rule keeps its install binding', () => {
+  const full = rule({ expiresAt: 9_000, appPermission: { v: 1, appId: 'twang', installKey: 'a'.repeat(64) } });
+  const { appPermission: _dropped, ...rest } = full; void _dropped;
+  const stripped = rest as ChildRule;
+
+  it('a copy saved by an older version never wins a tie', () => {
+    expect(mergeChildRules([full], [stripped])).toEqual({ merged: [full], changed: false });
+    expect(mergeChildRules([stripped], [full])).toEqual({ merged: [full], changed: true });
+    expect(isRulesRicherThan([full], [stripped])).toBe(true);
+    expect(isRulesRicherThan([stripped], [full])).toBe(false);
+  });
+
+  it('a later edit or a removal still wins', () => {
+    const later = { ...stripped, updatedAt: 200 };
+    expect(mergeChildRules([full], [later]).merged).toEqual([later]);
+    const gone = { ...stripped, tombstonedAt: full.updatedAt };
+    expect(mergeChildRules([full], [gone]).merged).toEqual([gone]);
+  });
+});

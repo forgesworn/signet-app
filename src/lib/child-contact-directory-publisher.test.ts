@@ -152,7 +152,7 @@ it('never asks with the dormant pair-time stub, even though the contacts list of
     persona: { publicKey: '', privateKey: '', displayName: '' }, primaryKeypair: 'natural-person', naturalPersonActive: false,
     isChild: true, createdAt: 1, encrypted: true, backedUp: true } as SignetIdentity;
   const listed = contactIdentityLists(seeded)[0];
-  expect(listed).toEqual({ ownerIdentityPubkey: dep, label: 'Robin' });
+  expect(listed).toEqual({ ownerIdentityPubkey: dep, label: 'Robin', kind: 'Real identity' });
   expect(resolveChildAskPersona(seeded, listed.ownerIdentityPubkey)).toBeNull();
 
   // Inventory lands: persona-first dependant, its persona key is the dep id.

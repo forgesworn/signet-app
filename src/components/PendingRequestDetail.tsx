@@ -157,7 +157,8 @@ export function PendingRequestDetail({ approval, now, dependantName, ownerLabel 
   );
 }
 
-function SignRows({ template }: { template: Extract<PendingApproval, { method: 'sign_event' }>['template'] }) {
+/** What is being signed. Also used for a request from an app on this phone. */
+export function SignRows({ template }: { template: Extract<PendingApproval, { method: 'sign_event' }>['template'] }) {
   const label = dTagOf(template.tags);
   const content = summariseContent(template.content);
   return (

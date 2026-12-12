@@ -70,6 +70,15 @@ export function parseScheduleValue(raw: unknown): GrantSchedule | undefined {
   try { validateSchedule(raw as GrantSchedule); return raw as GrantSchedule; } catch { return undefined; }
 }
 
+/** The app-install binding of a standing online-play rule, or null when it or the rule around it is not valid. */
+export function parseAppPermission(r: Record<string, unknown>): ChildRule['appPermission'] | null {
+  const p = r.appPermission as Record<string, unknown> | null | undefined;
+  if (!p || p.v !== 1 || typeof p.appId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(p.appId)
+    || typeof p.installKey !== 'string' || !isXOnlyPoint(p.installKey) || !posInt(r.expiresAt)
+    || r.scope !== 'app-permission' || r.persona === '*' || typeof r.target !== 'string' || !r.target.startsWith('site:')) return null;
+  return { v: 1, appId: p.appId, installKey: p.installKey };
+}
+
 /**
  * Strictly validate one wire rule. Null when any required field is off, or
  * when the id is not the deterministic id of its own fields. Timestamps are
@@ -95,11 +104,9 @@ export function parseChildRuleRecord(raw: unknown): ChildRule | null {
   if (typeof r.label === 'string') { const l = sanitizeDisplayName(r.label, 100); if (l) out.label = l; }
   if (posInt(r.expiresAt)) out.expiresAt = r.expiresAt;
   if (r.appPermission !== undefined) {
-    const p = r.appPermission as Record<string, unknown> | null;
-    if (!p || p.v !== 1 || typeof p.appId !== 'string' || !/^[a-z0-9-]{1,64}$/.test(p.appId)
-      || typeof p.installKey !== 'string' || !isXOnlyPoint(p.installKey) || !posInt(r.expiresAt)
-      || r.scope !== 'app-permission' || r.persona === '*' || !r.target.startsWith('site:')) return null;
-    out.appPermission = { v: 1, appId: p.appId, installKey: p.installKey };
+    const binding = parseAppPermission(r);
+    if (!binding) return null;
+    out.appPermission = binding;
   }
   if (posInt(r.tombstonedAt)) out.tombstonedAt = r.tombstonedAt;
   if (posInt(r.lastUsedAt)) out.lastUsedAt = r.lastUsedAt;

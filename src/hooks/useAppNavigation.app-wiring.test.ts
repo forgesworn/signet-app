@@ -41,10 +41,11 @@ describe('App.tsx dependant-scope wiring', () => {
 
   it('sets the dependant scope outright only where the user chooses it', () => {
     // Chosen scopes: sign-in landing (guardian, dependant), enter / exit /
-    // restore child mode, "Back to me" on a management page, "Hand this phone
-    // to …", "Switch back" on home. A page opened FOR a dependant uses
+    // restore child mode, "Back to me" on a management page, "Switch back" on
+    // home. "Hand this phone to …" enters child mode. A page opened FOR a dependant uses
     // openDependantPage instead; if this count moved, check which it is.
-    expect(count(/\bchooseDependantScope\(/g)).toBe(8);
+    expect(count(/\bchooseDependantScope\(/g)).toBe(7);
+    expect(app).toContain("onSwitchToDependant={(depId) => { handleEnterChildMode(depId); navigateReplace('home'); }}\n          onPairDevice");
     // The one borrow made on the page itself: a finished import.
     expect(count(/\bborrowActiveDependantId\(/g)).toBe(2);
   });

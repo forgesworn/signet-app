@@ -58,6 +58,14 @@ describe('BunkerPanel on a direct-paired child', () => {
 });
 
 describe('BunkerPanel on an owner install is unchanged', () => {
+  it('says always-on is paused, not gone, while the Bunker is off', () => {
+    panel({ alwaysOnWanted: true, onSetBunkerAllowed: vi.fn() });
+    expect(screen.getByText(/Always on is paused/)).toBeDefined();
+    cleanup();
+    panel({ alwaysOnWanted: true, isNative: false, onSetBunkerAllowed: vi.fn() });
+    expect(screen.queryByText(/Always on is paused/)).toBeNull();
+  });
+
   it('offers the master switch and settings when off', () => {
     panel({ bunkerAllowed: false, onSetBunkerAllowed: vi.fn() });
     expect(screen.getByText('Serve signing requests')).toBeDefined();

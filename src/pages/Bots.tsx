@@ -19,6 +19,13 @@ export function Bots({ root, encryptionKey, personas, version, onCreate, onExpor
   const [source, setSource] = useState<BotRecord['source']>('derived'), [importedKey, setImportedKey] = useState('');
   const [contactsBot, setContactsBot] = useState<string | undefined>(initialContactsBot);
   const [removing, setRemoving] = useState<string>();
+  const [copiedKey, setCopiedKey] = useState<string>();
+  const copyKey = async (publicKey: string) => {
+    await onExport(publicKey);
+    setCopiedKey(publicKey);
+    // Same rule as every other secret copied here: gone from the clipboard after 60 seconds.
+    setTimeout(() => { void navigator.clipboard?.writeText('').catch(() => {}); if (active.current) setCopiedKey(undefined); }, 60_000);
+  };
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
   useEffect(() => {
@@ -58,7 +65,8 @@ export function Bots({ root, encryptionKey, personas, version, onCreate, onExpor
         <p>{bot.source === 'derived' ? `Recovery-derived · ${bot.derivationName}` : bot.privateKey
           ? 'Separate key — export and keep a backup' : 'Key unavailable — import your original backup on this device'}</p>
         <p style={{ overflowWrap: 'anywhere' }}>{bot.publicKey}</p>
-        {bot.privateKey && <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => onExport(bot.publicKey))}>Copy bot recovery key</button>}
+        {bot.privateKey && <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => copyKey(bot.publicKey))}>Copy bot recovery key</button>}
+        {copiedKey === bot.publicKey && <p role="status">Copied. Save it now: the clipboard clears after 60 seconds.</p>}
         <button className="btn btn-secondary" disabled={busy || !deviceId} onClick={() => setContactsBot(bot.publicKey)}>View bot contacts</button>
         <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => update(value => ({ ...value,
           bots: value.bots.map(row => row.publicKey === bot.publicKey ? { ...row, hidden: !row.hidden, updatedAt: Math.floor(Date.now() / 1000) } : row) }))) }>{bot.hidden ? 'Show bot in carousel' : 'Hide bot from carousel'}</button>

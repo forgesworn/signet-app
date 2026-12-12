@@ -30,7 +30,7 @@ describe('mergeRestoredStayAwake', () => {
 describe('shouldRearmAlwaysOn', () => {
   const ready: RearmAlwaysOnInput = {
     native: true, unlocked: true, prefsLoading: false, enabledPref: true,
-    serving: false, inFlight: false, servePubkeyCount: 1,
+    bunkerEnabled: true, deleting: false, serving: false, inFlight: false, servePubkeyCount: 1,
   };
   it('re-arms once unlocked, prefs loaded and routes present', () => {
     expect(shouldRearmAlwaysOn(ready)).toBe(true);
@@ -52,6 +52,13 @@ describe('shouldRearmAlwaysOn', () => {
     expect(shouldRearmAlwaysOn({ ...ready, serving: true })).toBe(false);
     expect(shouldRearmAlwaysOn({ ...ready, inFlight: true })).toBe(false);
   });
+  it('stays paused while the Bunker is off, and comes back with it', () => {
+    expect(shouldRearmAlwaysOn({ ...ready, bunkerEnabled: false })).toBe(false);
+    expect(shouldRearmAlwaysOn({ ...ready, bunkerEnabled: true })).toBe(true);
+  });
+  it('never for an identity being deleted', () => {
+    expect(shouldRearmAlwaysOn({ ...ready, deleting: true })).toBe(false);
+  });
   it('never on the web', () => {
     expect(shouldRearmAlwaysOn({ ...ready, native: false })).toBe(false);
   });
@@ -60,7 +67,7 @@ describe('shouldRearmAlwaysOn', () => {
 describe('shouldPromptUnlockForAlwaysOn', () => {
   const base = {
     native: true, loading: false, hasIdentity: true, authSetUp: true,
-    unlocked: false, promptOpen: false, enabledPref: true, pairedChild: false,
+    unlocked: false, promptOpen: false, enabledPref: true, bunkerEnabled: true, pairedChild: false,
   };
 
   it('asks for the unlock when always-on is set and the page is locked', () => {
@@ -70,6 +77,10 @@ describe('shouldPromptUnlockForAlwaysOn', () => {
   it('does not ask when always-on is off or unset', () => {
     expect(shouldPromptUnlockForAlwaysOn({ ...base, enabledPref: false })).toBe(false);
     expect(shouldPromptUnlockForAlwaysOn({ ...base, enabledPref: undefined })).toBe(false);
+  });
+
+  it('does not ask while the Bunker is off', () => {
+    expect(shouldPromptUnlockForAlwaysOn({ ...base, bunkerEnabled: false })).toBe(false);
   });
 
   it('does not ask on the web, while loading, unlocked, or with a prompt already open', () => {

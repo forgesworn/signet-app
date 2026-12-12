@@ -3,6 +3,7 @@ import type { SignetIdentity, AppPreferences, RelayConfig } from '../types';
 import { DEFAULT_BLOSSOM_URL } from '../lib/blossom';
 import { defaultRelays, MAX_RELAYS } from '../lib/relay-service';
 import { isValidRelayUrl } from '../lib/relay-url';
+import { buildSignerSwitchInventory } from '../lib/device-wipe';
 import { HeartwoodOperatorImport } from '../components/HeartwoodOperatorImport';
 import { AwayApprovalList, type AwayApprovalListProps } from '../components/AwayApprovalList';
 import { Icon } from '../components/Icon';
@@ -149,6 +150,43 @@ function OtherHeartwoodsCard({ devices, importLink, importPhrase, forget }: Othe
   );
 }
 
+/**
+ * The last step before a signer takes over: names what leaves this device.
+ * Both connect buttons go through it, since both end in the same clearing.
+ */
+function SignerSwitchConfirm({ identity, busy, confirmLabel, onConfirm, onCancel }: {
+  identity: SignetIdentity; busy: boolean; confirmLabel: string; onConfirm: () => void; onCancel: () => void;
+}) {
+  const [saved, setSaved] = useState(false);
+  const { cleared, kept, hasWords } = buildSignerSwitchInventory(identity);
+  const text = { fontSize: '0.85rem', margin: '0 0 6px' } as const;
+  const list = { fontSize: '0.85rem', margin: '0 0 12px', paddingLeft: 20 } as const;
+  return (
+    <div role="group" aria-label="Before you connect" style={{ marginTop: 12 }}>
+      <p style={{ ...text, fontWeight: 600 }}>Connecting clears these from this device:</p>
+      <ul style={list}>{cleared.map(item => <li key={item.id}>{item.label}</li>)}</ul>
+      {kept.length > 0 && (
+        <>
+          <p style={{ ...text, fontWeight: 600 }}>These stay on this device:</p>
+          <ul style={list}>{kept.map(item => <li key={item.id}>{item.label}</li>)}</ul>
+        </>
+      )}
+      <p style={{ ...text, color: 'var(--text-secondary)', marginBottom: 12 }}>
+        Your signer signs for you from then on. Anything it doesn't hold can't sign here until you restore
+        {hasWords ? ' from your recovery words.' : ' from your saved key.'}
+      </p>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', marginBottom: 12 }}>
+        <input type="checkbox" checked={saved} disabled={busy} onChange={e => setSaved(e.target.checked)} />
+        {hasWords ? 'I have my recovery words written down' : 'I have my key saved somewhere else'}
+      </label>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn btn-primary" disabled={!saved || busy} onClick={onConfirm} style={{ flex: 1 }}>{confirmLabel}</button>
+        <button className="btn btn-secondary" disabled={busy} onClick={onCancel} style={{ flex: 1 }}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 const OWNER_SILENT_MESSAGE = "Full access couldn't be confirmed. Check the Full access line on this page, then try again if it's off.";
 
 export function AdvancedSettings({ identity, preferences, relays, onSetRelays, onSetFallbackBunkerRelays, onConnectSigner, onDisconnectSigner, signingMode, bunkerUri, onNavigateBridge, onNavigateRoster, onNavigateDeveloper, onOpenMigration, onSetDefaultBlossomUrl, onResetDefaultBlossomUrl, onSetBlossomConsent, onSetShowMyKeep, handshakeSeamGapMm, onSetHandshakeSeamGapMm, heartwoodOperator, heartwoodOwner, otherHeartwoods, openOwnerChoice, onOwnerAgainDeclined, onOwnerChoiceHandled }: Props) {
@@ -225,6 +263,8 @@ export function AdvancedSettings({ identity, preferences, relays, onSetRelays, o
   const [phoneDraft, setPhoneDraft] = useState('');
   const [phoneConnecting, setPhoneConnecting] = useState(false);
   const [phoneError, setPhoneError] = useState('');
+  /** Which connect button is waiting on its confirm step. */
+  const [confirmSigner, setConfirmSigner] = useState<'phone' | 'signer' | null>(null);
   const fallbackRelays = preferences.fallbackBunkerRelays ?? [];
   const [fallbackDraft, setFallbackDraft] = useState('');
   const fallbackDraftValid = isValidRelayUrl(fallbackDraft.trim());
@@ -647,14 +687,15 @@ export function AdvancedSettings({ identity, preferences, relays, onSetRelays, o
                 value={phoneDraft}
                 onChange={e => { setPhoneDraft(e.target.value); setPhoneError(''); }}
                 placeholder="bunker://..."
-                disabled={phoneConnecting}
+                disabled={phoneConnecting || confirmSigner === 'phone'}
               />
-              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <button
-                  className="btn btn-primary"
-                  disabled={!isValidBunkerUri(phoneDraft) || phoneConnecting}
-                  onClick={async () => {
-                    if (!isValidBunkerUri(phoneDraft)) return;
+              {confirmSigner === 'phone' ? (
+                <SignerSwitchConfirm
+                  identity={identity}
+                  busy={phoneConnecting}
+                  confirmLabel={phoneConnecting ? 'Pairing...' : 'Clear and pair'}
+                  onCancel={() => setConfirmSigner(null)}
+                  onConfirm={async () => {
                     setPhoneConnecting(true);
                     setPhoneError('');
                     try {
@@ -664,13 +705,22 @@ export function AdvancedSettings({ identity, preferences, relays, onSetRelays, o
                       setPhoneError(err instanceof Error ? err.message : 'Pairing failed');
                     } finally {
                       setPhoneConnecting(false);
+                      setConfirmSigner(null);
                     }
                   }}
+                />
+              ) : (
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={!isValidBunkerUri(phoneDraft)}
+                  onClick={() => { setPhoneError(''); setConfirmSigner('phone'); }}
                   style={{ flex: 1 }}
                 >
-                  {phoneConnecting ? 'Pairing...' : 'Pair'}
+                  Pair
                 </button>
               </div>
+              )}
               {phoneError && (
                 <p style={{ fontSize: '0.85rem', color: 'var(--danger)', marginTop: 8 }}>
                   {phoneError}
@@ -910,14 +960,15 @@ export function AdvancedSettings({ identity, preferences, relays, onSetRelays, o
                   onChange={e => { setBunkerDraft(e.target.value); setBunkerError(''); }}
                   placeholder="bunker://..."
                   autoFocus
-                  disabled={bunkerConnecting}
+                  disabled={bunkerConnecting || confirmSigner === 'signer'}
                 />
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button
-                    className="btn btn-primary"
-                    disabled={!isValidBunkerUri(bunkerDraft) || bunkerConnecting}
-                    onClick={async () => {
-                      if (!isValidBunkerUri(bunkerDraft)) return;
+                {confirmSigner === 'signer' ? (
+                  <SignerSwitchConfirm
+                    identity={identity}
+                    busy={bunkerConnecting}
+                    confirmLabel={bunkerConnecting ? 'Connecting...' : 'Clear and connect'}
+                    onCancel={() => setConfirmSigner(null)}
+                    onConfirm={async () => {
                       setBunkerConnecting(true);
                       setBunkerError('');
                       try {
@@ -928,16 +979,25 @@ export function AdvancedSettings({ identity, preferences, relays, onSetRelays, o
                         setBunkerError(err instanceof Error ? err.message : 'Connection failed');
                       } finally {
                         setBunkerConnecting(false);
+                        setConfirmSigner(null);
                       }
                     }}
+                  />
+                ) : (
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button
+                    className="btn btn-primary"
+                    disabled={!isValidBunkerUri(bunkerDraft)}
+                    onClick={() => { setBunkerError(''); setConfirmSigner('signer'); }}
                     style={{ flex: 1 }}
                   >
-                    {bunkerConnecting ? 'Connecting...' : 'Connect'}
+                    Connect
                   </button>
-                  <button className="btn btn-ghost" onClick={() => { setShowBunkerInput(false); setBunkerDraft(''); setBunkerError(''); }} disabled={bunkerConnecting} style={{ flex: 1 }}>
+                  <button className="btn btn-ghost" onClick={() => { setShowBunkerInput(false); setBunkerDraft(''); setBunkerError(''); }} style={{ flex: 1 }}>
                     Cancel
                   </button>
                 </div>
+                )}
               </div>
             )}
             {bunkerError && (

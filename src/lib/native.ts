@@ -17,6 +17,8 @@ export interface SignetNativePlugin {
   /** Owner-selected new document; contains only the encrypted wrapped-account record. */
   saveWrappedBackup(opts: {record: string}): Promise<{saved: boolean}>;
   handshakeAwake(opts: { active: boolean }): Promise<void>;
+  /** Block screenshots, screen recording and the recents preview of the app's own window. Call through `secure-screen.ts`, which counts. */
+  setSecureScreen(opts: { on: boolean }): Promise<void>;
   handshakeHaptic(opts: { beat: 'tick' | 'double' | 'thud' }): Promise<void>;
   /**
    * Handshake Bluetooth carrier (Android 12+, LE L2CAP CoC, no pairing). A

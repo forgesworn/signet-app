@@ -1,4 +1,5 @@
 import { isKinterestAuthority } from './kinterest-authority';
+import { withArticle } from './nip46-server';
 import { inferScope } from './scope-inference';
 /**
  * NIP-55, the Android signer intent, on the web side of the MySignet APK.
@@ -298,7 +299,7 @@ export function defaultNip55Pubkey(ownedPubkeys: string[], grant: Nip55Grant | u
 export function describeNip55(parsed: ParsedNip55, describeTemplate: (t: UnsignedEvent) => string): string {
   switch (parsed.method) {
     case 'get_public_key': return 'know which key you are';
-    case 'sign_event': return `sign a ${describeTemplate(parsed.template!)}`;
+    case 'sign_event': return `sign ${withArticle(describeTemplate(parsed.template!))}`;
     case 'nip44_encrypt': return 'encrypt a message to someone';
     case 'nip44_decrypt': return 'read a message sent to you';
     case 'nip04_decrypt': return 'read an older-format message sent to you';

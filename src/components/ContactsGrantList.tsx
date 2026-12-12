@@ -129,7 +129,7 @@ export function ContactsGrantList({
                         className="btn btn-ghost"
                         onClick={() => onDisconnect(g.grantId)}
                         disabled={isBusy}
-                        style={{ color: '#fff', background: 'var(--danger)', fontSize: '0.8rem', padding: '6px 12px', width: 'auto' }}
+                        style={{ color: '#fff', background: 'var(--danger-fill)', fontSize: '0.8rem', padding: '6px 12px', width: 'auto' }}
                       >
                         {CONFIRM_LABEL}
                       </button>

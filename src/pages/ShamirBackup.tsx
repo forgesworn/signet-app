@@ -1,3 +1,4 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
 import { useState, useCallback, useEffect } from 'react';
 import type { SignetIdentity } from '../types';
 import { splitSecretToWordsV3 } from '../lib/signet';
@@ -85,14 +86,29 @@ function WordGrid({ words }: { words: string[] }) {
   );
 }
 
+/** Same as the recovery words: shares on screen hide themselves. */
+const SHOW_SHARES_MS = 90_000;
+
 export function ShamirBackup({ identity, onRequestFreshAuth }: Props) {
   const [shares, setShares] = useState<string[][] | null>(null);
   const [expandedShare, setExpandedShare] = useState<number | null>(null);
+  useSecureScreen(!!shares);
+
+  const [secondsLeft, setSecondsLeft] = useState(SHOW_SHARES_MS / 1000);
+  const [timedOut, setTimedOut] = useState(false);
 
   useEffect(() => {
     if (!shares) return;
-    const timer = setTimeout(() => setShares(null), 90_000);
-    return () => clearTimeout(timer);
+    const hideAt = Date.now() + SHOW_SHARES_MS;
+    setSecondsLeft(SHOW_SHARES_MS / 1000);
+    setTimedOut(false);
+    const timer = setInterval(() => {
+      const left = Math.ceil((hideAt - Date.now()) / 1000);
+      if (left > 0) { setSecondsLeft(left); return; }
+      setShares(null);
+      setTimedOut(true);
+    }, 1_000);
+    return () => clearInterval(timer);
   }, [shares]);
 
   const isBackedUp = identity.backedUp === true;
@@ -166,12 +182,20 @@ export function ShamirBackup({ identity, onRequestFreshAuth }: Props) {
       <div className="card section">
         <div className="section-title">What is Shamir Backup?</div>
         <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 0 }}>
-          Split your backup words between people you trust. Any 2 of 3 shares
-          can recover your account — no single person holds enough to access it
-          on their own. Each share is part of your recovery words, not the words
-          themselves.
+          Split your recovery words between people you trust. Any 2 of 3 shares
+          together hold your words. One share on its own is not enough.
         </p>
       </div>
+
+      {!!identity.mnemonic && (
+        <div className="card section">
+          <div className="section-title">Keep your recovery words too</div>
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: 0 }}>
+            My Signet can't restore from shares yet. Your written recovery words are still the way back in,
+            so don't throw them away.
+          </p>
+        </div>
+      )}
 
       {/* No Signet mnemonic here (an identity created from an nsec, or one
           whose key lives elsewhere). Shamir v3 splits Signet recovery words
@@ -187,6 +211,16 @@ export function ShamirBackup({ identity, onRequestFreshAuth }: Props) {
       {/* Split button (before generating) */}
       {!shares && !!identity.mnemonic && (
         <div className="section">
+          {timedOut && (
+            <p role="status" style={{ fontSize: '0.85rem', color: 'var(--warning)', lineHeight: 1.5, margin: '0 0 12px' }}>
+              The shares were hidden after 90 seconds. If you didn't copy all three, split again and throw away
+              the copies you made.
+            </p>
+          )}
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 12px' }}>
+            Have pen and paper ready: the shares stay on screen for 90 seconds. Each split makes a new set, and
+            shares from different sets don't work together.
+          </p>
           <button className="btn btn-primary" style={{ width: '100%' }} onClick={handleSplit}>
             Split my backup
           </button>
@@ -212,7 +246,8 @@ export function ShamirBackup({ identity, onRequestFreshAuth }: Props) {
                 lineHeight: 1.4,
               }}
             >
-              Write these down now. They cannot be shown again without re-splitting.
+              Write these down now. This set can't be shown again.{' '}
+              <span role="timer">Hiding in {secondsLeft} seconds.</span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -292,6 +327,9 @@ export function ShamirBackup({ identity, onRequestFreshAuth }: Props) {
 
           {/* Re-split option */}
           <div className="section">
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 12px' }}>
+              Starting over makes a new set that doesn't work with this one. Replace every copy you've made.
+            </p>
             <button
               className="btn btn-secondary"
               style={{ width: '100%' }}

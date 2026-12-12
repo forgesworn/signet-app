@@ -202,6 +202,16 @@ class SignetNativePlugin : Plugin() {
         }
     }
 
+    /** The web layer counts the screens that need this; here it is on or off. */
+    @PluginMethod
+    fun setSecureScreen(call: PluginCall) {
+        val on = call.getBoolean("on") ?: false
+        activity.runOnUiThread {
+            SecureScreen.apply(activity.window, on)
+            call.resolve()
+        }
+    }
+
     @PluginMethod
     fun handshakeHaptic(call: PluginCall) {
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator

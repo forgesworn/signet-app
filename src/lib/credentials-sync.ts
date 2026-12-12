@@ -93,7 +93,7 @@ export async function fetchCredentialsSync(
    */
   cache?: SyncDecryptCache,
   readPolicy?: 'complete',
-): Promise<{ credentials: StoredCredential[]; createdAt: number; eventId: string; reachableRelays: number } | null | 'unreachable'> {
+): Promise<{ credentials: StoredCredential[]; createdAt: number; eventId: string; reachableRelays: number } | null | 'unreachable' | 'unreadable'> {
   const targets = (typeof relayUrls === 'string' ? [relayUrls] : relayUrls).filter(isValidRelayUrl);
   if (targets.length === 0) return 'unreachable';
   // A malformed author is a caller bug, not a relay-reachability fact —
@@ -121,7 +121,9 @@ export async function fetchCredentialsSync(
     return { credentials, createdAt: latest.created_at, eventId: latest.id, reachableRelays };
   } catch {
     if (readPolicy === 'complete') throw new Error('The older credential backup could not be opened.');
-    return null;
+    // Not null: a backup exists, and calling it missing would let this
+    // device's list replace it.
+    return 'unreadable';
   }
 }
 

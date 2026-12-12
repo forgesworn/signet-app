@@ -14,7 +14,9 @@
 
 import * as db from './db';
 
-export type SyncRemoteState = 'present' | 'never-seen' | 'missing-after-seen' | 'unreachable';
+/** `unreadable` is set by the credentials rail only: a record is there, but this
+ *  device could not open it. It is held like `unreachable`, never as missing. */
+export type SyncRemoteState = 'present' | 'never-seen' | 'missing-after-seen' | 'unreachable' | 'unreadable';
 
 /** Legacy rows used the bare d-tag and cannot be attributed to an author.
  * Keep them for old clients, but never use them for a shared rail. Contacts v2

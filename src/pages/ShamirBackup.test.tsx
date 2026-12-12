@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ShamirBackup } from './ShamirBackup';
 import type { SignetIdentity } from '../types';
 import type { PurposeContext } from '../lib/auth-purposes';
@@ -21,7 +21,30 @@ const identity = {
   backedUp: true,
 } as unknown as SignetIdentity;
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe('ShamirBackup says what shares can and cannot do', () => {
+  it('asks to keep the words, because the app cannot restore from shares', () => {
+    render(<ShamirBackup identity={identity} onRequestFreshAuth={async () => null} />);
+    expect(screen.getByText(/can't restore from shares yet/)).toBeDefined();
+    expect(screen.getByText(/shares from different sets don't work together/)).toBeDefined();
+  });
+
+  it('counts down, hides the set at 90 seconds, and says what to do with part copies', async () => {
+    vi.useFakeTimers();
+    render(<ShamirBackup identity={identity} onRequestFreshAuth={async () => 'unlock-key'} />);
+    await act(async () => { fireEvent.click(screen.getByText('Split my backup')); });
+    expect(screen.getByRole('timer').textContent).toContain('90 seconds');
+    expect(screen.getByText(/Replace every copy you've made/)).toBeDefined();
+    act(() => { vi.advanceTimersByTime(30_000); });
+    expect(screen.getByRole('timer').textContent).toContain('60 seconds');
+    // Opening another share does not buy more time.
+    fireEvent.click(screen.getByText('Share 2 of 3'));
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.queryByText('Your 3 Shares')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('throw away');
+  });
+});
 
 describe('ShamirBackup fresh-auth gate', () => {
   it('shows no shares when the fresh unlock is refused', async () => {

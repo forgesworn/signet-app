@@ -5,6 +5,32 @@ section for the version being published (`release_notes` in zapstore.yaml).
 
 ## Unreleased
 
+- Connecting a signer keeps the keys of imported accounts, which your recovery words can't bring back, and lists what will be removed before you confirm
+- My Signet says so when its storage can't be opened or setup was interrupted, instead of offering to start again as if nothing was there
+- Turning the Bunker off also ends an open signing window and pauses Always on. Always on resumes when you turn the Bunker back on
+- Removing My Signet from a phone lists separate bot keys that would be lost, and a copied bot recovery key is cleared from the clipboard after 60 seconds
+- Screens that explain recovery words and backup shares say exactly what each can and can't restore, and the backup reminder now shows on Home
+- On Android, screenshots are blocked while recovery words, backup shares or a PIN pad are on screen
+- A credential backup that can't be opened is never replaced without asking you first
+- Changing a published staff list never drops people or delegates already on it, and the last person can be removed
+- Professional roles and in-person verification are no longer shown while they are being finished. If you already have a professional role, you can still manage or remove it
+- Authorised Roster is no longer shown in Advanced settings for now. A staff list you already published stays published
+- A professional's credential about someone is encrypted, so only that person can read it
+- The professional pages show the PIN prompt when they need it, and a professional name is published only when you press the button
+- A verification is only said to be sent, saved or published when it was
+- A PIN lockout shows the time left, the Bunker panel no longer covers the PIN prompt, and approval screens scroll when they are taller than the phone
+- Identities with the same name can be told apart in Contacts, and Profile keeps your real name separate from your persona names
+- Status, hint and button text is easier to read in light and dark themes
+- The sign-in screens now list your picture when it will be shared, say when a site will be able to sign without asking because your Bunker is on, and warn on every sign-in that came from a QR code or link that My Signet can't prove which site sent it
+- Requests from apps on your phone show what you are being asked to sign, and "Allow once" always comes first
+- An age check names the site, lists your public key as shared, and tells you if the answer could not be sent to another device
+- On a child's phone paired to your Heartwood, an app that needs your approval now waits for it. Before, the app could be told no while you were still deciding. The child's phone shows that it is waiting, and lets them cancel
+- A child's request that can't be sent straight away is tried again, and your phone keeps listening for requests after it has been asleep or offline
+- "Hand this phone to…" after adding a child now turns on child mode, so getting back to your own account needs your PIN
+- Fix: personas you hid from a child's phone stay hidden. They could come back after My Signet restarted; check each child's list and hide them again if needed
+- Fix: "Allow online play until…" is remembered, and child rules are backed up and shared with your other devices again
+- Pairing a child's phone: My Signet says so if the new phone may not have been told it is paired, never shows a code it couldn't save, and stops showing codes once the phone is paired
+- The independence ceremony now says plainly what happens to the child's phone and keys for each choice
 - When another app on your phone asks My Signet who you are while your Heartwood is still connecting, the screen now says so and shows your personas as soon as they're ready. If the Heartwood can't be reached, it says that and offers Retry. Before, there were no personas to pick and "Allow" was greyed out with no reason
 - On a child's phone paired to your phone (not to a Heartwood), another app asking My Signet to sign in is now told why it can't. Before, the approval screen stayed up with "Allow" greyed out
 

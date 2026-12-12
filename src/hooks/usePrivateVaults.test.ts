@@ -483,3 +483,15 @@ it('a resync bump re-reads a verified dataset whose content did not change, so a
   expect(sync).toHaveBeenCalledTimes(2);
   unmount();
 });
+
+it('an unreadable older credential backup holds the first credential copy and nothing else', async () => {
+  vi.useFakeTimers();
+  sync.mockResolvedValue({ state: 'verified', canonical: true });
+  const credentialJob = { ...job, adapter: { ...job.adapter, dataset: 'credentials' as const } };
+  const { unmount } = renderHook(() => usePrivateVaults({ ...opts(), migrationReady: true, holdCredentials: true,
+    jobs: async () => [job, credentialJob] }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(sync.mock.calls.map(([args]) => [args.adapter.dataset, args.allowInitialPublish]))
+    .toEqual([['profiles', true], ['credentials', false]]);
+  unmount();
+});

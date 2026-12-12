@@ -155,7 +155,7 @@ export function CompanionApps({ atCap, bunkerMode, onRevoke, onBack }: Props) {
                       className="btn btn-ghost"
                       onClick={() => { void handleRevoke(g); }}
                       disabled={isBusy}
-                      style={{ color: '#fff', background: 'var(--danger)', fontSize: '0.8rem', padding: '6px 12px' }}
+                      style={{ color: '#fff', background: 'var(--danger-fill)', fontSize: '0.8rem', padding: '6px 12px' }}
                     >
                       {isBusy ? 'Revoking…' : 'Confirm'}
                     </button>

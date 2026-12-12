@@ -261,7 +261,7 @@ export function Personas({
         } else if (result.collision === 'persona') {
           setImportError(`This Nostr account is already your default Persona — edit it via Settings → Personas → ${slotName}.`);
         } else if (result.collision === 'professional-persona') {
-          setImportError(`This Nostr account is already your Professional Persona — edit it via Settings → Professional.`);
+          setImportError(`This Nostr account is already your Professional Persona.`);
         } else if (result.collision === 'extra-imported') {
           setImportError(`This Nostr account is already imported as ${slotName}. Edit it via Settings → Personas.`);
         } else {

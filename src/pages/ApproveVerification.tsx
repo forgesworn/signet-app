@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { VerifyRequest } from '../lib/presentation';
 import type { StoredCredential } from '../types';
+import { shortNpub } from '../lib/signet';
 import { verifyProChain } from '../lib/professional/verify-chain';
 import type { VerifyChainResult } from '../lib/professional/verify-chain';
 
 interface Props {
   request: VerifyRequest;
   credential: StoredCredential | null;
-  onApprove: () => void;
+  /** The key the answer is for. */
+  publicKey?: string;
+  /** Rejects with a sentence to show when the answer could not be delivered. */
+  onApprove: () => void | Promise<void>;
   onDeny: () => void;
   onNavigateGetVerified?: () => void;
 }
@@ -40,8 +44,17 @@ function extractTierLabel(credential: StoredCredential | null): string | null {
   }
 }
 
-export function ApproveVerification({ request, credential, onApprove, onDeny, onNavigateGetVerified }: Props) {
+export function ApproveVerification({ request, credential, publicKey, onApprove, onDeny, onNavigateGetVerified }: Props) {
   const [approving, setApproving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+
+  async function approve() {
+    if (approving) return;
+    setApproving(true);
+    setFailed(null);
+    try { await onApprove(); }
+    catch (e) { setFailed(e instanceof Error ? e.message : "The answer couldn't be sent. Try again."); setApproving(false); }
+  }
   const [proChain, setProChain] = useState<VerifyChainResult | null>(null);
 
   useEffect(() => {
@@ -78,6 +91,9 @@ export function ApproveVerification({ request, credential, onApprove, onDeny, on
     : 'unknown';
   const originDisplay = request.origin ? safeOrigin(request.origin) : 'A website';
 
+  // Asked over a relay: the site is on another device, and it names itself.
+  const fromAnotherDevice = !!(request.relayUrl && request.sessionPubkey);
+
   if (!credential) {
     return (
       <div className="fade-in" role="main">
@@ -96,7 +112,9 @@ export function ApproveVerification({ request, credential, onApprove, onDeny, on
             }}
           >
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: 0 }}>
-              You need to get verified first before you can prove your age to websites.
+              {onNavigateGetVerified
+                ? 'You need to get verified first before you can prove your age to websites.'
+                : "My Signet can't prove your age to websites yet. Nothing has been shared with this site."}
             </p>
           </div>
 
@@ -122,7 +140,7 @@ export function ApproveVerification({ request, credential, onApprove, onDeny, on
       <div className="section">
         <h2 style={{ marginBottom: 8 }}>Age Verification Request</h2>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: 20 }}>
-          A website wants to verify you are {safeAgeRange}.
+          {originDisplay} wants to verify you are {safeAgeRange}.
         </p>
         {tierLabel && (
           <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: -12, marginBottom: 20 }}>
@@ -181,6 +199,7 @@ export function ApproveVerification({ request, credential, onApprove, onDeny, on
           {[
             { label: `Your age range (${safeAgeRange})`, shared: true },
             { label: 'Your verification tier', shared: true },
+            ...(publicKey ? [{ label: `Your public key (${shortNpub(publicKey)})`, shared: true }] : []),
             { label: 'Your name', shared: false },
             { label: 'Your date of birth', shared: false },
             { label: 'Your document details', shared: false },
@@ -221,12 +240,23 @@ export function ApproveVerification({ request, credential, onApprove, onDeny, on
         </div>
       </div>
 
+      {fromAnotherDevice && (
+        <p role="note" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '10px 0 0' }}>
+          My Signet can&apos;t confirm this request came from {originDisplay}. Approve only if you started it yourself.
+        </p>
+      )}
+      {failed && (
+        <div role="alert" className="card section" style={{ background: 'var(--danger-light)', borderColor: 'var(--danger)' }}>
+          <p style={{ fontSize: '0.85rem', color: 'var(--danger)', marginBottom: 0 }}>{failed}</p>
+        </div>
+      )}
+
       <div className="section" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <button className="btn btn-primary" disabled={approving} onClick={() => { if (approving) return; setApproving(true); onApprove(); }}>
-          Approve
+        <button className="btn btn-primary" disabled={approving} onClick={() => { void approve(); }}>
+          {approving && fromAnotherDevice ? 'Sending…' : failed ? 'Try again' : 'Approve'}
         </button>
-        <button className="btn btn-ghost" onClick={onDeny}>
-          Deny
+        <button className="btn btn-ghost" onClick={onDeny} disabled={approving && fromAnotherDevice}>
+          {failed ? 'Close' : 'Deny'}
         </button>
       </div>
     </div>

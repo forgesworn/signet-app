@@ -261,7 +261,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
             >
               <div>
                 <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>Advanced</div>
-                <div style={{ fontSize: '0.8rem', fontWeight: 400, opacity: 0.8 }}>Bridge, roster, relay, remote signer{offersHandshakeCalibration && ', Handshake calibration'}</div>
+                <div style={{ fontSize: '0.8rem', fontWeight: 400, opacity: 0.8 }}>Bridge, relay, remote signer{offersHandshakeCalibration && ', Handshake calibration'}</div>
               </div>
               <span style={{ fontSize: '0.85rem', opacity: 0.5 }}>&rsaquo;</span>
             </button>

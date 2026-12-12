@@ -711,14 +711,70 @@ describe('useNip55Server', () => {
       expect(verifyEvent(JSON.parse(answer.event!))).toBe(true);
     });
 
-    it('a content-provider request never waits: an ask is rejected at once', async () => {
+    it('a content-provider request never waits: one that needs the guardian is sent back as an intent', async () => {
       const gate = vi.fn(async () => ({ ok: false as const, error: 'asked' as const }));
       renderHook(() => useNip55Server({ enabled: true, routes: [route], locked: false, activePubkey: pubkey, gate }));
       await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
       await act(async () => { listeners.nip55Request[0](request({ viaProvider: true })); });
       await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
       expect(gate).toHaveBeenCalledWith(expect.objectContaining({ wait: false }));
+      expect(respond.mock.calls[0][0].status).toBe('deferred');
+    });
+
+    it('a content-provider request the gate refuses is still refused', async () => {
+      const gate = vi.fn(async () => ({ ok: false as const, error: 'denied' as const }));
+      renderHook(() => useNip55Server({ enabled: true, routes: [route], locked: false, activePubkey: pubkey, gate }));
+      await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+      await act(async () => { listeners.nip55Request[0](request({ viaProvider: true })); });
       expect(respond.mock.calls[0][0].status).toBe('rejected');
+    });
+
+    /** A gate that asks the guardian and settles as withdrawn when told to stop. */
+    const askingGate = () => {
+      let allow!: () => void;
+      const gate = vi.fn((req: { template?: unknown; abort?: AbortSignal; onGuardianAsk?: () => void }) => new Promise<never>((resolve) => {
+        req.onGuardianAsk?.();
+        req.abort?.addEventListener('abort', () => resolve({ ok: false, error: 'withdrawn' } as never));
+        allow = () => resolve({ ok: true, requestCreatedAt: 1_900_000_000, template: { ...(req.template as object), pubkey } } as never);
+      }));
+      return { gate, allow: () => allow() };
+    };
+
+    it('says which app is waiting for the guardian, until the answer', async () => {
+      const { gate, allow } = askingGate();
+      const { result } = renderHook(() => useNip55Server({ enabled: true, routes: [route], locked: false, activePubkey: pubkey, gate }));
+      await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+      const raw = request({ callerLabel: 'Kithmoot' });
+      await act(async () => { listeners.nip55Request[0](raw); });
+      expect(result.current.guardianWait).toEqual({ id: raw.id, app: 'Kithmoot' });
+      await act(async () => { allow(); });
+      await waitFor(() => expect(respond).toHaveBeenCalledTimes(1));
+      expect(respond.mock.calls[0][0].status).toBe('ok');
+      expect(result.current.guardianWait).toBeNull();
+    });
+
+    it('an app that gives up while the guardian decides is never signed for', async () => {
+      const { gate, allow } = askingGate();
+      const signEvent = vi.spyOn(route.backend, 'signEvent');
+      const { result } = renderHook(() => useNip55Server({ enabled: true, routes: [route], locked: false, activePubkey: pubkey, gate }));
+      await waitFor(() => expect(listeners.nip55Withdrawn?.length).toBe(1));
+      const raw = request();
+      await act(async () => { listeners.nip55Request[0](raw); });
+      await act(async () => { listeners.nip55Withdrawn[0]({ id: raw.id }); allow(); });
+      expect(result.current.guardianWait).toBeNull();
+      expect(respond).not.toHaveBeenCalled();
+      expect(signEvent).not.toHaveBeenCalled();
+      signEvent.mockRestore();
+    });
+
+    it('cancelling the wait tells the app no', async () => {
+      const { gate } = askingGate();
+      const { result } = renderHook(() => useNip55Server({ enabled: true, routes: [route], locked: false, activePubkey: pubkey, gate }));
+      await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+      const raw = request();
+      await act(async () => { listeners.nip55Request[0](raw); });
+      await act(async () => { result.current.cancelGuardianWait(raw.id); });
+      expect(respond).toHaveBeenCalledExactlyOnceWith({ id: raw.id, status: 'rejected' });
     });
 
     it('D7: only the gate function it is given is called — a full gate\'s pass-forward entry never is', async () => {

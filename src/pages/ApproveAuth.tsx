@@ -8,7 +8,7 @@ import { authRequestKey } from '../lib/auth-request-settlement';
 import { friendlyApprovalError, friendlySignerMessage } from '../lib/signer-error-copy';
 import { HEARTWOOD_HOLD_TO_FINISH } from '../lib/local-key-only-copy';
 import { SharePreview } from '../components/SharePreview';
-import { resolveSelectedDisplayName, resolveSelectedToken, resolveSelectedPubkey, resolveSelectedPublicProfile, buildGuardianKeypairOptions, buildDependantKeypairOptions } from '../lib/auth-selection';
+import { resolveSelectedDisplayName, resolveSelectedToken, resolveSelectedPubkey, resolveSelectedPublicProfile, selectionSharesPicture, buildGuardianKeypairOptions, buildDependantKeypairOptions } from '../lib/auth-selection';
 import { isNaturalPersonActive } from '../lib/identity-display';
 import { computeAge } from '../lib/date-utils';
 import { resolvePolicy, classifyEmptyState, shouldOverrideIncomingDefault } from '../lib/keypair-policy';
@@ -21,7 +21,7 @@ import { HeartwoodWaitHint } from '../components/HeartwoodWaitHint';
 import { SignInOnlinePlay } from '../components/SignInOnlinePlay';
 import type { SignInAppPermission } from '../lib/sign-in-app-permission';
 import { handoffWarning } from '../lib/heartwood-handoff';
-import { SIGN_IN_LINK_NEEDS_UPDATE_COPY, signInLinkUnverifiedOriginCopy, signInRequestCanCarryLink, signInRequestIsRelay, type SignInRequestShape } from '../lib/heartwood-signin-link';
+import { SIGN_IN_LINK_NEEDS_UPDATE_COPY, signInLinkUnverifiedOriginCopy, signInPairsWithBunker, signInPairsWithBunkerCopy, signInRequestCanCarryLink, signInRequestIsRelay, type SignInRequestShape } from '../lib/heartwood-signin-link';
 
 /**
  * Resolve the display name for SharePreview. Returns `'(anonymous)'` when a
@@ -430,6 +430,10 @@ export function ApproveAuth({
   // The in-page Bunker only answers for a relay request: the redirect path never uses it.
   const throughMySignet = bunkerServerOn && relayRequest;
   const signOnHeartwood = heartwoodOffered && effectiveSignChoice === 'heartwood';
+  const pairsWithBunker = !!selection && signInPairsWithBunker({
+    bunkerOn: !!bunkerServerOn, request: requestShape, dependant: selection.source === 'dependant',
+    childDirect, combinedPermission: !!appPermission, straightToHeartwood: signOnHeartwood,
+  });
 
   const isGuardianSelected = (keypairType: string) =>
     selection?.source === 'guardian' && selection.keypairType === keypairType;
@@ -918,6 +922,7 @@ export function ApproveAuth({
           ageRange={ageRange}
           shareHandle={shareHandle}
           onShareHandleChange={setShareHandle}
+          sharesPicture={selectionSharesPicture(selection, identity, dependants)}
         />
         {(() => {
           const pp = resolveSelectedPublicProfile(selection, identity, dependants);
@@ -941,6 +946,12 @@ export function ApproveAuth({
             </div>
           );
         })()}
+        {pairsWithBunker && (
+          <p role="note" data-testid="sign-in-pairs-with-bunker" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '10px 0 0' }}>{signInPairsWithBunkerCopy(originDisplay)}</p>
+        )}
+        {relayRequest && (
+          <p role="note" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: '10px 0 0' }}>{signInLinkUnverifiedOriginCopy(originDisplay)}</p>
+        )}
       </div>
 
       {(heartwoodOffered || heartwoodShownDisabled) && (
@@ -964,11 +975,6 @@ export function ApproveAuth({
               {heartwoodOffered && (
                 <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                   {originDisplay} signs with your Heartwood directly, and My Signet can be closed. The first time it signs, your Heartwood asks you to hold its button down once.
-                </span>
-              )}
-              {heartwoodOffered && relayRequest && (
-                <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: 4 }}>
-                  {signInLinkUnverifiedOriginCopy(originDisplay)}
                 </span>
               )}
               {heartwoodOffered && shownChoice === 'heartwood' && (

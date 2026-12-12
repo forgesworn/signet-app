@@ -55,13 +55,15 @@ function fakeTransport(publishOk = true) {
   return { t, published, subs };
 }
 
+const RETRY = [1, 1];
+
 function setup(opts: { rules?: ChildRulesPayload | null; unpaired?: boolean; publishOk?: boolean; askTimeoutMs?: number; beforeStamp?: (p: string) => Promise<boolean> } = {}) {
   const tr = fakeTransport(opts.publishOk);
   const clock = { t: NOW };
   const activity: ChildActivityEntry[] = [];
   const hook = renderHook((p: { unpaired: boolean; rules: ChildRulesPayload | null }) => useChildGate({
     record: record(), rules: p.rules, relays: ['wss://rail.example'], unpaired: p.unpaired,
-    onActivity: (e) => activity.push(e), transport: tr.t, now: () => clock.t, askTimeoutMs: opts.askTimeoutMs,
+    onActivity: (e) => activity.push(e), transport: tr.t, now: () => clock.t, askTimeoutMs: opts.askTimeoutMs, publishRetryMs: RETRY,
     beforeStamp: opts.beforeStamp,
   }), { initialProps: { unpaired: opts.unpaired ?? false, rules: opts.rules === undefined ? rules() : opts.rules } });
   return { ...tr, activity, hook, clock };
@@ -232,6 +234,21 @@ describe('useChildGate', () => {
     await waitFor(() => expect(s.hook.result.current.askHistory).toEqual([expect.objectContaining({ id: ask.id, state: 'denied' })]));
   });
 
+  it('an ask no relay took at first is sent again and can still be answered', async () => {
+    const s = setup();
+    const send = s.t.publish;
+    let tries = 0;
+    s.t.publish = async (ev, relays) => { if (++tries === 1) throw new Error('socket closed'); return send(ev, relays); };
+    let p!: ReturnType<typeof s.hook.result.current.authorise>;
+    act(() => { p = s.hook.result.current.authorise({ persona: PERSONA, appId: APP, appLabel: 'Chat', method: 'sign_event', template: note() }); });
+    await waitFor(() => expect(s.published).toHaveLength(1));
+    expect(tries).toBe(2);
+    const ask = await openLastAsk(s.published);
+    await sendVerdict(s.subs, ask.id, 'once');
+    expect((await p).ok).toBe(true);
+    expect(s.activity.map(a => a.outcome)).not.toContain('denied');
+  });
+
   it('a deny verdict is denied', async () => {
     const s = setup();
     let p!: ReturnType<typeof s.hook.result.current.authorise>;
@@ -320,14 +337,18 @@ describe('useChildGate', () => {
     expect(ask.template).toBeUndefined();
   });
 
-  it('wait:false raises the ask and returns at once (NIP-55 content provider)', async () => {
+  it('wait:false sends nothing and says it would have to ask; the same request by intent raises one ask', async () => {
     const s = setup();
     let out: Awaited<ReturnType<typeof s.hook.result.current.authorise>> | undefined;
     await act(async () => {
       out = await s.hook.result.current.authorise({ persona: PERSONA, appId: 'nip55:com.game', appLabel: 'Game', method: 'sign_event', template: note(), wait: false });
     });
     expect(out).toEqual({ ok: false, error: 'asked' });
-    expect(s.published).toHaveLength(1);
+    expect(s.published).toHaveLength(0);
+    expect(s.hook.result.current.askHistory).toHaveLength(0);
+    act(() => { void s.hook.result.current.authorise({ persona: PERSONA, appId: 'nip55:com.game', appLabel: 'Game', method: 'sign_event', template: note(), wait: true }); });
+    await waitFor(() => expect(s.published).toHaveLength(1));
+    expect(s.hook.result.current.askHistory).toHaveLength(1);
   });
 
   it('the caller-side rate limit denies the 11th request in a minute', async () => {

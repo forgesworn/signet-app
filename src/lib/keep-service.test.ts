@@ -32,7 +32,7 @@ vi.mock('./relay-service', () => ({
 import { LocalSigningBackend } from './signing-backend';
 import {
   KEEP_REPLY_LIMIT, applyAckEvents, catchUp, hasSavedKeeps, loadKeepLookups, rememberKeepLookup, claimKeep, createInvite, forgetKeep, keepShareLink, loadStoredKeeps, refreshAcks,
-  resendClaim, revokeInvite, updateStoredKeeps, watchAcks, PersonaNotAvailableError, type KeepDeps,
+  resendClaim, revokeInvite, updateStoredKeeps, watchAcks, KeepSessionEndedError, PersonaNotAvailableError, type KeepDeps,
 } from './keep-service';
 import { parseKeepPairLink } from './keep-link';
 import { KeepsUnreadableError } from './keep-store';
@@ -354,6 +354,29 @@ describe('sending again what the Keep has not answered', () => {
     expect(rumor.tags).toContainEqual(['grant', G1]);
     expect(rumor.tags).toContainEqual(['secret', G1.repeat(2)]);
     expect(published[0].relays).toEqual(['wss://a.example', 'wss://b.example']);
+  });
+
+  it('a lock while the replies are being read ends it: nothing is sent, and it is still due', async () => {
+    row = pairedWith([inv(G1)]);
+    t = NOW + 601;
+    let unlocked = true;
+    fetchMock.mockImplementation(async () => { unlocked = false; return none; });
+    await expect(catchUp({ ...at(), isCurrent: () => unlocked })).rejects.toThrow(KeepSessionEndedError);
+    expect(published).toHaveLength(0);
+    expect((await loadStoredKeeps('key'))[0].invites[0].sentAt).toBe(NOW);
+    // The next unlock sends it straight away.
+    fetchMock.mockResolvedValue(none);
+    await catchUp({ ...at(), isCurrent: () => true });
+    expect(published).toHaveLength(1);
+  });
+
+  it('a lock between two sends stops the second', async () => {
+    row = pairedWith([inv(G1), inv(G2)]);
+    t = NOW + 601;
+    let unlocked = true;
+    await catchUp({ ...at(), isCurrent: () => unlocked,
+      publish: async (wrap, relays) => { published.push({ wrap, relays }); unlocked = false; return relays.map(() => true); } });
+    expect(published).toHaveLength(1);
   });
 
   it('sends it once per ten minutes, however many times the page opens', async () => {

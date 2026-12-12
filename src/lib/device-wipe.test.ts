@@ -98,6 +98,19 @@ describe('phoneOnly', () => {
     expect(inv.phoneOnly.slice(1).map((i) => i.label)).toEqual(['"Imp" (imported dependant)']);
   });
 
+  it('lists bots with a key of their own, not derived, removed or keyless ones', () => {
+    const bot = (n: string, over: Record<string, unknown>) => ({ publicKey: n.repeat(64), label: `Bot ${n}`, source: 'generated', holdsKey: true, ...over });
+    const inv = build({
+      bots: [
+        bot('1', {}), bot('2', { source: 'imported' }), bot('3', { source: 'derived', holdsKey: false }),
+        bot('4', { removedAt: 5 }), bot('5', { holdsKey: false }), bot('6', { holdsKey: undefined }),
+      ],
+    });
+    expect(inv.phoneOnly.slice(1).map((i) => i.label)).toEqual(['"Bot 1" bot (separate key)', '"Bot 2" bot (separate key)', '"Bot 6" bot (separate key)']);
+    // They are on this phone whoever signs for the rest of the Signet.
+    expect(build({ signingMode: 'bunker', bots: [bot('1', {})] }).phoneOnly).toHaveLength(1);
+  });
+
   it('sanitises and truncates names', () => {
     const long = 'x'.repeat(100);
     const inv = build({

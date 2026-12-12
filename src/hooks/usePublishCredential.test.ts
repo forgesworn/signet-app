@@ -43,6 +43,13 @@ class MockWebSocket {
     }
   }
 
+  /** Open the connection, then answer (or, with no arguments, stay silent). */
+  triggerAnswer(accepted?: boolean, message = '') {
+    this.onopen?.(new Event('open'));
+    if (accepted === undefined) return;
+    this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(['OK', EVENT_ID, accepted, message]) }));
+  }
+
   /** Call from tests to simulate a connection error */
   triggerError() {
     if (this.onerror) this.onerror(new Event('error'));
@@ -287,5 +294,45 @@ describe('usePublishCredential — publishing flag', () => {
     });
 
     expect(result.current.publishing).toBe(false);
+  });
+});
+
+describe('usePublishCredential — what the relay answered', () => {
+  async function answer(accepted: boolean | undefined, message?: string) {
+    const { result } = renderHook(() => usePublishCredential('wss://relay.example.com'));
+    let publishPromise: Promise<boolean | undefined>;
+    act(() => { publishPromise = result.current.publish(VALID_EVENT_JSON); });
+    let returnValue: boolean | undefined;
+    await act(async () => {
+      lastMockWs?.triggerAnswer(accepted, message);
+      if (accepted === undefined) await vi.advanceTimersByTimeAsync(5000);
+      returnValue = await publishPromise;
+    });
+    return { returnValue, result };
+  }
+
+  it('a refusal is not published, and its reason is shown', async () => {
+    const { returnValue, result } = await answer(false, 'blocked: kind not allowed');
+    expect(returnValue).toBe(false);
+    expect(result.current.published).toBe(false);
+    expect(result.current.error).toContain('blocked: kind not allowed');
+  });
+
+  it('an event the relay already holds counts as published', async () => {
+    const { returnValue, result } = await answer(false, 'duplicate: already have this event');
+    expect(returnValue).toBe(true);
+    expect(result.current.published).toBe(true);
+  });
+
+  it('silence is not published', async () => {
+    vi.useFakeTimers();
+    try {
+      const { returnValue, result } = await answer(undefined);
+      expect(returnValue).toBe(false);
+      expect(result.current.published).toBe(false);
+      expect(result.current.error).toMatch(/did not answer/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
