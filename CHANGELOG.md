@@ -3,6 +3,10 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## Unreleased
+
+- On a child's phone paired to your phone (not to a Heartwood), another app asking My Signet to sign in is now told why it can't. Before, the approval screen stayed up with "Allow" greyed out
+
 ## 0.34.0
 
 - Protected credential backup is available as a preview in Settings → Security & Backup. Save its separate 24 words and the backup relay addresses so you can restore on another device. Once set up, Signet backs up credential changes while unlocked, even when Heartwood is offline.

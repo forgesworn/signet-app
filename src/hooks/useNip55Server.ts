@@ -42,6 +42,8 @@ export interface PendingNip55 {
   permissions: string[];
   /** Whether this app has been seen before. */
   existing: boolean;
+  /** This phone can sign for no app (`cannotSign`): the screen explains instead of asking, and `deny` closes it. */
+  unavailable: boolean;
 }
 
 interface Options {
@@ -84,6 +86,13 @@ interface Options {
    * waits, unplanned and with no PIN prompt, until it is known. Default `off`.
    */
   childMode?: ChildModeState;
+  /**
+   * This phone holds no key and reaches no signer, and never will as it is
+   * paired: a child's phone paired to the guardian's phone. A request that
+   * came by intent is then shown with the reason and refused when the person
+   * closes it. Leave it false while keys or a signer may still arrive.
+   */
+  cannotSign?: boolean;
 }
 
 interface Waiting {
@@ -102,11 +111,13 @@ function grantForRequest(grants: Nip55Grants[string] | undefined, pubkey?: strin
 /** A stable default clock: a fresh function each render would re-register the native listeners. */
 const defaultNow = () => Date.now();
 
-export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsUnlock, onServed, keyExpired, onKeyExpired, now = defaultNow, gate, childMode = 'off' }: Options) {
+export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsUnlock, onServed, keyExpired, onKeyExpired, now = defaultNow, gate, childMode = 'off', cannotSign = false }: Options) {
   const childModeRef = useRef(childMode);
   childModeRef.current = childMode;
   /** Requests that arrived before child mode was known; planned once it is. */
   const heldForChildMode = useRef<NativeNip55Request[]>([]);
+  const cannotSignRef = useRef(cannotSign);
+  cannotSignRef.current = cannotSign;
   const keyExpiredRef = useRef(keyExpired);
   keyExpiredRef.current = keyExpired;
   const onKeyExpiredRef = useRef(onKeyExpired);
@@ -257,6 +268,12 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       setQueue(q => [...q, { handle: nextHandle.current++, raw, parsed, pubkey: parsed.currentUser ?? null }]);
       return;
     }
+    // This phone can sign for no app: say why before refusing. Only an intent
+    // has a screen; a provider query was deferred above and comes back as one.
+    if (!raw.viaProvider && cannotSignRef.current && parsed && plan.kind === 'reject' && plan.reason === 'no-identity') {
+      setQueue(q => [...q, { handle: nextHandle.current++, raw, parsed, pubkey: null }]);
+      return;
+    }
     switch (plan.kind) {
       case 'reject': await respond({ id: raw.id, status: 'rejected' }, !raw.viaProvider); return;
       case 'defer': await respond({ id: raw.id, status: 'deferred' }); return;
@@ -340,7 +357,9 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
     const owned = routes.filter(r => !r.dependantId).map(r => r.pubkey.toLowerCase());
     // The keys are decrypted a render after the unlock; until they are here
     // there is nothing to judge against, and "no key" would be a false refusal.
-    if (owned.length === 0) return;
+    // A phone that can never sign (`cannotSign`) goes on: what is refused for
+    // another reason is refused now, the rest stays up with the explanation.
+    if (owned.length === 0 && !cannotSign) return;
     const settled: number[] = [];
     // A held request still waiting for the person gets its key now, once:
     // the key the app named, else the default against these routes. Fixed
@@ -350,6 +369,7 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       const grant = item.raw.callerPackage ? grantForRequest(grants[item.raw.callerPackage], item.parsed.currentUser) : undefined;
       const plan = planFor(item.parsed, item.raw.viaProvider, grant, owned, activePubkey);
       if (plan.kind === 'forward') { settled.push(item.handle); void execute(item.raw, item.parsed, plan.pubkey); }
+      else if (plan.kind === 'reject' && plan.reason === 'no-identity' && cannotSign) continue;
       else if (plan.kind === 'reject') { settled.push(item.handle); void respond({ id: item.raw.id, status: 'rejected' }, !item.raw.viaProvider); }
       else if (plan.kind === 'ask' && item.pubkey === null) {
         const key = plan.pubkey ?? defaultNip55Pubkey(owned, grant, activePubkey);
@@ -361,7 +381,7 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
         .filter(w => !settled.includes(w.handle))
         .map(w => (w.pubkey === null && keyed.has(w.handle) ? { ...w, pubkey: keyed.get(w.handle)! } : w)));
     }
-  }, [locked, queue, routes, grants, activePubkey, execute, respond, planFor, childMode]);
+  }, [locked, queue, routes, grants, activePubkey, execute, respond, planFor, childMode, cannotSign]);
 
   const remember = useCallback((pkg: string, grant: Nip55Grant) => {
     updateGrants(g => ({
@@ -518,8 +538,9 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       named: !!item.parsed.currentUser,
       permissions: item.parsed.permissions,
       existing: !!(pkg && nip55GrantFor(grants[pkg], item.parsed.currentUser)),
+      unavailable: cannotSign && !routes.some(r => !r.dependantId),
     };
-  }, [queue, locked, grants, activePubkey, routes, childMode]);
+  }, [queue, locked, grants, activePubkey, routes, childMode, cannotSign]);
 
   return { pending, waiting: queue.length, grants, approveOnce, approveAlways, deny, denyAlways, forget, refuseHeld, setAllowAlways };
 }

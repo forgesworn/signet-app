@@ -4621,6 +4621,8 @@ function AppContent() {
     onServed: () => { phoneAppsUntilRef.current = Date.now() + PHONE_APPS_WINDOW_MS; },
     keyExpired: phoneAppsKeyExpiredNow,
     onKeyExpired: lockExpiredPhoneAppsKey,
+    // Waits for the pairing record: until it is read, a Heartwood-paired child can look like this one.
+    cannotSign: isPairedChild && !childDirect && !!identity && pairedChildLoadedFor === identity.id,
     childMode: nip55ChildMode,
   });
   refuseHeldNip55Ref.current = nip55.refuseHeld;
