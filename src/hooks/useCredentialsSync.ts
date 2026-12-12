@@ -10,7 +10,7 @@ import { guardedSigningBackend } from '../lib/guarded-signing-backend';
  * disclosure keeps working on receiving devices.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SignetIdentity, StoredCredential } from '../types';
 import * as db from '../lib/db';
 import type { DecryptingSigningBackend } from '../lib/signing-backend';
@@ -49,7 +49,14 @@ interface Options {
   onRemoteMerged?: () => void;
 }
 
-export function useCredentialsSync({ publishEnabled = true, readEnabled = true, identity, npBackend, relays, relayUrl, encryptionKey, credentials, onRemoteMerged }: Options): { remoteState: SyncRemoteState | null } {
+export function useCredentialsSync({ publishEnabled = true, readEnabled = true, identity, npBackend, relays, relayUrl, encryptionKey, credentials, onRemoteMerged }: Options): {
+  remoteState: SyncRemoteState | null;
+  /** Read the backup again. Never automatic for `unreadable`: on a signing
+   *  device each read can raise an approval card. */
+  retryRead: () => void;
+  /** The owner's confirmed choice to give up on an unreadable backup. */
+  replaceUnreadable: () => void;
+} {
   const effectiveRelays = resolveHookRelays(relays, relayUrl);
   const readRelaysKey = effectiveRelays.read.join('|');
   const writeRelaysKey = effectiveRelays.write.join('|');
@@ -80,6 +87,11 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
   const [hydrated, setHydrated] = useState(false);
   const [remoteState, setRemoteState] = useState<SyncRemoteState | null>(null);
   const readRetry = useSyncReadRetry(remoteState === 'unreachable');
+  const [manualRetry, setManualRetry] = useState(0);
+  const retryRead = useCallback(() => setManualRetry(n => n + 1), []);
+  // Sticks for the session: a later read that misses the relay holding the
+  // record must not turn "could not open it" into "there is nothing there".
+  const unreadableRef = useRef(false);
 
   // Fetch + merge on unlock.
   useEffect(() => {
@@ -89,6 +101,7 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
       hydratedAuthorRef.current = null;
       lastRemoteCreatedAtRef.current = 0;
       lastPublishedHashRef.current = '';
+      unreadableRef.current = false;
       setRemoteState(null);
     }
     if (!readEnabled || !identity || !npBackend || effectiveRelays.read.length === 0 || !encryptionKey) {
@@ -117,6 +130,11 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
           setRemoteState('unreachable');
           return;
         }
+        if (remote === 'unreadable' || (remote === null && unreadableRef.current)) {
+          unreadableRef.current = true;
+          setRemoteState('unreadable');
+          return;
+        }
         if (remote === null) {
           // See usePersonasSync for the full rationale: a cursor-suppressed
           // "nothing newer" answer is still 'present', not a fresh
@@ -131,6 +149,7 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
           return;
         }
 
+        unreadableRef.current = false;
         const result = await runLegacyCredentialTask(authorPubkey, encryptionKey, () => !cancelled, async () => {
           const local = await db.getAllCredentials(encryptionKey);
           const { merged, toSave } = mergeCredentialLists(local, remote.credentials);
@@ -171,7 +190,7 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
 
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readEnabled, readRetry, identity, npBackend, readRelaysKey, encryptionKey, decryptCache, onRemoteMerged]);
+  }, [readEnabled, readRetry, manualRetry, identity, npBackend, readRelaysKey, encryptionKey, decryptCache, onRemoteMerged]);
 
   // Debounced publish on mutation. Gated on `hydrated` (M7) — see above.
   useEffect(() => {
@@ -182,7 +201,8 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
     // usePersonasSync for the full rationale. `remoteState` is in this
     // effect's deps, so the moment a later fetch succeeds the publish
     // effect re-evaluates and resumes normally.
-    if (remoteState === 'unreachable') return;
+    // An unreadable backup waits too: publishing would replace it.
+    if (remoteState === 'unreachable' || remoteState === 'unreadable') return;
     if (!credentials) return;
 
     let cancelled = false;
@@ -213,5 +233,15 @@ export function useCredentialsSync({ publishEnabled = true, readEnabled = true, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [publishEnabled, credentials, identity, npBackend, writeRelaysKey, encryptionKey, hydrated, remoteState]);
 
-  return { remoteState };
+  // Only lifts the hold; the normal publish (or the private vault's first
+  // copy) then goes ahead with what this device holds.
+  const replaceUnreadable = useCallback(() => {
+    if (!unreadableRef.current) return;
+    unreadableRef.current = false;
+    lastPublishedHashRef.current = '';
+    lastRemoteCreatedAtRef.current = 0;
+    setRemoteState('never-seen');
+  }, []);
+
+  return { remoteState, retryRead, replaceUnreadable };
 }

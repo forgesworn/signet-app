@@ -39,6 +39,8 @@ const statement = (): UnsignedEvent => ({
 });
 const seal = (): UnsignedEvent => ({ kind: 13, created_at: 1_899_999_000, content: 'ciphertext', tags: [], pubkey: '' });
 
+const RETRY = [1, 1];
+
 function setup(opts: { rules?: ChildRulesPayload | null; beforeStamp?: (p: string) => Promise<boolean>; publishOk?: boolean } = {}) {
   const published: { ev: NostrEvent }[] = [];
   const subs: { filters: { '#d'?: string[] }[]; onEvent: (e: NostrEvent) => void; closed: boolean }[] = [];
@@ -54,7 +56,7 @@ function setup(opts: { rules?: ChildRulesPayload | null; beforeStamp?: (p: strin
   const clock = { t: NOW };
   const hook = renderHook((p: { rules: ChildRulesPayload | null }) => useChildGate({
     record: record(), rules: p.rules, relays: ['wss://rail.example'], unpaired: false,
-    onActivity: (e) => activity.push(e), transport: t, now: () => clock.t, beforeStamp: opts.beforeStamp,
+    onActivity: (e) => activity.push(e), transport: t, now: () => clock.t, beforeStamp: opts.beforeStamp, publishRetryMs: RETRY,
   }), { initialProps: { rules: opts.rules === undefined ? rules() : opts.rules } });
   return { hook, published, subs, activity, clock };
 }
@@ -248,23 +250,21 @@ describe('useChildGate — only the guardian\'s own No is "denied" (I1)', () => 
     expect(await p).toEqual({ ok: false, error: 'expired' });
   });
 
-  it('an ask that could not be published is unsent, not denied', async () => {
+  it('an ask that could not be published is tried again, then unsent, not denied', async () => {
     const s = setup({ publishOk: false });
     let out: unknown;
     await act(async () => { out = await ask(s); });
-    expect(s.published).toHaveLength(1);
+    expect(s.published).toHaveLength(3);
+    expect(new Set(s.published.map(p => p.ev.id)).size).toBe(1);
+    expect(s.hook.result.current.askHistory[0].state).toBe('unsent');
     expect(out).toEqual({ ok: false, error: 'unsent' });
   });
 
   it('the rate limit is rate-limited, not denied', async () => {
     const s = setup({ rules: rules({ disconnectedApps: [] }) });
-    const outs: unknown[] = [];
-    await act(async () => {
-      for (let i = 0; i < 11; i++) {
-        outs.push(await s.hook.result.current.authorise({ persona: PERSONA, appId: 'mysignet', appLabel: 'My Signet', method: 'nip44_decrypt', peer: SESSION, wait: false }));
-      }
-    });
-    expect(outs[10]).toEqual({ ok: false, error: 'rate-limited' });
+    const request = () => s.hook.result.current.authorise({ persona: PERSONA, appId: 'mysignet', appLabel: 'My Signet', method: 'nip44_decrypt', peer: SESSION });
+    for (let i = 0; i < 10; i++) act(() => { void request(); });
+    expect(await request()).toEqual({ ok: false, error: 'rate-limited' });
   });
 
   it('a matching "Always deny" rule is still denied at once', async () => {

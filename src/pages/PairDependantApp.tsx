@@ -68,6 +68,9 @@ function formatPairing(p: TrustedAppPairing): { line1: string; line2: string } {
   return { line1: p.label || 'App', line2 };
 }
 
+/** A code the Bunker never stored would only be refused, so it is never shown. */
+const CODE_NOT_SAVED = "The pairing code couldn't be saved, so it wouldn't have worked. Try again.";
+
 export function PairDependantApp({
   dependant,
   relayUrl,
@@ -82,6 +85,7 @@ export function PairDependantApp({
   onBack,
 }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: 'preparing' });
+  const [attempt, setAttempt] = useState(0);
   const [pairings, setPairings] = useState<TrustedAppPairing[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(Math.floor(PAIRING_SECRET_TTL_MS / 1000));
   const [revokingPubkey, setRevokingPubkey] = useState<string | null>(null);
@@ -136,7 +140,7 @@ export function PairDependantApp({
           return;
         }
         const secret = generatePairingSecret();
-        await setSecretRef.current(dependant.id, secret).catch(() => { /* tolerated */ });
+        await setSecretRef.current(dependant.id, secret).catch(() => { throw new Error(CODE_NOT_SAVED); });
         if (cancelled) return;
         setStage({ kind: 'ready', endpoint, secret, secretIssuedAt: Date.now(), sessionStartCount: list.length });
       } catch (err) {
@@ -145,7 +149,7 @@ export function PairDependantApp({
       }
     })();
     return () => { cancelled = true; };
-  }, [dependant.id, reloadPairings, bunkerServerEnabled]);
+  }, [dependant.id, reloadPairings, bunkerServerEnabled, attempt]);
 
   // Countdown ticker — auto-rotate secret on expiry. Also poll the pairings
   // list lightly so a successful bind appears in the list without manual
@@ -165,8 +169,9 @@ export function PairDependantApp({
     const stageIssuedAt = stage.secretIssuedAt;
     const sessionStartCount = stage.sessionStartCount;
     let pollCounter = 0;
+    let rotating = false;
     const tick = async () => {
-      if (cancelled) return;
+      if (cancelled || rotating) return;
       pollCounter += 1;
       // Poll for a successful bind every 2s. Cheap (single IDB read).
       if (pollCounter % 2 === 0) {
@@ -186,9 +191,14 @@ export function PairDependantApp({
       const remainingMs = PAIRING_SECRET_TTL_MS - elapsed;
       if (remainingMs <= 0) {
         const secret = generatePairingSecret();
+        // The save may wait on a PIN prompt: no second rotation behind it.
+        rotating = true;
         try {
           await setSecretRef.current(dependant.id, secret);
-        } catch { /* tolerated */ }
+        } catch {
+          if (!cancelled) setStage({ kind: 'error', message: CODE_NOT_SAVED });
+          return;
+        }
         if (cancelled) return;
         setStage({ kind: 'ready', endpoint: stageEndpoint, secret, secretIssuedAt: Date.now(), sessionStartCount });
         setRemainingSeconds(Math.floor(PAIRING_SECRET_TTL_MS / 1000));
@@ -218,7 +228,10 @@ export function PairDependantApp({
     const secret = generatePairingSecret();
     try {
       await setSecretRef.current(dependant.id, secret);
-    } catch { /* tolerated */ }
+    } catch {
+      setStage({ kind: 'error', message: CODE_NOT_SAVED });
+      return;
+    }
     setStage({
       kind: 'ready',
       endpoint: stage.endpoint,
@@ -238,7 +251,7 @@ export function PairDependantApp({
       // back to ready so the user can pair again immediately.
       if (stage.kind === 'capped' && list.length < TRUSTED_APP_PAIRING_CAP) {
         const secret = generatePairingSecret();
-        await setSecretRef.current(dependant.id, secret).catch(() => { /* tolerated */ });
+        await setSecretRef.current(dependant.id, secret).catch(() => { throw new Error(CODE_NOT_SAVED); });
         setStage({ kind: 'ready', endpoint: stage.endpoint, secret, secretIssuedAt: Date.now(), sessionStartCount: list.length });
         setRemainingSeconds(Math.floor(PAIRING_SECRET_TTL_MS / 1000));
       }
@@ -279,8 +292,9 @@ export function PairDependantApp({
   if (stage.kind === 'error') {
     return (
       <div className="fade-in" style={{ padding: 24 }}>
-        <p style={{ color: 'var(--danger)' }}>{stage.message}</p>
-        <button className="btn" onClick={onBack} style={{ marginTop: 16 }}>Back</button>
+        <p role="alert" style={{ color: 'var(--danger)' }}>{stage.message}</p>
+        <button className="btn btn-primary" onClick={() => { setStage({ kind: 'preparing' }); setAttempt(n => n + 1); }} style={{ marginTop: 16, width: '100%' }}>Try again</button>
+        <button className="btn" onClick={onBack} style={{ marginTop: 8, width: '100%' }}>Back</button>
       </div>
     );
   }

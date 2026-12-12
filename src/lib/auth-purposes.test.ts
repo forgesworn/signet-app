@@ -361,7 +361,7 @@ describe('Contextual action prompts', () => {
   it('split-recovery-words asks for a fresh unlock before showing the shares', () => {
     const resolved = resolvePurpose({ purpose: 'split-recovery-words' });
     expect(resolved.title).toBe('Split your backup');
-    expect(resolved.description).toContain('Any two of them restore your whole Signet');
+    expect(resolved.description).toContain('can’t restore from shares yet');
     expect(resolved.tier).toBe(2);
   });
 

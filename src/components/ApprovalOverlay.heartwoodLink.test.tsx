@@ -117,3 +117,27 @@ describe('ApprovalOverlay — Heartwood press hint', () => {
     expect(screen.queryByText(SIGNER_WAITING_COPY)).toBeNull();
   });
 });
+
+describe('ApprovalOverlay — what approving gives the site', () => {
+  const relay = { ...request, relay: 'wss://relay.example', sessionPubkey: 'd'.repeat(64) } as AuthRequest;
+
+  it('a relay/QR request says its origin is unproven, and what an on Bunker adds', () => {
+    renderOverlay({ request: relay, bunkerServerOn: true });
+    expect(screen.getByText(/can't confirm this request came from kithmoot.com/)).toBeTruthy();
+    expect(screen.getByTestId('overlay-pairs-with-bunker').textContent).toMatch(/without asking you each time/);
+    cleanup();
+    renderOverlay({ request: relay, bunkerServerOn: true, combinedPermission: true });
+    expect(screen.queryByTestId('overlay-pairs-with-bunker')).toBeNull();
+    cleanup();
+    renderOverlay({ bunkerServerOn: true });
+    expect(screen.queryByText(/can't confirm this request/)).toBeNull();
+    expect(screen.queryByTestId('overlay-pairs-with-bunker')).toBeNull();
+  });
+
+  it('lists the picture, and leads to the screen where sharing can be changed', () => {
+    const { onOpenFullPicker } = renderOverlay({ activeIdentity: { ...active, avatarHash: 'h', avatarBlossomUrl: 'https://b.example', avatarKey: 'k' } });
+    expect(screen.getByText('Your picture')).toBeTruthy();
+    fireEvent.click(screen.getByText('Change what I share'));
+    expect(onOpenFullPicker).toHaveBeenCalledTimes(1);
+  });
+});

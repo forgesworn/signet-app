@@ -3,7 +3,8 @@ import type { ResolvedIdentity } from '../lib/carousel-utils';
 import type { AuthRequest, LoginRequest } from '../lib/qr-router';
 import type { ConsumerHint, KeypairToken } from '../types';
 import { shortNpub } from '../lib/signet';
-import { SIGN_IN_LINK_NEEDS_UPDATE_OVERLAY_COPY } from '../lib/heartwood-signin-link';
+import { SIGN_IN_LINK_NEEDS_UPDATE_OVERLAY_COPY, signInLinkUnverifiedOriginCopy, signInPairsWithBunker, signInPairsWithBunkerCopy, signInRequestIsRelay, type SignInRequestShape } from '../lib/heartwood-signin-link';
+import { slotSharesPicture } from '../lib/auth-selection';
 import { SharePreview } from './SharePreview';
 import { PairedChildApprovalWaiting } from './PairedChildApprovalWaiting';
 import { HeartwoodWaitHint } from './HeartwoodWaitHint';
@@ -51,6 +52,10 @@ interface Props {
   heartwoodNeedsUpdate?: boolean;
   /** "Straight to my Heartwood" is pre-selected where offered. Default true. */
   heartwoodByDefault?: boolean;
+  /** The in-page Bunker is on: a relay sign-in also pairs the site with it. */
+  bunkerServerOn?: boolean;
+  /** The request also asks for an app permission: no pairing is handed over with it. */
+  combinedPermission?: boolean;
   /** Signing goes through a paired Heartwood: after a few seconds of Signing…, say to press its button. */
   heartwoodSigner?: boolean;
 }
@@ -90,6 +95,8 @@ export function ApprovalOverlay({
   heartwoodNeedsUpdate = false,
   heartwoodByDefault = true,
   heartwoodSigner = false,
+  bunkerServerOn = false,
+  combinedPermission = false,
 }: Props) {
   // Local approving flag — App.tsx owns the actual signEvent lifecycle but
   // doesn't surface a loading state down to the overlay. Tracking it here
@@ -124,6 +131,12 @@ export function ApprovalOverlay({
   const npCeilingBlocks = activeToken === 'natural-person' && requireNpConfirmation;
   // Straight to my Heartwood is pre-selected: the quick path must never mint a wide link, so go to the full screen.
   const straightByDefault = heartwoodLinkOffered && heartwoodByDefault && activeAllowed && !npCeilingBlocks;
+
+  const requestShape = request as SignInRequestShape;
+  const pairsWithBunker = signInPairsWithBunker({
+    bunkerOn: bunkerServerOn, request: requestShape, dependant: activeIdentity.isDependant,
+    childDirect, combinedPermission, straightToHeartwood: straightByDefault,
+  });
 
   const caption = consumerHint?.reason
     ?? (hintFilters
@@ -184,6 +197,8 @@ export function ApprovalOverlay({
             selectedToken={activeToken}
             ageRange={ageRange}
             shareHandle={true}
+            sharesPicture={slotSharesPicture(activeIdentity)}
+            onChangeShared={approving ? undefined : onOpenFullPicker}
             compact
           />
         </div>
@@ -208,6 +223,13 @@ export function ApprovalOverlay({
             {activeIdentity.displayName ? (<> (<strong>{activeIdentity.displayName.slice(0, 30)}</strong>)</>) : null}
             {' '}for this persona.
           </div>
+        )}
+
+        {pairsWithBunker && (
+          <p role="note" data-testid="overlay-pairs-with-bunker" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '10px 0 0' }}>{signInPairsWithBunkerCopy(siteName)}</p>
+        )}
+        {signInRequestIsRelay(requestShape) && (
+          <p role="note" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: '10px 0 0' }}>{signInLinkUnverifiedOriginCopy(siteName)}</p>
         )}
 
         {!activeAllowed && (

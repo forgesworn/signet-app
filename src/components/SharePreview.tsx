@@ -31,10 +31,13 @@ interface Props {
   shareHandle: boolean;
   /**
    * When provided, the persona-handle row renders as a checkbox. Omit for
-   * read-only mode (overlay surface — user must use Choose identity to
-   * change opt-in).
+   * read-only mode (overlay surface — `onChangeShared` leads to the choice).
    */
   onShareHandleChange?: (next: boolean) => void;
+  /** The identity has a picture, which goes to the site with the sign-in. */
+  sharesPicture?: boolean;
+  /** Read-only mode: open the screen where what is shared can be changed. */
+  onChangeShared?: () => void;
   /** Tighter spacing/font for narrow containers like the bottom-sheet overlay. */
   compact?: boolean;
 }
@@ -53,6 +56,8 @@ export function SharePreview({
   ageRange,
   shareHandle,
   onShareHandleChange,
+  sharesPicture = false,
+  onChangeShared,
   compact,
 }: Props) {
   const npubDisplay = pubkey ? shortNpub(pubkey) : null;
@@ -146,6 +151,10 @@ export function SharePreview({
         />
       )}
 
+      {sharesPicture && (
+        <Row shared label="Your picture" fontSize={rowFontSize} badgeSize={badgeSize} />
+      )}
+
       {/* Not-shared rows */}
       {!isNp && (
         <Row
@@ -165,12 +174,12 @@ export function SharePreview({
         />
       )}
 
-      {/* Read-only handle hint — overlay only. Tells the user how to change
-          their mind (since the row above is read-only). */}
-      {isPersona && !interactive && (
-        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 2 }}>
-          To sign in without sharing your handle, choose a different identity.
-        </div>
+      {/* The handle row above is read-only here; the full screen has the choice. */}
+      {isPersona && !interactive && onChangeShared && (
+        <button type="button" className="btn btn-ghost" onClick={onChangeShared}
+          style={{ width: 'auto', alignSelf: 'flex-start', padding: '4px 0', fontSize: '0.8rem' }}>
+          Change what I share
+        </button>
       )}
     </div>
   );

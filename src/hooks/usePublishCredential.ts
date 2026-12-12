@@ -16,6 +16,7 @@ export function usePublishCredential(relayUrl?: string) {
       return false;
     }
     setPublishing(true);
+    setPublished(false);
     setError(null);
     try {
       // Single source of truth for the relay-URL invariant (security audit
@@ -38,19 +39,22 @@ export function usePublishCredential(relayUrl?: string) {
         await new Promise<void>((resolve, reject) => {
           ws.onopen = () => {
             ws.send(JSON.stringify(['EVENT', parsedEvent]));
-            // Wait briefly for OK response
+            // The answer is OK, the event id, accepted or not, and a message.
             ws.onmessage = (msg) => {
               try {
                 const data: unknown = JSON.parse(msg.data as string);
                 if (Array.isArray(data) && data[0] === 'OK' && (eventId === null || data[1] === eventId)) {
-                  resolve();
+                  const message = typeof data[3] === 'string' ? data[3] : '';
+                  // "duplicate:" means the relay already holds this event.
+                  if (data[2] === true || message.startsWith('duplicate:')) resolve();
+                  else reject(new Error(message ? `The relay refused it: ${message.slice(0, 200)}` : 'The relay refused it.'));
                 }
               } catch {
                 // Malformed relay message — keep waiting for timeout
               }
             };
-            // Timeout after 5 seconds
-            setTimeout(() => resolve(), 5000);
+            // Silence is not acceptance.
+            setTimeout(() => reject(new Error('The relay did not answer. Please try again.')), 5000);
           };
           ws.onerror = () => reject(new Error('Failed to connect to relay'));
           setTimeout(() => reject(new Error('Connection timeout')), 10000);

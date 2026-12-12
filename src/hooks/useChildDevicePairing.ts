@@ -67,6 +67,9 @@ export type ChildPairingState =
   | { phase: 'expired' }
   | { phase: 'error'; message: string };
 
+/** Waits before sending the closing reply again when no relay took it. */
+const REPLY_RETRY_MS = [1_000, 3_000];
+
 /** Relay seam; tests inject a fake. */
 export interface PairingTransport {
   publish(event: NostrEvent, relays: string[]): Promise<{ ok: boolean; message: string }>;
@@ -505,13 +508,19 @@ export function useChildDevicePairing(opts: UseChildDevicePairingOpts): UseChild
       return { warning };
     });
     if (!sequence) return;
-    const { warning } = sequence;
-
+    // The child's phone cannot finish without this reply, so a send no relay
+    // took is tried again, and said if it never went. The slot stays: the next
+    // pairing replaces it.
+    let sent = false;
     try {
       const reply = await buildChildPairReplyEvent({ v: 1, code: s.code, ok: true, personas: replyPersonas(dep), stage: dep.autonomyStage },
         s.railPriv, req.clientPubkey);
-      await s.tx.publish(reply, [s.railRelay]);
-    } catch { /* the child retries its fetch; the slot is live either way */ }
+      for (let i = 0; !sent && i <= REPLY_RETRY_MS.length; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, REPLY_RETRY_MS[i - 1]));
+        try { sent = (await s.tx.publish(reply, [s.railRelay])).ok; } catch { /* tried again */ }
+      }
+    } catch { /* said below */ }
+    const warning = [sequence.warning, sent ? undefined : COPY.pairedNotConfirmedWarning].filter(Boolean).join(' ');
 
     setState(gen, { phase: 'paired', clientPubkey: req.clientPubkey, ...(warning ? { warning } : {}) });
   // eslint-disable-next-line react-hooks/exhaustive-deps

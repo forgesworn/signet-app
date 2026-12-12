@@ -346,11 +346,16 @@ export function BunkerPanel({
           </p>
         ) : !bunkerAllowed ? (
           <div>
+            {isNative && alwaysOnWanted && (
+              <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 12px' }}>
+                Always on is paused. It starts again when you turn the Bunker on.
+              </p>
+            )}
             {onSetBunkerAllowed ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                   <p style={{ fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5, margin: 0 }}>
-                    The Bunker is off. Turn it on to pair other devices and apps and serve their signing requests. Every request still asks you first.
+                    The Bunker is off. Turn it on to pair other devices and apps and serve their signing requests. It asks you first unless you have chosen to always allow an app.
                   </p>
                   <PillToggle enabled={false} onToggle={() => onSetBunkerAllowed(true)} onLabel="Turn the Bunker off" offLabel="Turn the Bunker on" />
                 </div>

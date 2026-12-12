@@ -118,6 +118,20 @@ export function stripIdentityKeys(identity: SignetIdentity, verifiedTokens: Read
 }
 
 /**
+ * What stays on this device once a generic signer takes over: nothing the
+ * recovery words can bring back, but every imported key, which they cannot.
+ */
+export function stripIdentityForSigner(identity: SignetIdentity): SignetIdentity {
+  return {
+    ...identity,
+    mnemonic: '',
+    naturalPerson: { ...identity.naturalPerson, privateKey: '' },
+    persona: { ...identity.persona, privateKey: '' },
+    extraPersonas: identity.extraPersonas?.map((ep) => (ep.imported || !isTreeDerivedExtra(ep.derivationName) ? ep : { ...ep, privateKey: '' })),
+  };
+}
+
+/**
  * Returns the stripped record for a tree-derived dependant with at least
  * one verified token; returns null when either the dependant is imported
  * (derivationPath doesn't match `dependant-N`) OR none of its tokens

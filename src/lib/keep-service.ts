@@ -47,6 +47,17 @@ export interface KeepDeps {
   /** Defaults to publishing to each relay and reporting which accepted. */
   publish?: (wrap: NostrEvent, relays: readonly string[]) => Promise<boolean[]>;
   now?: () => number;
+  /** False once the unlock this work belongs to has ended (the automatic catch-up). Absent: always current. */
+  isCurrent?: () => boolean;
+}
+
+/** The app locked part-way. What was still due stays due for the next unlock. */
+export class KeepSessionEndedError extends Error {
+  constructor() { super('Signet locked before the Keep was up to date'); }
+}
+
+function assertCurrent(deps: KeepDeps): void {
+  if (deps.isCurrent?.() === false) throw new KeepSessionEndedError();
 }
 
 export class PersonaNotAvailableError extends Error {
@@ -134,7 +145,9 @@ async function send(
 ): Promise<boolean> {
   const backend = deps.backendFor(signer);
   if (!backend) throw new PersonaNotAvailableError();
+  assertCurrent(deps);
   const wrap = await wrapForKeep(build(backend, nowOf(deps)), keep.keep, backend);
+  assertCurrent(deps);
   const results = await (deps.publish ?? publishWrappedToRelays)(wrap, keep.relays);
   return results.some(Boolean);
 }
@@ -341,6 +354,7 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
   const canSign = (p: string) => deps.backendFor(p) !== null;
   const batch: Array<{ keep: StoredKeep; signer: string; build: (b: DecryptingSigningBackend, now: number) => ReturnType<typeof claimRumor> }> = [];
   await updateStoredKeeps(deps.encryptionKey, list => {
+    assertCurrent(deps); // before anything is stamped as sent
     let next = list as StoredKeep[];
     for (const k of list) {
       let updated = k;
@@ -410,6 +424,7 @@ function reconcileContext(deps: KeepDeps): ReconcileContext {
 /** Bring every paired Keep in line with what the owner wants (see `reconcileKeep`) and save it. Sends nothing. */
 export function reconcileKeeps(deps: KeepDeps): Promise<StoredKeep[]> {
   return updateStoredKeeps(deps.encryptionKey, list => {
+    assertCurrent(deps);
     const ctx = reconcileContext(deps);
     let changed = false;
     const next = list.map(k => { const r = reconcileKeep(k, ctx); if (r !== k) changed = true; return r; });
@@ -545,7 +560,9 @@ export async function refreshAcks(deps: KeepDeps): Promise<StoredKeep[]> {
   const keeps = await loadStoredKeeps(deps.encryptionKey);
   for (const { persona, relays, since } of ackScopes(keeps, nowOf(deps))) {
     const filter = { kinds: [1059], '#p': [persona], since, limit: KEEP_REPLY_LIMIT } as unknown as NostrFilter;
+    assertCurrent(deps);
     const res = await fetchEventsWithReach([filter], { relays }).catch(() => null);
+    assertCurrent(deps);
     if (res && res.events.length > 0) await applyAckEvents(deps, res.events);
   }
   return loadStoredKeeps(deps.encryptionKey);

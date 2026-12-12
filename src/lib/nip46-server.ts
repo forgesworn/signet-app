@@ -178,6 +178,11 @@ export function parseSignEventTemplate(raw: string): UnsignedEvent | null {
   };
 }
 
+/** "a note (kind 1)", "an app state (kind 30078)". */
+export function withArticle(what: string): string {
+  return `${/^[aeiou]/i.test(what) ? 'an' : 'a'} ${what}`;
+}
+
 /** A short human-readable description of an event template for the approval modal. */
 export function describeEventTemplate(template: UnsignedEvent): string {
   const kind = template.kind;

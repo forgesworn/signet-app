@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences } from './heartwood-strip';
+import { stripIdentityForSigner, stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences } from './heartwood-strip';
 import type { SignetIdentity } from '../types/identity';
 import type { DependantIdentity } from '../types/dependants';
 
@@ -234,6 +234,16 @@ describe('stripIdentityKeys', () => {
     expect(stripped).toEqual(snapshot);
     expect(stripped.mnemonic).toBe(snapshot.mnemonic);
     expect(stripped.mnemonic).not.toBe('');
+  });
+});
+
+describe('stripIdentityForSigner', () => {
+  it('clears the words and every key they derive, and keeps imported keys', () => {
+    const identity = makeIdentity();
+    const out = stripIdentityForSigner(identity);
+    expect([out.mnemonic, out.naturalPerson.privateKey, out.persona.privateKey]).toEqual(['', '', '']);
+    expect(out.extraPersonas!.map(ep => ep.privateKey)).toEqual(['', 'p2-priv', 'p3-priv']);
+    expect(identity.extraPersonas![0].privateKey).toBe('p1-priv');
   });
 });
 

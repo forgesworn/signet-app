@@ -439,6 +439,21 @@ describe('usePreferences — bunker restore fields', () => {
     expect(result.current.preferences.stayAwakeEndsAt).toBe(1_790_000_120_000);
   });
 
+  it('turning the Bunker off keeps always-on and loses nothing written beside it', async () => {
+    const { result } = renderHook(() => usePreferences());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => { await result.current.setBunkerServerEnabled(true); });
+    await act(async () => { await result.current.setBackgroundBunkerEnabled(true); });
+    await act(async () => { await result.current.setStayAwakeEndsAt(5_000); });
+    await act(async () => {
+      await Promise.all([result.current.setStayAwakeEndsAt(null), result.current.setBunkerServerEnabled(false)]);
+    });
+    const saved = await db.getPreferences();
+    expect(saved.bunkerServerEnabled).toBe(false);
+    expect(saved.stayAwakeEndsAt).toBeUndefined();
+    expect(saved.backgroundBunkerEnabled).toBe(true);
+  });
+
   it('an explicit clear removes the stored end', async () => {
     const { result } = renderHook(() => usePreferences());
     await waitFor(() => expect(result.current.loading).toBe(false));

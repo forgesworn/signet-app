@@ -29,14 +29,16 @@ function canonicalRuleJson(r: ChildRule): string {
 
 /**
  * Deterministic winner of two versions of one rule: later `max(updatedAt,
- * tombstonedAt)`; on a tie a tombstone, else the lexicographically larger
- * canonical JSON. Returns 'local' | 'remote' | 'same'.
+ * tombstonedAt)`; on a tie a tombstone, else the side that still has its
+ * app-install binding (older versions dropped it when saving), else the
+ * lexicographically larger canonical JSON. Returns 'local' | 'remote' | 'same'.
  */
 function pick(l: ChildRule, r: ChildRule): 'local' | 'remote' | 'same' {
   const lt = effectiveTime(l), rt = effectiveTime(r);
   if (rt !== lt) return rt > lt ? 'remote' : 'local';
   const lTomb = !!l.tombstonedAt, rTomb = !!r.tombstonedAt;
   if (lTomb !== rTomb) return rTomb ? 'remote' : 'local';
+  if (!lTomb && !!l.appPermission !== !!r.appPermission) return r.appPermission ? 'remote' : 'local';
   const lj = canonicalRuleJson(l), rj = canonicalRuleJson(r);
   if (lj === rj) return 'same';
   return rj > lj ? 'remote' : 'local';

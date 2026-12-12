@@ -476,6 +476,8 @@ export function mergeDependantWithLocal(
     auditVisibility: local.auditVisibility,
     petitionOnDeny: local.petitionOnDeny,
     childDevice: local.childDevice,
+    hiddenOnPairedDeviceKeys: local.hiddenOnPairedDeviceKeys,
+    sortIndex: local.sortIndex,
     // Monotonic OR (spec §3.4). Activation propagates; absence on either side
     // never deactivates. Both sides are read through the lift-aware accessor so
     // a pre-field record on either device resolves before the OR.

@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SigningBackend } from '../lib/signing-backend';
-import { type UnsignedEvent, verifyEvent } from 'signet-protocol';
-import { publishEvent, fetchEvents } from '../lib/relay-service';
+import type { UnsignedEvent } from 'signet-protocol';
+import { publishEvent } from '../lib/relay-service';
+import { readPublishedRoster } from '../lib/published-roster';
+import { RosterLoadFailed } from '../components/RosterLoadFailed';
 import { decodeNpub, shortNpub } from '../lib/signet';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
@@ -48,6 +50,11 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
   const [published, setPublished] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  /** People are on the published list, so an emptied list is worth publishing. */
+  const [publishedHasMembers, setPublishedHasMembers] = useState(false);
+  const [confirmingEmpty, setConfirmingEmpty] = useState(false);
 
   // Add form state
   const [adding, setAdding] = useState(false);
@@ -67,38 +74,33 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
     if (publishedTimerRef.current) clearTimeout(publishedTimerRef.current);
   }, []);
 
-  // Fetch existing roster from relay (best-effort — page is usable without it)
+  // Publishing replaces the whole list, so the page only opens once the
+  // current one is known: a failed read is not an empty roster.
   useEffect(() => {
-    const load = async () => {
-      try {
-        const events = await fetchEvents([{
-          kinds: [31920],
-          authors: [backend.activePublicKeyHex],
-          '#d': ['staff-roster'],
-        }]);
-        if (events.length > 0) {
-          const latest = events.sort((a, b) => b.created_at - a.created_at)[0];
-          if (!await verifyEvent(latest)) return; // reject forged events
-          const parsed: RosterMember[] = [];
-          for (const tag of latest.tags) {
-            if (tag[0] === 'p' && tag[1] && isValidHexPubkey(tag[1])) {
-              parsed.push({
-                pubkey: tag[1].toLowerCase(),
-                role: (tag[2] ?? '').slice(0, MAX_ROLE),
-                displayName: stripControlChars((tag[3] ?? '').slice(0, MAX_DISPLAY_NAME)),
-              });
-            }
-          }
-          setMembers(parsed);
+    let cancelled = false;
+    setLoading(true);
+    setLoadFailed(false);
+    void (async () => {
+      const read = await readPublishedRoster(31920, 'staff-roster', backend.activePublicKeyHex);
+      if (cancelled) return;
+      const parsed: RosterMember[] = [];
+      for (const tag of read.status === 'found' ? read.event.tags : []) {
+        if (tag[0] === 'p' && tag[1] && isValidHexPubkey(tag[1])) {
+          parsed.push({
+            pubkey: tag[1].toLowerCase(),
+            role: (tag[2] ?? '').slice(0, MAX_ROLE),
+            displayName: stripControlChars((tag[3] ?? '').slice(0, MAX_DISPLAY_NAME)),
+          });
         }
-      } catch {
-        // Relay unreachable or no existing roster — not an error, just start fresh
-      } finally {
-        setLoading(false);
       }
-    };
-    load();
-  }, [backend.activePublicKeyHex]);
+      setMembers(parsed);
+      setPublishedHasMembers(parsed.length > 0);
+      setLoadFailed(read.status === 'unknown');
+      setDirty(false);
+      setLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [backend.activePublicKeyHex, loadAttempt]);
 
   // Role autocomplete suggestions
   const roleSuggestions = [...new Set(members.map(m => m.role).filter(Boolean))];
@@ -125,6 +127,7 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
       return;
     }
     setMembers(prev => [...prev, { pubkey, role, displayName }]);
+    setConfirmingEmpty(false);
     setNewPubkey('');
     setNewRole('');
     setNewDisplayName('');
@@ -179,6 +182,8 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
       } else {
         setPublished(true);
         setDirty(false);
+        setPublishedHasMembers(members.length > 0);
+        setConfirmingEmpty(false);
         publishedTimerRef.current = setTimeout(() => setPublished(false), 3000);
       }
     } catch (err) {
@@ -193,6 +198,17 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
     return (
       <div style={{ textAlign: 'center', padding: 32, color: 'var(--text-secondary)' }}>
         Loading roster...
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="fade-in" role="main">
+        <RosterLoadFailed onRetry={() => setLoadAttempt(n => n + 1)} />
+        <button className="btn btn-ghost" onClick={onBack} style={{ width: '100%' }}>
+          Back to Settings
+        </button>
       </div>
     );
   }
@@ -290,7 +306,7 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
       {members.length === 0 && !adding && (
         <div className="card section" style={{ textAlign: 'center', padding: 24 }}>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: 12 }}>
-            No roster members yet.
+            {publishedHasMembers ? 'Nobody is left on this list. Publish it to make the change.' : 'No roster members yet.'}
           </p>
         </div>
       )}
@@ -360,14 +376,28 @@ export function Roster({ backend, signerDisplayName, onBack }: Props) {
       )}
 
       {/* Publish button */}
-      <button
-        className="btn btn-primary"
-        onClick={handlePublish}
-        disabled={publishing || members.length === 0}
-        style={{ width: '100%', marginBottom: 8 }}
-      >
-        {publishing ? 'Publishing...' : dirty ? 'Publish roster' : 'Republish roster'}
-      </button>
+      {confirmingEmpty ? (
+        <div className="card section" role="alert" style={{ padding: 16 }}>
+          <p style={{ fontSize: '0.9rem', marginBottom: 12 }}>
+            Publish an empty roster? This removes everyone from your published staff list.
+          </p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn btn-danger" onClick={handlePublish} disabled={publishing} style={{ flex: 1 }}>
+              {publishing ? 'Publishing...' : 'Yes, remove everyone'}
+            </button>
+            <button className="btn btn-ghost" onClick={() => setConfirmingEmpty(false)} disabled={publishing} style={{ flex: 1 }}>Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <button
+          className="btn btn-primary"
+          onClick={members.length === 0 ? () => setConfirmingEmpty(true) : handlePublish}
+          disabled={publishing || (members.length === 0 && !publishedHasMembers)}
+          style={{ width: '100%', marginBottom: 8 }}
+        >
+          {publishing ? 'Publishing...' : dirty ? 'Publish roster' : 'Republish roster'}
+        </button>
+      )}
 
       <button className="btn btn-ghost" onClick={onBack} style={{ width: '100%' }}>
         Back to Settings

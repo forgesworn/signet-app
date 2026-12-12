@@ -21,7 +21,7 @@ describe('Profile — Professional name row', () => {
     render(
       <Profile
         identity={makeIdentity({ professionalPersona: { displayName: 'Sarah Jones', publicKey: 'e'.repeat(64), privateKey: 'f'.repeat(64) } })}
-        onUpdateName={vi.fn()}
+        realIdentityActive onUpdateName={vi.fn()}
         onUpdatePhoto={vi.fn()}
         ownBadge={null}
         knownPlaceCount={0}
@@ -35,12 +35,12 @@ describe('Profile — Professional name row', () => {
     expect(screen.getByDisplayValue('Sarah Jones')).toBeDefined();
   });
 
-  it('calls onSaveProName with trimmed value on blur', () => {
+  it('publishes the trimmed name from the button, never on leaving the field', () => {
     const onSaveProName = vi.fn();
     render(
       <Profile
         identity={makeIdentity({ professionalPersona: { displayName: 'Sarah Jones', publicKey: 'e'.repeat(64), privateKey: 'f'.repeat(64) } })}
-        onUpdateName={vi.fn()}
+        realIdentityActive onUpdateName={vi.fn()}
         onUpdatePhoto={vi.fn()}
         ownBadge={null}
         knownPlaceCount={0}
@@ -53,7 +53,33 @@ describe('Profile — Professional name row', () => {
     const input = screen.getByDisplayValue('Sarah Jones');
     fireEvent.change(input, { target: { value: '  Sarah Jones QC  ' } });
     fireEvent.blur(input);
+    expect(onSaveProName).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish name' }));
     expect(onSaveProName).toHaveBeenCalledWith('Sarah Jones QC');
+  });
+
+  it('publishes nothing for an unchanged or empty name', () => {
+    const onSaveProName = vi.fn();
+    render(
+      <Profile
+        identity={makeIdentity({ professionalPersona: { displayName: 'Sarah Jones', publicKey: 'e'.repeat(64), privateKey: 'f'.repeat(64) } })}
+        realIdentityActive onUpdateName={vi.fn()}
+        onUpdatePhoto={vi.fn()}
+        ownBadge={null}
+        knownPlaceCount={0}
+        onNavigateKnownPlaces={vi.fn()}
+        onNavigateBadgeEmbed={vi.fn()}
+        onGoToProfessional={vi.fn()}
+        onSaveProName={onSaveProName}
+      />
+    );
+    const input = screen.getByLabelText('Professional name');
+    for (const value of ['Sarah Jones', ' Sarah Jones ', '   ']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+      fireEvent.click(screen.getByRole('button', { name: 'Publish name' }));
+    }
+    expect(onSaveProName).not.toHaveBeenCalled();
   });
 
   it('shows the refusal message under the field when saving the name rejects', async () => {
@@ -61,7 +87,7 @@ describe('Profile — Professional name row', () => {
     render(
       <Profile
         identity={makeIdentity({ professionalPersona: { displayName: 'Sarah Jones', publicKey: 'e'.repeat(64), privateKey: 'f'.repeat(64) } })}
-        onUpdateName={vi.fn()}
+        realIdentityActive onUpdateName={vi.fn()}
         onUpdatePhoto={vi.fn()}
         ownBadge={null}
         knownPlaceCount={0}
@@ -73,7 +99,7 @@ describe('Profile — Professional name row', () => {
     );
     const input = screen.getByDisplayValue('Sarah Jones');
     fireEvent.change(input, { target: { value: 'Sarah Jones QC' } });
-    fireEvent.blur(input);
+    fireEvent.click(screen.getByRole('button', { name: 'Publish name' }));
     expect((await screen.findByRole('alert')).textContent).toBe("Couldn't check your current profile, so nothing was changed. Try again.");
   });
 
@@ -81,7 +107,7 @@ describe('Profile — Professional name row', () => {
     render(
       <Profile
         identity={makeIdentity({ professionalPersona: undefined })}
-        onUpdateName={vi.fn()}
+        realIdentityActive onUpdateName={vi.fn()}
         onUpdatePhoto={vi.fn()}
         ownBadge={null}
         knownPlaceCount={0}

@@ -1,3 +1,4 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
 import { useState, useEffect } from 'react';
 import { useNativeBack } from '../hooks/useNativeBack';
 import { isBiometricAvailable, setupBiometric, setupPIN, endGraceWithPin, endGraceWithBiometric } from '../lib/auth';
@@ -23,6 +24,7 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
   // picker. Ordinary first-run setup is unchanged.
   const [step, setStep] = useState<Step>(mode === 'legacy-guest' ? 'choose' : 'intro');
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  useSecureScreen(step === 'pin-entry' || step === 'pin-confirm');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinPhase, setPinPhase] = useState<'entry' | 'confirm'>('entry');

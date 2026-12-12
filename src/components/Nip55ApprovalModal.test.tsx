@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { Nip55ApprovalModal } from './Nip55ApprovalModal';
 import type { PendingNip55 } from '../hooks/useNip55Server';
 
@@ -148,5 +149,29 @@ describe('Nip55ApprovalModal', () => {
     expect(screen.getByRole('status').textContent).toBe('Connecting to your signer. More of your personas will appear here.');
     rerender(<Nip55ApprovalModal {...props} approval={approval({ method: 'sign_event', named: true })} signerNotice="connecting" />);
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows what is being signed', () => {
+    setup(approval({ method: 'sign_event', named: true, existing: true, template: { kind: 1, created_at: 1, tags: [['p', B]], content: `Hello ${'x'.repeat(2000)}`, pubkey: A } }), [{ pubkey: A, label: 'Persona' }]);
+    expect(screen.getByText(/^Hello x+…$/)).toBeTruthy();
+    expect(screen.getByText(/of 2006 characters/)).toBeTruthy();
+  });
+
+  it('"Allow once" comes first for a returning app too, and "always" says what it covers', () => {
+    setup(approval({ existing: true }), [{ pubkey: A, label: 'Persona' }]);
+    const names = screen.getAllByRole('button').map(b => b.textContent);
+    expect(names.slice(0, 2)).toEqual(['Allow once', 'Allow always for Kithmoot']);
+    expect(screen.getByText(/can sign and read messages as this persona without asking again/)).toBeTruthy();
+  });
+
+  it('an online-play permission is explained and never offered as always', () => {
+    const until = 1_900_086_400;
+    const template = { kind: 30420, created_at: 1, content: '', pubkey: A, tags: [
+      ['d', 'twang'], ['p', getPublicKey(generateSecretKey())], ['valid_from', '1900000000'], ['valid_until', String(until)], ['v', '1'], ['role', 'player'], ['expiration', String(until)],
+    ] };
+    setup(approval({ method: 'sign_event', named: true, existing: true, template }), [{ pubkey: A, label: 'Persona' }]);
+    expect(screen.getByTestId('nip55-permission-explained').textContent).toMatch(/can prove to the other players in a game that it is Persona/);
+    expect(screen.queryByText(/Allow always/)).toBeNull();
+    expect(screen.getByText('Allow once')).toBeTruthy();
   });
 });

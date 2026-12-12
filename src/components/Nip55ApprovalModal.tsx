@@ -2,6 +2,9 @@ import { useState } from 'react';
 import type { PendingNip55 } from '../hooks/useNip55Server';
 import { npubOf } from '../lib/nip55';
 import { CANNOT_SIGN_COPY } from '../lib/child-device-copy';
+import { APP_PERMISSION_KIND, validateAppPermissionTemplate } from '../lib/app-permission';
+import { APP_PERMISSION_COPY } from '../lib/app-permission-copy';
+import { SignRows } from './PendingRequestDetail';
 import type { Nip55Identity, Nip55SignerNotice } from '../lib/nip55-identities';
 
 interface Props {
@@ -76,12 +79,19 @@ export function Nip55ApprovalModal({ approval, identities, signerNotice = null, 
       ? (signerRefusalText ?? (selected ? `Can't reach your ${device}, so some of your personas are missing.` : `Can't reach your ${device}, so your personas can't be shown.`))
       : notice === 'no-keys' ? 'My Signet has no persona it can use on this phone right now.' : null;
 
+  const template = approval.template;
+  // Asked for every time whatever is remembered, so "always" is not offered.
+  const isAppPermission = template?.kind === APP_PERMISSION_KIND;
+  const permission = isAppPermission && key
+    ? validateAppPermissionTemplate({ kind: template.kind, pubkey: key.toLowerCase(), content: template.content, tags: template.tags }, { nowS: 0, checkTime: false })
+    : null;
+
   // Nothing here to allow: say why, and leave one way back to the app.
   if (approval.unavailable) {
     return (
       <div role="dialog" aria-modal="true" aria-labelledby="nip55-approval-title"
         style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'var(--scrim)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', padding: 16 }}>
-        <div className="card" style={{ width: '100%', maxWidth: 480, background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
+        <div className="card" style={{ width: '100%', maxWidth: 480, maxHeight: '100%', overflowY: 'auto', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
           <h2 id="nip55-approval-title" style={{ margin: 0, fontSize: '1.2rem', lineHeight: 1.3 }}>{CANNOT_SIGN_COPY.heading}</h2>
           <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{CANNOT_SIGN_COPY.body(app)}</p>
           <button className="btn btn-primary" onClick={() => onDeny(approval.handle)}>{CANNOT_SIGN_COPY.close}</button>
@@ -93,7 +103,7 @@ export function Nip55ApprovalModal({ approval, identities, signerNotice = null, 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="nip55-approval-title"
       style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'var(--scrim)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', padding: 16 }}>
-      <div className="card" style={{ width: '100%', maxWidth: 480, background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
+      <div className="card" style={{ width: '100%', maxWidth: 480, maxHeight: '100%', overflowY: 'auto', background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
         <div>
           <div style={{ fontSize: '0.7rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 4 }}>
             App on this phone
@@ -104,10 +114,9 @@ export function Nip55ApprovalModal({ approval, identities, signerNotice = null, 
         </div>
 
         <div className="card" style={{ background: 'var(--bg-card-alt)', border: '1px solid var(--border)', padding: 12, borderRadius: 'var(--radius-sm)', fontSize: '0.85rem' }}>
-          {approval.template && (
-            <div style={{ marginBottom: 6 }}>
-              <span style={{ color: 'var(--text-muted)' }}>Event kind: </span>
-              <span style={{ fontFamily: 'var(--font-mono)' }}>{approval.template.kind}</span>
+          {template && (
+            <div style={{ marginBottom: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <SignRows template={template} />
             </div>
           )}
           {approval.peer && (
@@ -165,6 +174,12 @@ export function Nip55ApprovalModal({ approval, identities, signerNotice = null, 
           </div>
         )}
 
+        {permission?.ok && selected && (
+          <div data-testid="nip55-permission-explained" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', padding: '4px 2px' }}>
+            {APP_PERMISSION_COPY.allowsAdult(app, selected.label, new Date(permission.details.validUntil * 1000).toLocaleDateString())}
+          </div>
+        )}
+
         {!approval.existing && (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', padding: '4px 2px' }}>
             First time this app has asked. Only approve if you started this.
@@ -172,15 +187,13 @@ export function Nip55ApprovalModal({ approval, identities, signerNotice = null, 
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-          {approval.existing ? (
+          <button className="btn btn-primary" disabled={!key} onClick={() => key && onApproveOnce(approval.handle, key)}>Allow once</button>
+          {!isAppPermission && (
             <>
-              <button className="btn btn-primary" disabled={!key} onClick={() => key && onApproveAlways(approval.handle, key)}>Allow always for {app.slice(0, 30)}</button>
-              <button className="btn btn-secondary" disabled={!key} onClick={() => key && onApproveOnce(approval.handle, key)}>Allow once</button>
-            </>
-          ) : (
-            <>
-              <button className="btn btn-primary" disabled={!key} onClick={() => key && onApproveOnce(approval.handle, key)}>Allow once</button>
-              <button className="btn btn-secondary" disabled={!key} onClick={() => key && onApproveAlways(approval.handle, key)}>Allow always for {app.slice(0, 30)}</button>
+              <button className="btn btn-secondary" disabled={!key} aria-describedby="nip55-always-note" onClick={() => key && onApproveAlways(approval.handle, key)}>Allow always for {app.slice(0, 30)}</button>
+              <div id="nip55-always-note" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', padding: '0 2px' }}>
+                Always means {app.slice(0, 30)} can sign and read messages as this persona without asking again.
+              </div>
             </>
           )}
           <button className="btn btn-ghost" onClick={() => onDeny(approval.handle)}>Deny</button>

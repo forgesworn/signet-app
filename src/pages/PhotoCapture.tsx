@@ -316,7 +316,7 @@ export function PhotoCapture({ identity, encryptionKey, blossomConsent, onSetBlo
             height: 64,
             borderRadius: '50%',
             background: 'var(--success)',
-            color: '#fff',
+            color: 'var(--on-success)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',

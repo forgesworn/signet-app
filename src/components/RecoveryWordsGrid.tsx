@@ -1,3 +1,4 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
 import { recoveryWordRole } from '../lib/recovery-words';
 
 interface Props {
@@ -36,6 +37,7 @@ interface Props {
  * nothing can be said honestly about its shape.
  */
 export function RecoveryWordsGrid({ words, bare = false }: Props) {
+  useSecureScreen();
   const labelled = recoveryWordRole(1, words.length) !== null;
   const headerWords = labelled
     ? words.filter((_, i) => recoveryWordRole(i + 1, words.length) !== 'secret')

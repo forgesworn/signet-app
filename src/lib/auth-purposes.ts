@@ -278,7 +278,7 @@ export const PURPOSES: Record<AuthPurpose, PurposeConfig> = {
     description: raw => {
       const ctx = as(raw, 'reveal-recovery-words');
       if (ctx.scope !== 'key') {
-        return 'Show the words that restore your whole Signet, including your personas and dependants. Anyone with these words can recover your identity.';
+        return 'Show the words that restore your Signet, with every persona and dependant made in it. Anyone with these words can recover your identity.';
       }
       const who = ctx.personaName?.trim() ? ` for **${ctx.personaName.trim()}**` : '';
       return `Show the words that restore this one Nostr key${who}. Anyone with these words controls it.`;
@@ -287,7 +287,7 @@ export const PURPOSES: Record<AuthPurpose, PurposeConfig> = {
   'split-recovery-words': {
     tier: 2, icon: 'key-plus', accent: 'warning',
     title: () => 'Split your backup',
-    description: () => 'Confirm it’s you before My Signet shows the shares. Any two of them restore your whole Signet.',
+    description: () => 'Confirm it’s you before My Signet shows the shares. Keep your recovery words too: the app can’t restore from shares yet.',
   },
   'change-biometric': {
     tier: 2, icon: 'shield-warn', accent: 'warning',

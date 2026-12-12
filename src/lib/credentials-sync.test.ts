@@ -310,7 +310,7 @@ describe('fetchCredentialsSync — relay pool', () => {
     const result = await fetchCredentialsSync(AUTHOR, backend, ['wss://a.example', 'wss://b.example']);
     expect(result).not.toBe('unreachable');
     expect(result).not.toBeNull();
-    if (result && result !== 'unreachable') {
+    if (result && result !== 'unreachable' && result !== 'unreadable') {
       expect(result.eventId).toBe('2'.repeat(64));
       expect(result.createdAt).toBe(2000);
       expect(result.reachableRelays).toBe(2);
@@ -334,7 +334,7 @@ describe('fetchCredentialsSync — relay pool', () => {
     const result = await fetchCredentialsSync(AUTHOR, backend, ['wss://a.example', 'wss://b.example']);
     expect(result).not.toBe('unreachable');
     expect(result).not.toBeNull();
-    if (result && result !== 'unreachable') {
+    if (result && result !== 'unreachable' && result !== 'unreadable') {
       expect(result.eventId).toBe('1'.repeat(64));
       expect(result.createdAt).toBe(1000);
     }
@@ -348,6 +348,29 @@ describe('fetchCredentialsSync — relay pool', () => {
     const backend = makeSyncBackend({ activePublicKeyHex: AUTHOR });
     const result = await fetchCredentialsSync(AUTHOR, backend, ['wss://a.example']);
     expect(result).toBeNull();
+  });
+});
+
+describe('fetchCredentialsSync: a backup that cannot be opened', () => {
+  const AUTHOR = 'a'.repeat(64);
+
+  it('is reported as unreadable, not as nothing found', async () => {
+    relayMock.fetchReturns = {
+      'wss://a.example': [{ id: '1'.repeat(64), created_at: 1000, content: fakeNip44('anything') }],
+    };
+    const backend = makeSyncBackend({
+      activePublicKeyHex: AUTHOR,
+      nip44Decrypt: vi.fn(async () => { throw new Error('signer timed out'); }),
+    });
+    expect(await fetchCredentialsSync(AUTHOR, backend, ['wss://a.example'])).toBe('unreadable');
+  });
+
+  it('includes one written by a newer version', async () => {
+    relayMock.fetchReturns = {
+      'wss://a.example': [{ id: '1'.repeat(64), created_at: 1000, content: fakeNip44(JSON.stringify({ v: 99, credentials: [] })) }],
+    };
+    const backend = makeSyncBackend({ activePublicKeyHex: AUTHOR });
+    expect(await fetchCredentialsSync(AUTHOR, backend, ['wss://a.example'])).toBe('unreadable');
   });
 });
 

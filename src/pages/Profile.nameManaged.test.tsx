@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { Profile } from './Profile';
 import { CHILD_SIDE_COPY } from '../lib/child-device-copy';
 
@@ -14,7 +14,7 @@ afterEach(() => cleanup());
 
 function renderProfile(nameManagedNote?: string) {
   render(
-    <Profile identity={identity} onUpdateName={vi.fn()} onUpdatePhoto={vi.fn()} ownBadge={null} knownPlaceCount={0}
+    <Profile identity={identity} realIdentityActive onUpdateName={vi.fn()} onUpdatePhoto={vi.fn()} ownBadge={null} knownPlaceCount={0}
       onNavigateKnownPlaces={vi.fn()} onNavigateBadgeEmbed={vi.fn()} onGoToProfessional={vi.fn()} nameManagedNote={nameManagedNote} />,
   );
 }
@@ -31,5 +31,38 @@ describe('Profile name row', () => {
     renderProfile();
     expect(screen.queryByRole('note')).toBeNull();
     expect(screen.getByRole('button', { name: /Sam/ })).toBeTruthy();
+  });
+});
+
+describe('Profile real-identity row', () => {
+  const personaFirst = { ...identity, naturalPerson: { ...identity.naturalPerson, displayName: 'Typed earlier' } };
+  function renderDormant(onSetUpRealIdentity?: () => void) {
+    const onUpdateName = vi.fn();
+    render(
+      <Profile identity={personaFirst} realIdentityActive={false} onSetUpRealIdentity={onSetUpRealIdentity} onUpdateName={onUpdateName}
+        onUpdatePhoto={vi.fn()} ownBadge={null} knownPlaceCount={0} onNavigateKnownPlaces={vi.fn()} onNavigateBadgeEmbed={vi.fn()} />,
+    );
+    return onUpdateName;
+  }
+
+  it('leads to the setup, not to a name field, while it is not set up', () => {
+    const onSetUp = vi.fn();
+    const onUpdateName = renderDormant(onSetUp);
+    fireEvent.click(screen.getByRole('button', { name: /Not set up/ }));
+    expect(onSetUp).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText(/Typed earlier/)).toBeNull();
+    expect(onUpdateName).not.toHaveBeenCalled();
+  });
+
+  it('offers no setup where there is no key for it', () => {
+    renderDormant();
+    expect(screen.getByText('Not set up')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Not set up/ })).toBeNull();
+  });
+
+  it('names what the row edits once it is set up', () => {
+    renderProfile();
+    expect(screen.getByText('Real identity name')).toBeTruthy();
   });
 });

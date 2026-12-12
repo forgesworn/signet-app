@@ -637,7 +637,7 @@ export function VerifySomeone({ identity, signingMode }: Props) {
                 height: 64,
                 borderRadius: '50%',
                 background: 'var(--success)',
-                color: '#fff',
+                color: 'var(--on-success)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',

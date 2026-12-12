@@ -5,6 +5,7 @@
  */
 
 import { AUTONOMY_STAGE_INFO } from './autonomy-labels';
+import { withArticle } from './nip46-server';
 
 /** The label on the new phone's welcome button; the guardian's QR text names the same one. */
 export const PAIR_WITH_GUARDIAN_LABEL = "Pair with my guardian's phone";
@@ -49,6 +50,7 @@ export const CHILD_DEVICE_COPY = {
   pairedBody: (name: string) =>
     `${name}'s phone now signs through your Heartwood. Stay by the Heartwood: it asks for one press for each identity below, so they all work away from home.`,
   pairedOldSlotWarning: 'The previous phone could not be removed from your Heartwood. Remove it in Sapwood.',
+  pairedNotConfirmedWarning: "The new phone may not have been told it is paired. If it doesn't finish, pair it again.",
   abortedMismatch: 'Pairing stopped. The words did not match, so nothing was set up. The code has been cancelled — start again with a new one.',
   abortedTwoRequests: 'Pairing stopped. Two different phones answered this code, so nothing was set up. The code has been cancelled — start again with a new one.',
   expired: 'This code has expired. Nothing was set up.',
@@ -184,7 +186,7 @@ export const CHILD_SIDE_COPY = {
 /** Guardian side of a child's fresh request (spec §7). */
 export const CHILD_ASK_COPY = {
   eyebrow: 'Asking you',
-  heading: (child: string, what: string) => `${child} wants to sign a ${what}`,
+  heading: (child: string, what: string) => `${child} wants to sign ${withArticle(what)}`,
   headingCrypto: (child: string) => `${child} wants to read or send a private message`,
   as: (persona: string) => `As ${persona}`,
   on: (target: string) => `On ${target}`,
@@ -286,6 +288,8 @@ export const CHILD_ASK_COPY = {
 /** The child's phone while its gate waits on the guardian (spec §7, §8). */
 export const CHILD_WAITING_COPY = {
   title: 'Asking your guardian…',
+  appHeading: (app: string) => `${app} needs your guardian to say yes`,
+  stayHere: 'Keep My Signet open until they answer. If you leave, you may need to ask again.',
   body: 'Your guardian gets this request on their phone. This page waits for their answer.',
   longTitle: 'Still waiting for your guardian…',
   longBody: 'They may not have seen it yet. The request stays open for 10 minutes.',
@@ -379,7 +383,7 @@ export const CHILD_PERMISSIONS_COPY = {
   ownAsksHeading: 'What you asked for',
   ownAskState: {
     waiting: 'Waiting for your guardian',
-    sent: 'Sent to your guardian',
+    unsent: "Couldn't reach your guardian",
     approved: 'Allowed',
     denied: 'Not allowed',
     expired: 'No answer in time',

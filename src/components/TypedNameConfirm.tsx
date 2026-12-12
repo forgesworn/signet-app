@@ -54,8 +54,8 @@ export function TypedNameConfirm({
       <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 8 }}>
         {helperText}
       </p>
-      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 8 }}>
-        Type <code style={{ background: 'var(--bg-card-alt)', padding: '2px 6px', borderRadius: 3 }}>{expected}</code> to confirm:
+      <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 8 }}>
+        Type <code style={{ color: 'var(--text-primary)', background: 'var(--bg-card-alt)', padding: '2px 6px', borderRadius: 3 }}>{expected}</code> to confirm:
       </p>
       <input
         className="input"

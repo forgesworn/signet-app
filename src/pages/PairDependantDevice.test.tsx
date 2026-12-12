@@ -143,3 +143,39 @@ describe('PairDependantDevice — child-direct', () => {
     await waitFor(() => expect(nip44Encrypt).toHaveBeenCalledWith('f'.repeat(64), 'signet:approve-identity:v1'));
   });
 });
+
+describe('PairDependantDevice — phone-served code', () => {
+  const CLIENT = 'c'.repeat(64), OLD = 'd'.repeat(64);
+  const endpoint = (client?: string) => ({ publicKey: 'a'.repeat(64), privateKey: 'b'.repeat(64), createdAt: 1, ...(client ? { authorizedClientPubkey: client } : {}) });
+  function legacy(save: () => Promise<void>, client?: string) {
+    const ep = endpoint(client);
+    const dep = { ...makeDep('imported'), bunkerEndpoint: ep } as DependantIdentity;
+    const props = {
+      dependant: dep, relayUrl: RAIL, bunkerServerEnabled: true, ensureDependantBunkerEndpoint: vi.fn(async () => ep),
+      clearDependantBunkerEndpoint: vi.fn(), saveDependantPairingSecret: vi.fn(save), requestAuth: vi.fn(async () => 'k'.repeat(64)), onBack: vi.fn(),
+    };
+    const r = render(<PairDependantDevice {...props} />);
+    return { ...r, props, bind: (c: string) => r.rerender(<PairDependantDevice {...props} dependant={{ ...dep, bunkerEndpoint: endpoint(c) } as DependantIdentity} />) };
+  }
+
+  it('never shows a code that was not saved, and can try again', async () => {
+    let fail = true;
+    legacy(async () => { if (fail) throw new Error('locked'); });
+    expect((await screen.findByRole('alert')).textContent).toContain("couldn't be saved");
+    expect(screen.queryByTestId('qr')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByText('Try again'));
+    expect(await screen.findByTestId('qr')).toBeTruthy();
+  });
+
+  it('a phone already paired does not count as a new one; a new one ends the codes', async () => {
+    const r = legacy(async () => {}, OLD);
+    await screen.findByTestId('qr');
+    r.bind(OLD);
+    expect(screen.getByTestId('qr')).toBeTruthy();
+    r.bind(CLIENT);
+    expect(await screen.findByText("Lily's phone is paired")).toBeTruthy();
+    expect(screen.queryByTestId('qr')).toBeNull();
+    expect(r.props.saveDependantPairingSecret).toHaveBeenCalledTimes(1);
+  });
+});

@@ -383,6 +383,15 @@ describe('mergeDependantWithLocal', () => {
     expect(merged.bunkerEndpoint).toEqual(endpoint);
   });
 
+  it('keeps what is hidden from the paired phone, and the card order, through its own record', () => {
+    const hidden = ['e'.repeat(64)];
+    const local = makeDerivedDep({ hiddenOnPairedDeviceKeys: hidden, sortIndex: 3 });
+    const merged = mergeDependantWithLocal(makeDerivedDep(), local);
+    expect(merged.hiddenOnPairedDeviceKeys).toEqual(hidden);
+    expect(merged.sortIndex).toBe(3);
+    expect(mergeDependantWithLocal(makeDerivedDep(), makeDerivedDep({ hiddenOnPairedDeviceKeys: [] })).hiddenOnPairedDeviceKeys).toEqual([]);
+  });
+
   it('preserves local appBunkerEndpoint (per-device trusted-app pairings, never synced)', () => {
     const endpoint = makeAppEndpoint();
     const local = makeDerivedDep({ appBunkerEndpoint: endpoint });

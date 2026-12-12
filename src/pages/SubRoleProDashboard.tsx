@@ -57,7 +57,7 @@ interface Props {
    */
   isChainConfirmed?: boolean;
   onIssueSelfCert: () => void;
-  /** Navigate to ProAttest (confirmed path). Only called when isChainConfirmed. */
+  /** Navigate to ProAttest (confirmed path). Only called when isChainConfirmed. Absent: attesting is not available yet. */
   onAttest?: () => void;
   onBack: () => void;
 }
@@ -178,12 +178,18 @@ export function SubRoleProDashboard({
       */}
       <button
         className="btn btn-primary"
-        onClick={isChainConfirmed ? (onAttest ?? onIssueSelfCert) : onIssueSelfCert}
+        onClick={isChainConfirmed ? onAttest : onIssueSelfCert}
+        disabled={isChainConfirmed && !onAttest}
         style={{ width: '100%', marginBottom: 12 }}
         data-testid="sub-role-scan-to-attest"
       >
         Scan to attest
       </button>
+      {isChainConfirmed && !onAttest && (
+        <p role="note" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '-4px 0 12px' }}>
+          Attesting as a confirmed member of staff isn&apos;t available yet.
+        </p>
+      )}
 
       {/* Show my QR — for the lead to scan when adding this sub-role to the roster (Task 17) */}
       <button

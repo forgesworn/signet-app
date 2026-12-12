@@ -48,7 +48,7 @@ export function ContactTierChip({
         <span
           style={{
             display: 'inline-block', fontSize, fontWeight: 700, letterSpacing: '0.04em',
-            padding: '1px 6px', borderRadius: 4, background: 'var(--danger)',
+            padding: '1px 6px', borderRadius: 4, background: 'var(--danger-fill)',
             color: '#fff', textTransform: 'uppercase',
           }}
         >

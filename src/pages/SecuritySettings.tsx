@@ -1,3 +1,5 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
+import { WORDS_LIMIT_COPY, WORDS_RESTORE_COPY } from '../lib/recovery-words-copy';
 import type { PurposeContext } from '../lib/auth-purposes';
 import { useState, useEffect, useMemo } from 'react';
 import type { SignetIdentity, SecurityTier } from '../types';
@@ -78,6 +80,7 @@ function SecurityPinPad({ title, value, error, saving, onDigit, onDelete, onNext
   onNext?: () => void;
   onCancel: () => void;
 }) {
+  useSecureScreen();
   const rows = [['1','2','3'],['4','5','6'],['7','8','9'],['','0','del']];
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
@@ -496,7 +499,7 @@ export function SecuritySettings({ identity, securityTier, onSetSecurityTier, on
         <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 8 }}>
           {rawNsecWords
             ? RAW_NSEC_WORDS_INTRO
-            : '19 words. Write them down in order. They restore your whole Signet — every persona and dependant — on a new phone or a family Heartwood.'}
+            : `19 words. Write them down in order. ${WORDS_RESTORE_COPY} ${WORDS_LIMIT_COPY}`}
         </p>
         {!showBackup ? (
           <button className="btn btn-secondary" onClick={async () => {

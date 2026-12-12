@@ -21,7 +21,8 @@ import { forgetContactInviteVaultCache } from './contact-invite-vault-cache';
 import { contactOpRowDigest, readContactOpsSnapshot, writeContactOpsSnapshot } from './contact-ops-snapshot';
 import { forgetSyncCacheKeys } from './sync-decrypt-cache';
 import { isValidRelayUrl } from './relay-url';
-import type { ChildRulesPayload } from './child-rules-wire';
+import { getStorageState, setStorageState } from './storage-state';
+import { parseAppPermission, type ChildRulesPayload } from './child-rules-wire';
 import { liftDependantPublicProfileConfig } from './lift-public-profile-config';
 import { liftChildSettings } from './lift-child-settings';
 import { mergeChildContactSettings, portableChildContactSettings } from './child-contact-settings';
@@ -48,7 +49,15 @@ export function getDb(): Promise<IDBPDatabase> {
 
 function getDB(): Promise<IDBPDatabase> {
   if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
+    const opening: Promise<IDBPDatabase> = openDB(DB_NAME, DB_VERSION, {
+      blocked() { setStorageState('blocked'); },
+      // Another tab needs a newer layout. Holding on would leave it waiting for
+      // ever, so let go and ask for a reload here.
+      blocking() {
+        void opening.then(db => db.close());
+        setStorageState('outdated');
+      },
+      terminated() { if (dbPromise === opening) dbPromise = null; },
       upgrade(db, oldVersion, _newVersion, transaction) {
         // Version 1 stores
         if (oldVersion < 1) {
@@ -394,6 +403,12 @@ function getDB(): Promise<IDBPDatabase> {
         }
       },
     });
+    dbPromise = opening;
+    opening.then(
+      () => { if (getStorageState() === 'blocked') setStorageState('ok'); },
+      // Forget a failed open, or every later try gets the same rejection.
+      () => { if (dbPromise === opening) dbPromise = null; },
+    );
   }
   return dbPromise;
 }
@@ -1397,8 +1412,11 @@ export async function saveChildRule(rule: ChildRule, encryptionKey: string): Pro
 function decodeChildRule(r: StoredChildRule, b: Partial<ChildRule>): ChildRule | undefined {
   if (typeof b.persona !== 'string' || typeof b.scope !== 'string' || typeof b.target !== 'string') return undefined;
   if (b.decision !== 'allow' && b.decision !== 'deny') return undefined;
+  // Without its install binding a standing online-play rule allows nothing.
+  const appPermission = b.appPermission === undefined ? null : parseAppPermission(b as Record<string, unknown>);
   return {
     id: r.id, dependantId: r.dependantId, updatedAt: r.updatedAt,
+    ...(appPermission ? { appPermission } : {}),
     persona: b.persona, scope: b.scope, target: b.target as ChildRule['target'], decision: b.decision,
     createdAt: typeof b.createdAt === 'number' ? b.createdAt : r.updatedAt,
     ...(b.schedule ? { schedule: b.schedule } : {}),

@@ -4,10 +4,15 @@ import { shortNpub } from '../lib/signet';
  * LeadManageDelegates — component tests for delegate manager state machine.
  * Phase 5, Task 9.
  */
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const mocks = vi.hoisted(() => ({ read: vi.fn(), publish: vi.fn() }));
+vi.mock('../lib/published-roster', () => ({ readPublishedRoster: mocks.read }));
+vi.mock('../lib/relay-service', () => ({ publishEvent: mocks.publish }));
+
 import { LeadManageDelegates } from './LeadManageDelegates';
-import type { AnchorContext, RosterMember } from '../lib/professional/role-anchor';
+import type { AnchorContext } from '../lib/professional/role-anchor';
 import type { SigningBackend } from '../lib/signing-backend';
 
 const DELEGATE_D = 'd'.repeat(64);
@@ -40,14 +45,11 @@ function makeBackend(): SigningBackend {
   } as unknown as SigningBackend;
 }
 
-const BASE_MEMBERS: RosterMember[] = [{ pubkey: 'm'.repeat(64), role: 'form-tutor' }];
-
 describe('LeadManageDelegates', () => {
   it('renders existing delegates in a list', () => {
     render(
       <LeadManageDelegates
         currentDelegates={[DELEGATE_D]}
-        currentMembers={BASE_MEMBERS}
         anchorCtx={makeAnchorCtx()}
         proBackend={makeBackend()}
         onComplete={vi.fn()}
@@ -64,7 +66,6 @@ describe('LeadManageDelegates', () => {
     render(
       <LeadManageDelegates
         currentDelegates={[]}
-        currentMembers={BASE_MEMBERS}
         anchorCtx={makeAnchorCtx()}
         proBackend={makeBackend()}
         onComplete={vi.fn()}
@@ -80,7 +81,6 @@ describe('LeadManageDelegates', () => {
     render(
       <LeadManageDelegates
         currentDelegates={[]}
-        currentMembers={BASE_MEMBERS}
         anchorCtx={makeAnchorCtx()}
         proBackend={makeBackend()}
         onComplete={vi.fn()}
@@ -90,5 +90,48 @@ describe('LeadManageDelegates', () => {
       />
     );
     expect(screen.getByPlaceholderText(/npub/)).toBeDefined();
+  });
+});
+
+describe('LeadManageDelegates: removing a delegate', () => {
+  const MEMBER = 'e'.repeat(64);
+  beforeEach(() => { cleanup(); mocks.read.mockReset(); mocks.publish.mockReset(); });
+
+  async function confirmRemove() {
+    const backend = makeBackend();
+    const onComplete = vi.fn();
+    render(
+      <LeadManageDelegates currentDelegates={[DELEGATE_D]} anchorCtx={makeAnchorCtx()} proBackend={backend}
+        onComplete={onComplete} onBack={vi.fn()} requestAuth={vi.fn()} requestFreshAuth={vi.fn().mockResolvedValue('key')} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, remove delegate' }));
+    return { backend, onComplete };
+  }
+
+  it('keeps staff added since the page loaded', async () => {
+    mocks.read.mockResolvedValue({ status: 'found', event: { tags: [['p', MEMBER, 'nurse'], ['delegate', DELEGATE_D]] } });
+    mocks.publish.mockResolvedValue({ ok: true, message: '' });
+    const { backend, onComplete } = await confirmRemove();
+    await waitFor(() => expect(onComplete).toHaveBeenCalled());
+    const { tags } = vi.mocked(backend.signEvent).mock.calls[0][0];
+    expect(tags.filter(t => t[0] === 'p')).toEqual([['p', MEMBER, 'nurse']]);
+    expect(tags.filter(t => t[0] === 'delegate')).toEqual([]);
+  });
+
+  it('signs nothing when the current roster cannot be read', async () => {
+    mocks.read.mockResolvedValue({ status: 'unknown' });
+    const { backend, onComplete } = await confirmRemove();
+    await screen.findByText(/Couldn't load your current staff list/);
+    expect(backend.signEvent).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('does not report success when no relay took the change', async () => {
+    mocks.read.mockResolvedValue({ status: 'none' });
+    mocks.publish.mockResolvedValue({ ok: false, message: '' });
+    const { onComplete } = await confirmRemove();
+    await screen.findByText(/wasn't accepted by any relay/);
+    expect(onComplete).not.toHaveBeenCalled();
   });
 });

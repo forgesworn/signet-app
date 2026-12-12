@@ -1,3 +1,4 @@
+import { WORDS_LIMIT_COPY, WORDS_RESTORE_COPY } from '../lib/recovery-words-copy';
 import { useEffect, useState } from 'react';
 import { TypedNameConfirm } from '../components/TypedNameConfirm';
 import { RecoveryWordsGrid } from '../components/RecoveryWordsGrid';
@@ -114,8 +115,7 @@ export function ActivateRealIdentity({
         <div className="section">
           <h2 style={{ marginBottom: 8 }}>Write down your recovery words</h2>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: 16 }}>
-            {recoveryWords.length} words. Write them down in order. They restore your whole Signet —
-            every persona and dependant — on a new phone or a family Heartwood.
+            {recoveryWords.length} words. Write them down in order. {WORDS_RESTORE_COPY} {WORDS_LIMIT_COPY}
           </p>
 
           {backupStep === 'lite-reminder' && (

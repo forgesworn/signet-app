@@ -267,7 +267,7 @@ describe('ApproveAuth — straight to my Heartwood: where the request came from'
     expect(can).not.toHaveBeenCalled();
   });
 
-  it('says the origin is unverified under Straight on a relay/QR request, whether or not Straight is selected', () => {
+  it('says the origin is unverified on a relay/QR request, whichever option is selected', () => {
     renderPage({ request: relayRequest, canSignOnHeartwood: () => true });
     const copy = signInLinkUnverifiedOriginCopy('kithmoot.com');
     expect(copy).toBe("My Signet can't confirm this request came from kithmoot.com. Use this only if you started signing in on kithmoot.com yourself.");
@@ -298,10 +298,10 @@ describe('ApproveAuth — straight to my Heartwood shown greyed out (no operator
     expect(screen.queryByText(/signs with your Heartwood directly/)).toBeNull();
   });
 
-  it('shows no unverified-origin note on a relay request', () => {
+  it('keeps the unverified-origin note on a relay request', () => {
     renderPage({ request: relayRequest, heartwoodNeedsUpdate: () => true });
     expect(screen.getByTestId('sign-in-straight-needs-update')).toBeTruthy();
-    expect(screen.queryByText(/can't confirm this request came from/)).toBeNull();
+    expect(screen.getAllByText(/can't confirm this request came from/)).toHaveLength(1);
   });
 
   it('approving never signs on the Heartwood, even with the default on', async () => {
@@ -335,5 +335,38 @@ describe('ApproveAuth — straight to my Heartwood shown greyed out (no operator
     renderPage({ canSignOnHeartwood: () => true, heartwoodNeedsUpdate: () => true });
     expect((screen.getByLabelText(/Straight to my Heartwood/) as HTMLInputElement).disabled).toBe(false);
     expect(screen.queryByTestId('sign-in-straight-needs-update')).toBeNull();
+  });
+});
+
+describe('ApproveAuth — what approving gives the site', () => {
+  it('without any Heartwood, a relay/QR request still says its origin is unproven; a redirect does not', () => {
+    renderPage({ request: relayRequest });
+    expect(screen.getByText(signInLinkUnverifiedOriginCopy('kithmoot.com'))).toBeTruthy();
+    cleanup();
+    renderPage({ request: redirectRequest });
+    expect(screen.queryByText(/can't confirm this request came from/)).toBeNull();
+  });
+
+  it('says the site will sign without asking only when the Bunker will be handed over', () => {
+    const shown = (props: Partial<React.ComponentProps<typeof ApproveAuth>>) => {
+      renderPage(props);
+      const there = !!screen.queryByTestId('sign-in-pairs-with-bunker');
+      cleanup();
+      return there;
+    };
+    expect(shown({ request: relayRequest, bunkerServerOn: true })).toBe(true);
+    expect(shown({ request: relayRequest, bunkerServerOn: false })).toBe(false);
+    expect(shown({ request: redirectRequest, bunkerServerOn: true })).toBe(false);
+    expect(shown({ request: relayRequest, bunkerServerOn: true, childDirect: true })).toBe(false);
+    expect(shown({ request: relayRequest, bunkerServerOn: true, canSignOnHeartwood: () => true })).toBe(false);
+  });
+
+  it('lists the picture only when the identity has one to send', () => {
+    renderPage();
+    expect(screen.queryByText('Your picture')).toBeNull();
+    cleanup();
+    const withPicture = { ...identity, persona: { ...identity.persona, avatarHash: 'h', avatarBlossomUrl: 'https://b.example', avatarKey: 'k' } } as SignetIdentity;
+    renderPage({ identity: withPicture });
+    expect(screen.getByText('Your picture')).toBeTruthy();
   });
 });

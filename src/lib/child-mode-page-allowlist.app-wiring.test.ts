@@ -161,8 +161,8 @@ describe('child-mode guardian-page gate in App.tsx', () => {
   });
 
   it('the home backup card is hidden in child mode, so its button never leads to the guardian\'s Shamir split', () => {
-    expect(app).toContain('{showBackupNudge && !signInChildMode && (');
-    expect(idx('{showBackupNudge && !signInChildMode && (')).toBeGreaterThan(idx('const signInChildMode = carousel.childMode || !!savedChildMode;'));
+    expect(app).toContain('{showBackupNudge && !signInChildMode && !showRepairBanner');
+    expect(idx('{showBackupNudge && !signInChildMode && !showRepairBanner')).toBeGreaterThan(idx('const signInChildMode = carousel.childMode || !!savedChildMode;'));
     // the nudge itself is unchanged outside child mode
     expect(app).toContain('const showBackupNudge = !!identity && !!encryptionKey && shouldShowBackupNudge({');
   });

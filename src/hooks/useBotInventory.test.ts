@@ -12,6 +12,7 @@ it('strips signing keys and hides inventory immediately on lock or account chang
   const { result, rerender, unmount } = renderHook(({ root, key }) => useBotInventory(root, key, 0), { initialProps: { root: registry.ownerRoot, key: 'unlock' as string | null } });
   await waitFor(() => expect(result.current).toHaveLength(1));
   expect(result.current[0]).not.toHaveProperty('privateKey');
+  expect(result.current[0].holdsKey).toBe(true);
   expect(JSON.stringify(result.current)).not.toContain('sensitive');
   let release!: (value: BotRegistry) => void;
   load.mockReturnValue(new Promise<BotRegistry>(resolve => { release = resolve; }));

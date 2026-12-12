@@ -1,3 +1,4 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
 import { useState, useEffect, useRef } from 'react';
 import { authenticateBiometric, authenticatePIN, getAuthMethod, hasPinFallback } from '../lib/auth';
 import { Z } from '../lib/z-index';
@@ -124,7 +125,15 @@ function accentToBorderTreatment(accent: PurposeAccent): string {
   }
 }
 
+/** "30 seconds", "5 minutes": whole minutes, rounded up, above a minute. */
+function waitText(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds <= 60) return seconds === 1 ? '1 second' : `${seconds} seconds`;
+  return `${Math.ceil(seconds / 60)} minutes`;
+}
+
 export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
+  useSecureScreen();
   const method = getAuthMethod();
   const pinFallback = hasPinFallback();
   const biometricFailed = pinFallback
@@ -148,9 +157,34 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
       const v = localStorage.getItem('signet-pin-locked');
       if (!v) return null;
       const parsed = parseInt(v, 10);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      return Number.isFinite(parsed) && parsed > Date.now() ? parsed : null;
     } catch { return null; }
   });
+
+  // The wait is worked out from `lockedUntil`, so it also shows when the screen
+  // is opened part-way through one.
+  const [now, setNow] = useState(() => Date.now());
+  const [lockEnded, setLockEnded] = useState(false);
+  const locked = lockedUntil !== null && lockedUntil > now;
+  useEffect(() => {
+    if (lockedUntil === null) return;
+    const timer = setInterval(() => {
+      const at = Date.now();
+      setNow(at);
+      if (at >= lockedUntil) {
+        setLockedUntil(null);
+        setLockEnded(true);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockedUntil]);
+
+  function lockFor(ms: number) {
+    const at = Date.now();
+    setNow(at);
+    setLockEnded(false);
+    setLockedUntil(at + ms);
+  }
 
   // Persist attempts and lockedUntil to localStorage
   useEffect(() => {
@@ -207,6 +241,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
     if (loading) return;
     if (lockedUntil !== null && lockedUntil > Date.now()) return;
     if (pin.length >= 6) return;
+    setLockEnded(false);
     const next = pin + digit;
     setPin(next);
     if (next.length === 6) {
@@ -225,8 +260,6 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
     if (submittingRef.current) return;
     // Check lockout before attempting authentication
     if (lockedUntil !== null && lockedUntil > Date.now()) {
-      const secondsLeft = Math.ceil((lockedUntil - Date.now()) / 1000);
-      setError(`Locked for ${secondsLeft} seconds. Please wait.`);
       setPin('');
       return;
     }
@@ -244,14 +277,11 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
         const newAttempts = attempts + 1;
         setAttempts(newAttempts);
         if (newAttempts >= 15) {
-          setLockedUntil(Date.now() + 60 * 60 * 1000); // 1 hour
-          setError('Too many failed attempts. Locked for 1 hour.');
+          lockFor(60 * 60 * 1000); // 1 hour
         } else if (newAttempts >= 10) {
-          setLockedUntil(Date.now() + 5 * 60 * 1000); // 5 minutes
-          setError('Too many failed attempts. Locked for 5 minutes.');
+          lockFor(5 * 60 * 1000); // 5 minutes
         } else if (newAttempts >= 5) {
-          setLockedUntil(Date.now() + 30 * 1000); // 30 seconds
-          setError('Too many failed attempts. Locked for 30 seconds.');
+          lockFor(30 * 1000); // 30 seconds
         } else {
           setError('Incorrect PIN. Please try again.');
         }
@@ -437,8 +467,9 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                 <style>{`@keyframes authpin-spin { to { transform: rotate(360deg); } }`}</style>
               </div>
             )}
-            {error && (
-              <div style={{
+            {(locked || error) && (
+              // role="timer" is not read out on every tick, unlike an alert.
+              <div role={locked ? 'timer' : undefined} style={{
                 padding: '10px 16px',
                 background: 'var(--danger-light)',
                 borderRadius: 'var(--radius-sm)',
@@ -447,9 +478,12 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                 textAlign: 'center',
                 width: '100%',
               }}>
-                {error}
+                {locked ? `Too many failed attempts. Try again in ${waitText(lockedUntil - now)}.` : error}
               </div>
             )}
+            <div role="status" style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              {lockEnded && !locked && !error && !loading ? 'You can try again now.' : ''}
+            </div>
           </div>
 
           {/* Keypad */}
@@ -489,7 +523,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                     key={`${ri}-${ki}`}
                     className="signet-pinpad-key"
                     onClick={() => handlePinDigit(key)}
-                    disabled={loading || pin.length >= 6}
+                    disabled={loading || locked || pin.length >= 6}
                     style={{
                       height: 64,
                       borderRadius: 'var(--radius)',
@@ -498,7 +532,8 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                       color: 'var(--text-primary)',
                       fontSize: '1.5rem',
                       fontWeight: 600,
-                      cursor: 'pointer',
+                      cursor: locked ? 'not-allowed' : 'pointer',
+                      opacity: locked ? 0.5 : 1,
                     }}
                   >
                     {key}

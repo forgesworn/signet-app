@@ -70,12 +70,17 @@ interface Options {
    * through the child's gate (appId `nip55:<package>`) instead of the local
    * approval screen; the gate's created_at is stamped on the forwarded
    * Heartwood request. A content-provider request never waits: if the gate
-   * has to ask, it is rejected and the ask stays live. `nip04_decrypt` never
+   * would have to ask, it is sent back to come again as an intent, since a
+   * refusal would end it in the calling app. `nip04_decrypt` never
    * reaches the gate: it has no NIP-04 policy, so a gated install refuses it.
    */
   gate?: (req: {
     persona: string; appId: string; appLabel: string; method: 'sign_event' | 'nip44_encrypt' | 'nip44_decrypt';
     template?: UnsignedEvent; peer?: string; wait: boolean;
+    /** Aborted when the app gives up or the person cancels: a later Allow is not forwarded. */
+    abort?: AbortSignal;
+    /** The guardian is being asked: there is something to wait for. */
+    onGuardianAsk?: () => void;
   }) => Promise<ChildGateOutcome>;
   /**
    * The guardian's phone in child mode (`childModeState`). NIP-55 only ever
@@ -101,6 +106,9 @@ interface Options {
    */
   awaitedPubkeys?: string[];
 }
+
+/** An app's request waiting for the guardian's answer. */
+export interface GuardianWait { id: string; app: string }
 
 interface Waiting {
   handle: number;
@@ -141,6 +149,11 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
   const gateRef = useRef(gate);
   gateRef.current = gate;
   const [queue, setQueue] = useState<Waiting[]>([]);
+  /** Requests inside the child's gate, by id. */
+  const inGate = useRef(new Map<string, AbortController>());
+  /** Those the app itself gave up on: they get no answer. */
+  const withdrawnRef = useRef(new Set<string>());
+  const [guardianWaits, setGuardianWaits] = useState<GuardianWait[]>([]);
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const [grants, setGrants] = useState<Nip55Grants>(() => loadNip55Grants());
@@ -203,13 +216,28 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       const pkg = raw.callerPackage ?? '';
       if (!pkg) { await respond({ id: raw.id, status: 'rejected' }, byIntent); return; }
       let outcome: ChildGateOutcome;
+      const abort = new AbortController();
+      inGate.current.set(raw.id, abort);
       try {
         outcome = await g({
           persona: pubkey, appId: `nip55:${pkg}`, appLabel: raw.callerLabel ?? pkg, method: parsed.method,
           ...(template ? { template } : {}), ...(parsed.peer ? { peer: parsed.peer } : {}), wait: byIntent,
+          ...(byIntent ? {
+            abort: abort.signal,
+            onGuardianAsk: () => setGuardianWaits(w => [...w, { id: raw.id, app: raw.callerLabel ?? pkg }]),
+          } : {}),
         });
-      } catch { outcome = { ok: false, error: 'denied' }; }
-      if (!outcome.ok) { await respond({ id: raw.id, status: 'rejected' }, byIntent); return; }
+      } catch { outcome = { ok: false, error: 'denied' }; } finally {
+        inGate.current.delete(raw.id);
+        if (byIntent) setGuardianWaits(w => w.filter(x => x.id !== raw.id));
+      }
+      // The app gave up while the guardian was deciding: there is nobody to sign for.
+      if (withdrawnRef.current.delete(raw.id)) return;
+      if (!outcome.ok) {
+        const askAgain = !byIntent && (outcome.error === 'asked' || outcome.error === 'locked');
+        await respond({ id: raw.id, status: askAgain ? 'deferred' : 'rejected' }, byIntent);
+        return;
+      }
       backend = withRequestCreatedAt(route.signingBackend ?? route.backend, outcome.requestCreatedAt);
       if (outcome.template) template = outcome.template;
     }
@@ -312,16 +340,21 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
   }, [planRequest]);
 
   // The caller is gone (task swiped away, or the shell's timeout fired):
-  // whatever was waiting for the person's decision is dropped unanswered. A
-  // request already being executed is not interrupted — the shell simply
-  // has nobody left to hand its answer to. Adding the id to `seen` means a
-  // copy that arrives later (a retained event drained after the withdraw)
-  // is ignored too.
+  // whatever was waiting for the person's decision is dropped unanswered, and
+  // one waiting for the guardian is withdrawn. A request already being signed
+  // is not interrupted — the shell simply has nobody left to hand its answer
+  // to. Adding the id to `seen` means a copy that arrives later (a retained
+  // event drained after the withdraw) is ignored too.
   const withdraw = useCallback((id: string) => {
     seen.current.add(id);
     heldForChildMode.current = heldForChildMode.current.filter(r => r.id !== id);
     setQueue(q => q.filter(w => w.raw.id !== id));
+    const abort = inGate.current.get(id);
+    if (abort) { withdrawnRef.current.add(id); abort.abort(); }
   }, []);
+
+  /** The person stopped waiting for their guardian: the app is told no. */
+  const cancelGuardianWait = useCallback((id: string) => { inGate.current.get(id)?.abort(); }, []);
 
   // Child mode settles: what waited to learn it is refused (on) or planned
   // (off), and on entering child mode everything waiting for the person (or
@@ -566,5 +599,5 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
     };
   }, [queue, locked, grants, activePubkey, routes, childMode, cannotSign]);
 
-  return { pending, waiting: queue.length, grants, approveOnce, approveAlways, deny, denyAlways, forget, refuseHeld, setAllowAlways };
+  return { pending, guardianWait: guardianWaits[0] ?? null, cancelGuardianWait, waiting: queue.length, grants, approveOnce, approveAlways, deny, denyAlways, forget, refuseHeld, setAllowAlways };
 }

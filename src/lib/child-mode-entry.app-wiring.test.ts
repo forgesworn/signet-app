@@ -49,7 +49,7 @@ describe('Bunker tab and approval overlay', () => {
     const block = app.slice(start, start + 800);
     expect(block).toContain("isDependantContext={!!activeDependant || preferences.signingMode === 'paired-child' || childModeNow !== 'off'}");
     // The panel itself (family asks, signing controls) never opens either, however it was asked for.
-    expect(app).toContain("{bunkerPanelOpen && childModeNow === 'off' && !isBarHiddenPage(page) && (");
+    expect(app).toContain("{bunkerPanelOpen && childModeNow === 'off' && !isBarHiddenPage(page) && !showAuthPrompt && (");
     expect(app).toContain("if (bunkerPanelOpen && childModeNow !== 'off') setBunkerPanelOpen(false);");
     expect(app).toContain("const bunkerApprovalOverlay = bunkerPanelOpen || childModeNow !== 'off' ? null :");
   });

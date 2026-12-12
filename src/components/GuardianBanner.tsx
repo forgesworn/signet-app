@@ -18,7 +18,7 @@ export function GuardianBanner({ dependantName, onSwitchBack, onOpenSwitcher, ac
   // accent blue informational (still in guardian context, just scoped to
   // a dep). Distinct hue + text colour so users don't conflate the two.
   const bg = actingAs ? 'var(--guardian)' : 'var(--accent)';
-  const textColor = actingAs ? 'var(--guardian-text)' : 'var(--on-accent)';
+  const textColor = actingAs ? 'var(--brand-navy)' : 'var(--on-accent)';
   return (
     <div
       style={{

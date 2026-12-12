@@ -244,4 +244,46 @@ describe('useCredentialsSync: republish after a merge the local side won (#192)'
 
     expect(mockPublish).not.toHaveBeenCalled();
   }, 30_000);
+
+  describe('a backup that cannot be opened', () => {
+    it('is held: neither the first list nor a later change is published over it', async () => {
+      mockFetch.mockResolvedValue('unreadable');
+      const { result, rerender } = renderCredentials({ credentials: [makeCredential()] });
+      await waitFor(() => expect(result.current.remoteState).toBe('unreadable'));
+      await settle(300);
+      rerender({ credentials: [makeCredential({ verifierStatus: 'pending' })] });
+      await settle(1800);
+      expect(mockPublish).not.toHaveBeenCalled();
+
+      // A later read that finds nothing (the relay holding it is away) does not
+      // turn it into a missing backup.
+      mockFetch.mockResolvedValue(null);
+      act(() => result.current.retryRead());
+      await settle(1800);
+      expect(result.current.remoteState).toBe('unreadable');
+      expect(mockPublish).not.toHaveBeenCalled();
+    }, 30_000);
+
+    it('resumes once a later read succeeds', async () => {
+      await saveCredential(makeCredential(), KEY);
+      const stored = await getAllCredentials(KEY);
+      mockFetch.mockResolvedValueOnce('unreadable');
+      const { result } = renderCredentials({ credentials: stored });
+      await waitFor(() => expect(result.current.remoteState).toBe('unreadable'));
+      mockFetch.mockResolvedValue(REMOTE([]));
+      act(() => result.current.retryRead());
+      await publishes(1);
+      expect(result.current.remoteState).toBe('present');
+    }, 30_000);
+
+    it('is replaced only when the owner asks', async () => {
+      mockFetch.mockResolvedValue('unreadable');
+      const { result } = renderCredentials({ credentials: [makeCredential()] });
+      await waitFor(() => expect(result.current.remoteState).toBe('unreadable'));
+      await settle(1500);
+      expect(mockPublish).not.toHaveBeenCalled();
+      act(() => result.current.replaceUnreadable());
+      await publishes(1);
+    }, 30_000);
+  });
 });

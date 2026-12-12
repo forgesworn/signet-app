@@ -81,9 +81,9 @@ import { syncPrivateVaultDataset } from './lib/private-vault-sync';
 import { portableSettingsValues } from './lib/portable-settings';
 import { contactsMutationQueue } from './lib/contacts-v2-queue';
 import { contactsForGrant } from './lib/contacts-v2-grant-scope';
-import { contactIdentityLists } from './lib/contacts-v2-identity-lists';
+import { contactIdentityLists, identityListsForDisplay } from './lib/contacts-v2-identity-lists';
 import { contactBelongsToList, unlinkContactList } from './lib/contacts-v2-membership';
-import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { useState, useCallback, useEffect, useRef, useMemo, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { Page, CarouselRow, SignetIdentity, KnownPlace } from './types';
 import { resolveAuthSelectionIdentity, findRowForGuardianKeypair, findRowForDependant, resolveDependantCardSlot } from './lib/carousel-utils';
 import { resolveSelectedPubkey } from './lib/auth-selection';
@@ -93,7 +93,6 @@ import { PUBLIC_PICTURE_UPLOADER_DOMAIN, VENUE_PHOTO_UPLOADER_DOMAIN } from './l
 import { downscaleAvatar, uploadAvatar, uploadPublicPicture, fetchAvatar, uploadContactAvatar, AVATAR_MAX_EDGE_PX, PUBLIC_PICTURE_MAX_EDGE_PX, PUBLIC_BANNER_MAX_EDGE_PX } from './lib/avatar';
 import { generateContactAvatarKey } from './lib/photo-crypto';
 import { publishContactAvatarPointer, retractContactAvatarPointer } from './lib/contact-avatar';
-import { verifiedAuthoredEvent } from './lib/event-verify';
 import { resolveSettingsViewer } from './lib/carousel-routing';
 import type { IdentityDocument, StoredCredential, RememberedGrant, ChildSettings as ChildSettingsType, GrantScope, CompanionGrant } from './types';
 import { COMPANION_GRANT_CAP } from './types';
@@ -175,6 +174,7 @@ import { primaryBadge, badgesFor } from './lib/known-place-badges';
 import { heartwoodEntriesFor } from './lib/known-place-heartwood';
 import { BunkerApprovalModal } from './components/BunkerApprovalModal';
 import { Nip55ApprovalModal } from './components/Nip55ApprovalModal';
+import { GuardianWaitOverlay } from './components/GuardianWaitOverlay';
 import { nip55SignerNotice, splitNip55Identities } from './lib/nip55-identities';
 import { useNip55Server } from './hooks/useNip55Server';
 import { phoneAppsKeyExpired } from './lib/phone-apps-window';
@@ -206,6 +206,8 @@ import { ANDROID_APP_URL, shouldPromoteAndroidApp, snoozeApkPromo } from './lib/
 import { BackupCard } from './components/BackupCard';
 import { shouldShowBackupNudge, backupNudgeCopy, backupNudgeSnoozeMs } from './lib/backup-nudge';
 import { LegacyGuestNotice } from './components/LegacyGuestNotice';
+import { UnfinishedSetupNotice } from './components/UnfinishedSetupNotice';
+import { missingLockAction } from './lib/unfinished-setup';
 import { DependantSwitchPicker } from './components/DependantSwitchPicker';
 import { useCarousel } from './hooks/useCarousel';
 import { routeQR } from './lib/qr-router';
@@ -245,7 +247,7 @@ import { PersonaAdvanced } from './pages/PersonaAdvanced';
 import { ActivateRealIdentity } from './pages/ActivateRealIdentity';
 import { RequireRealIdentity } from './components/RequireRealIdentity';
 import { resolveActivationBackupStep } from './lib/activation-backup-step';
-import { isNaturalPersonActive, isDependantNaturalPersonActive, hasPublicNostrProfile } from './lib/identity-display';
+import { isNaturalPersonActive, isDependantNaturalPersonActive, hasPublicNostrProfile, guardianNameForChildren } from './lib/identity-display';
 import { dependantGateReason } from './lib/real-identity-gate-reasons';
 import { toRecoveryWords, toNsecRecoveryWords, recoveryWordsSource } from './lib/recovery-words';
 import type { SlotKind as PersonaAdvancedSlotKind } from './pages/PersonaAdvanced';
@@ -291,6 +293,9 @@ import { armFirstOpenRelay, authBunkerRelays, deliveredToConsumer, planAuthDeliv
 import { AuthScreen } from './pages/AuthScreen';
 import { AppShell } from './components/AppShell';
 import { SetupAuth } from './pages/SetupAuth';
+import { clearSecureScreen } from './lib/secure-screen';
+import { StorageProblem } from './pages/StorageProblem';
+import { getStorageState, subscribeStorageState } from './lib/storage-state';
 import { WebVerify } from './pages/WebVerify';
 import { VenueEntry } from './pages/VenueEntry';
 import { PhotoCapture } from './pages/PhotoCapture';
@@ -429,6 +434,7 @@ import { CHILD_ASK_COPY, CHILD_SIDE_COPY, CHILD_MODE_SIGN_IN_COPY } from './lib/
 import { revokeChildDeviceSlot } from './lib/child-device-pairing';
 import { createVaultPubkeyStore } from './lib/vault-pubkey-cache';
 import { PrivateVaultApprovalBanner } from './components/PrivateVaultApprovalBanner';
+import { CredentialBackupUnreadableBanner } from './components/CredentialBackupUnreadableBanner';
 import { contactToKindredEntry } from './lib/kindred-adapter';
 import { RelayClient } from 'signet-protocol';
 import { buildOwnerPersonaRoutes } from './lib/persona-bunker-routes';
@@ -468,12 +474,12 @@ import { ProDashboard } from './pages/ProDashboard';
 import { SubRoleProDashboard } from './pages/SubRoleProDashboard';
 import { SelfCertIssue } from './pages/SelfCertIssue';
 import { ProAttest } from './pages/ProAttest';
-import { LeadAddStaff } from './pages/LeadAddStaff';
+import { LeadAddStaff, fetchLatestRoster } from './pages/LeadAddStaff';
+import { RosterLoadFailed } from './components/RosterLoadFailed';
 import { LeadManageDelegates } from './pages/LeadManageDelegates';
 import { useProRoleAnchor } from './hooks/useProRoleAnchor';
 import { deriveAndStoreProPersona } from './hooks/useIdentity';
 import { proModeBlockedReason, publishProNameOnly } from './lib/professional/pro-persona';
-import { PRO_ROSTER } from './lib/professional/kinds';
 import type { RosterMember } from './lib/professional/role-anchor';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { pageNeedsDependant } from './lib/dependant-scope';
@@ -502,7 +508,7 @@ import { isAuthSetUp, generateEncryptionKey, clearAuthData, getAuthMethod, authe
 import { resolveLegacyGuestKey, nextLegacyMigrationState, isLegacyUnprotectedInstall } from './lib/legacy-guest';
 import { PAGE_AUTH_CONTEXTS, type PurposeContext } from './lib/auth-purposes';
 import { forgetChildRuleCache, loadIdentityDecrypted, cleanupUnencryptedIdentities, purgeAllUserData, saveBunkerSecret, deleteBunkerSecret, setPairedChildIdentityApprovals, loadBunkerSecret, getPreferences, savePreferences, migrateCleartextBunkerUri, saveIdentityEncrypted, saveChildModeSession, loadChildModeSession, clearChildModeSession, loadDependantSignInFacts, savePairedChild, loadPairedChild, markPairedChildConnected, listPairedChildMetas, listAllGrantsIncludingTombstones, getChildSettings, saveConnectedClient, deleteConnectedClient, getConnectedClient, addAppBunkerPairingAndClearSecret as dbAddAppBunkerPairingAndClearSecret, ensureAppBunkerEndpoint as dbEnsureAppBunkerEndpoint, setAppBunkerPairingSecret as dbSetAppBunkerPairingSecret, listAppBunkerPairings as dbListAppBunkerPairings, removeAppBunkerPairing as dbRemoveAppBunkerPairing, repairPairedChild, clearPairedChildPersonaRevision, saveContactAvatar, clearGraceState, clearGraceKey, listCompanionGrants, saveCompanionGrant, getContacts, getKens, loadProPersonaDecrypted, saveProPersonaEncrypted } from './lib/db';
-import { stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences, restoreDependantPrivateKeys } from './lib/heartwood-strip';
+import { stripIdentityForSigner, stripIdentityKeys, stripDependantKeys, clearMigratedKeyReferences, restoreDependantPrivateKeys } from './lib/heartwood-strip';
 import type { EnrolmentSlot } from './lib/heartwood-enrolment';
 import { deriveDependantOnDevice, deriveExtraPersonaOnDevice, trackDeviceDerive } from './lib/heartwood-dependant-create';
 import type { HeartwoodRequestFn } from './lib/heartwood-dependant-create';
@@ -524,7 +530,7 @@ import { markRecentRestore, hasRecentRestore, clearRecentRestore } from './lib/r
 import { buildConnectedClientFromNostrConnect, parseNostrConnectURI, sendConnectResponse } from './lib/nip46';
 import { parseCallback, buildCallbackRedirect } from './lib/nostrconnect-callback';
 import { checkAutonomy } from './lib/autonomy-gate';
-import { setRelays as setRelayServiceRelays, getRelayUrl as getRelayServiceUrl, connectRelay, DEFAULT_RELAY_URL, defaultRelays, fetchEvents, publishEvent, subscribeEvents } from './lib/relay-service';
+import { setRelays as setRelayServiceRelays, getRelayUrl as getRelayServiceUrl, connectRelay, DEFAULT_RELAY_URL, defaultRelays, publishEvent, subscribeEvents } from './lib/relay-service';
 import { buildServerPairingUrl, buildAuthFlowBunkerUrl } from './lib/bunker-url';
 import { runtimeBunkerUriForBackend, storedBunkerUriForGuardianNaturalPerson } from './lib/bunker-handoff';
 import { buildPairingURI, generatePairingSecret } from './lib/pairing-uri';
@@ -603,10 +609,13 @@ const placeAppCache = new Map<string, { icon: string | null; label: string | nul
 const placeIconPending = new Set<string>();
 
 function AppContent() {
+  const storageState = useSyncExternalStore(subscribeStorageState, getStorageState);
   // Auth state (must be declared before hooks that depend on encryptionKey)
   const [encryptionKey, setEncryptionKey] = useState<string | null>(null);
   // Vault keys derived from this unlock key are remembered until lock (crypto-store).
   useEffect(() => { if (encryptionKey) rememberDerivedKeysFor(encryptionKey); }, [encryptionKey]);
+  // A layout effect, so a PIN prompt that mounts with the lock still takes its own hold after it.
+  useLayoutEffect(() => { if (!encryptionKey) clearSecureScreen(); }, [encryptionKey]);
   const [pendingEncryptionKey, setPendingEncryptionKey] = useState<string | null>(null);
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every auto-lock path goes through this: when a relay publish is armed or
@@ -664,6 +673,10 @@ function AppContent() {
   // alive, and the hide/idle auto-locks are suspended exactly like an active
   // stay-awake window. Native-only; never true on web.
   const [backgroundServing, setBackgroundServing] = useState(false);
+  /** Set while the identity is being deleted, so nothing starts serving for it again. */
+  const [deletingIdentity, setDeletingIdentity] = useState(false);
+  const deletingIdentityRef = useRef(false);
+  deletingIdentityRef.current = deletingIdentity;
   const backgroundServingRef = useRef(backgroundServing);
   backgroundServingRef.current = backgroundServing;
   const [bunkerReconnectNonce, setBunkerReconnectNonce] = useState(0);
@@ -760,7 +773,7 @@ function AppContent() {
   // `no-store`, so each update() reliably picks up the new worker.
   const { needRefresh, updateServiceWorker } = useSwUpdate();
 
-  const { identity, loading: identityLoading, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName: updateDisplayNameRaw, addPersona: addPersonaRaw, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: reloadIdentity } = useIdentity(encryptionKey,
+  const { identity, loading: identityLoading, loadError: identityLoadError, create, restore, restoreWithProfile, importNsec, importLiteMnemonic, addImportedPersona, addImportedPersonas, addHeartwoodKeyPersona, markBackedUp, switchPrimary, activateNaturalPerson, updatePhoto, updateDisplayName: updateDisplayNameRaw, addPersona: addPersonaRaw, setExtraPersonaHidden, removeExtraPersona, reorderExtraPersonas, applyRemotePersonas, setPersonaAvatar, clearPersonaAvatar, setPersonaContactAvatar, clearPersonaContactAvatar, setPersonaPublicProfile, clearPersonaPublicProfile, setSlotNip05Check, setSlotFollowsImport, reload: reloadIdentity } = useIdentity(encryptionKey,
     // `deleteOwnBlob` is declared further down; it only runs when a persona is deleted.
     { deleteBlob: (domain, hash, server) => deleteOwnBlob(domain, hash, server) });
   const activePubkey = identity ? getActivePubkey(identity) : undefined;
@@ -868,13 +881,9 @@ function AppContent() {
   // (bunker mode, family-bunker §11.1.3) can be assigned here alongside the
   // local-mode LocalSigningBackend — both satisfy the interface.
   const [proBackend, setProBackend] = useState<DecryptingSigningBackend | null>(null);
-  // Current roster for LeadAddStaff — fetched from relay before entering the page
-  // to prevent the append replacing the entire existing roster (§6.9 fix).
-  // null = not yet fetched; [] = fetched and empty (first-time add); populated = fetched members.
-  const [leadAddStaffRoster, setLeadAddStaffRoster] = useState<RosterMember[] | null>(null);
-  const [leadAddStaffRosterLoading, setLeadAddStaffRosterLoading] = useState(false);
-  // Current roster+delegates for LeadManageDelegates — same fetch-then-update pattern.
-  const [manageDelegatesRoster, setManageDelegatesRoster] = useState<{ members: RosterMember[]; delegates: string[] } | null>(null);
+  // Current roster+delegates for LeadManageDelegates — fetched from relay before entering the page.
+  // null = not yet fetched; 'failed' = could not be read, so nothing may be published over it.
+  const [manageDelegatesRoster, setManageDelegatesRoster] = useState<{ members: RosterMember[]; delegates: string[] } | 'failed' | null>(null);
   const [manageDelegatesLoading, setManageDelegatesLoading] = useState(false);
 
   const { anchor: proAnchor, isLoading: proAnchorLoading, publish: proAnchorPublish } = useProRoleAnchor(
@@ -1220,6 +1229,8 @@ function AppContent() {
   /** Deferred persona switch — applied visually immediately, persisted when encryptionKey becomes available */
   const [pendingKeypairSwitch, setPendingKeypairSwitch] = useState<'natural-person' | 'persona' | null>(null);
   const [pendingVerifyRequest, setPendingVerifyRequest] = useState<VerifyRequest | null>(null);
+  const pendingVerifyRequestRef = useRef(pendingVerifyRequest);
+  pendingVerifyRequestRef.current = pendingVerifyRequest;
   /** True when the pending verify request arrived via the ?verify= URL mount handler; triggers redirect-back on approve/deny. */
   const [verifyArrivedViaUrl, setVerifyArrivedViaUrl] = useState(false);
   const [pendingConnectRequest, setPendingConnectRequestState] = useState<NostrConnectRequest | null>(null);
@@ -2108,7 +2119,11 @@ function AppContent() {
   // the credential had been earned locally.
   const legacyCredentialBackend = preferences.signingMode === 'bunker'
     ? npBunkerBackend : nip07Backend ?? backends?.naturalPerson ?? null;
-  const { remoteState: credentialsRemoteState } = useCredentialsSync({
+  const {
+    remoteState: credentialsRemoteState,
+    retryRead: retryCredentialBackupRead,
+    replaceUnreadable: replaceUnreadableCredentialBackup,
+  } = useCredentialsSync({
     readEnabled: credentialsUseLegacy,
     publishEnabled: credentialsUseLegacy && legacyPrivateWrite('credentials'),
     identity: legacyRailIdentity(preferences.signingMode, identity),
@@ -2238,7 +2253,9 @@ function AppContent() {
   }, [encryptionKey, isPairedChild, childRules, grantsForSync, dependants, mutateDependantRecord, reloadChildRules, reloadDependants]);
 
   useChildRulesSync({
-    publishEnabled: !isPairedChild && legacyPrivateWrite('settings'),
+    // Not gated on the settings vault: the vault does not carry child rules, so
+    // this record is their only backup and their only way to another device.
+    publishEnabled: !isPairedChild,
     identity: isPairedChild ? null : identity,
     npBackend: npBunkerBackend ?? nip07Backend ?? backends?.naturalPerson ?? null,
     relays: syncRelays,
@@ -2264,7 +2281,7 @@ function AppContent() {
     dependants,
     relayUrl: preferences.relayUrl ?? DEFAULT_RELAY_URL,
     encryptionKey,
-    guardianName: identity?.naturalPerson.displayName || identity?.persona.displayName,
+    guardianName: guardianNameForChildren(identity),
   });
 
   // Guardian-side persona-inventory publisher — pushes the full persona
@@ -2658,6 +2675,8 @@ function AppContent() {
   }), [preferences.signingMode, identity, activeDependant, childModeNow, carousel.childDependant?.id, dependants.length]);
 
   const contactsIdentityLists = useMemo(() => contactIdentityLists(identity, activeDependant), [identity, activeDependant]);
+  /** For this screen's labels only (see `identityListsForDisplay`). */
+  const contactsIdentityChoices = useMemo(() => identityListsForDisplay(contactsIdentityLists), [contactsIdentityLists]);
   const defaultContactsIdentity = contactsIdentityLists.find(l => l.ownerIdentityPubkey === carousel.activeIdentity.publicKey)?.ownerIdentityPubkey
     ?? contactsIdentityLists[0]?.ownerIdentityPubkey ?? '';
   const [contactCardSearch, setContactCardSearch] = useState('');
@@ -2916,7 +2935,10 @@ function AppContent() {
     // A device that already holds a Keep shows the My Keep row (a local read, no network).
     let cancelled = false;
     void hasSavedKeeps(encryptionKey).then(has => { if (has && !cancelled) void setShowMyKeep(true); });
-    const timer = setTimeout(() => { void catchUpKeeps(keepDepsFor(identity, encryptionKey)).catch(() => undefined); }, 4000);
+    // Locking (the key cleared, not the page hidden) ends it: nothing more is signed or sent.
+    const key = encryptionKey, owner = identity.naturalPerson.publicKey;
+    const isCurrent = () => inviteSession.current.key === key && inviteSession.current.owner === owner;
+    const timer = setTimeout(() => { void catchUpKeeps({ ...keepDepsFor(identity, key), isCurrent }).catch(() => undefined); }, 4000);
     return () => { cancelled = true; clearTimeout(timer); };
     // The identity object changes with every edit; the persona keys and the lock are what matter here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5405,8 +5427,9 @@ function AppContent() {
     hasOperatorKey: !!heartwoodOperator.credential,
     activeGrantCount: contactsGrantRows.filter((g) => !g.revokedAt).length,
     childDirect,
+    bots: botInventory,
     hasBunkerRouter: !!bunkerRouter,
-  }), [identity, dependants, preferences.signingMode, heartwoodOperator.credential, contactsGrantRows, childDirect, bunkerRouter]);
+  }), [identity, dependants, botInventory, preferences.signingMode, heartwoodOperator.credential, contactsGrantRows, childDirect, bunkerRouter]);
   const knownPlaceCountActive = carousel.activeIdentity.publicKey ? knownPlacesFor(carousel.activeIdentity.publicKey).length : 0;
   const openKnownPlaces = useCallback(() => {
     // Only owner and bot rows have a places column; from a dependant or the
@@ -6421,6 +6444,7 @@ function AppContent() {
         const { exempt } = await SignetNative.isBatteryExempt();
         if (!exempt) await SignetNative.requestBatteryExemption();
       } catch { /* user can grant later from settings */ }
+      if (deletingIdentityRef.current) return;
       try {
         await SignetNative.startBunkerService({ pubkeysCsv: bunkerServePubkeysCsv, relayUrl: bunkerServeRelayUrl });
       } catch { return; }
@@ -6454,13 +6478,27 @@ function AppContent() {
   // Screen stays on while a stay-awake window is open (foreground only).
   useScreenWakeLock(stayAwakeUntil !== null);
 
-  // Upgrade path: existing account without auth — trigger setup once
+  // An existing identity with no PIN or biometric: an old unencrypted one gets
+  // its first key; an encrypted one lost its key mid-setup and gets a notice.
+  const storedAtStartRef = useRef<string | null | undefined>(undefined);
+  const [unfinishedSetupId, setUnfinishedSetupId] = useState<string | null>(null);
   useEffect(() => {
-    if (!identityLoading && !prefsLoading && identity && !isAuthSetUp() && !pendingEncryptionKey && !encryptionKey) {
-      setPendingEncryptionKey(generateEncryptionKey());
+    if (identityLoading || prefsLoading || identityLoadError) return;
+    if (storedAtStartRef.current === undefined) {
+      storedAtStartRef.current = identity?.id ?? null;
+      // A service left running for a Signet that was deleted has no switch anywhere.
+      if (!identity && isNativeApp()) void SignetNative.stopBunkerService().catch(() => {});
     }
+    const action = missingLockAction({
+      identity,
+      authSetUp: isAuthSetUp(),
+      hasKey: !!pendingEncryptionKey || !!encryptionKey,
+      storedAtStart: storedAtStartRef.current,
+    });
+    if (action === 'new-key') setPendingEncryptionKey(generateEncryptionKey());
+    setUnfinishedSetupId(action === 'unfinished' ? identity!.id : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identityLoading, prefsLoading, identity?.id]);
+  }, [identityLoading, prefsLoading, identityLoadError, identity?.id]);
 
   // Auto-prompt for unlock on paired-child installs. The kid's app is
   // functionally useless while locked: the persona-inventory consumer
@@ -6655,12 +6693,26 @@ function AppContent() {
       unlocked: !!encryptionKey,
       prefsLoading,
       enabledPref: preferences.backgroundBunkerEnabled,
+      bunkerEnabled: bunkerServerEnabled,
+      deleting: deletingIdentity,
       serving: backgroundServing,
       inFlight: alwaysOnArmInFlightRef.current,
       servePubkeyCount: bunkerRoutes.length,
     })) return;
     void handleSetBackgroundServing(true);
-  }, [childDirect, encryptionKey, prefsLoading, preferences.backgroundBunkerEnabled, backgroundServing, bunkerRoutes.length, handleSetBackgroundServing]);
+  }, [childDirect, encryptionKey, prefsLoading, preferences.backgroundBunkerEnabled, bunkerServerEnabled, deletingIdentity, backgroundServing, bunkerRoutes.length, handleSetBackgroundServing]);
+
+  // Bunker off: nothing is served, so nothing may keep the app unlocked. Always
+  // on is paused, not forgotten — the preference stays and the effect above
+  // resumes it when the switch is back on (a guardian's background child
+  // requests depend on it). The service is stopped even when this page did not
+  // start it: after a swipe-away or a reboot it runs on its own.
+  useEffect(() => {
+    if (childDirect || prefsLoading || bunkerServerEnabled) return;
+    if (stayAwakeUntil !== null) closeStayAwake();
+    if (isNativeApp()) void SignetNative.stopBunkerService().catch(() => {});
+    if (backgroundServing) setBackgroundServing(false);
+  }, [childDirect, prefsLoading, bunkerServerEnabled, stayAwakeUntil, backgroundServing, closeStayAwake]);
 
   // A direct child's Bunker tab has no always-on or time controls, so a window
   // armed before that must not keep auto-lock suspended with no way to stop it.
@@ -6694,11 +6746,12 @@ function AppContent() {
       unlocked: !!encryptionKey || !!pendingEncryptionKey,
       promptOpen: showAuthPrompt,
       enabledPref: preferences.backgroundBunkerEnabled,
+      bunkerEnabled: bunkerServerEnabled,
       pairedChild: preferences.signingMode === 'paired-child',
     })) return;
     alwaysOnUnlockPromptRef.current = true;
     void requestAuth({ purpose: 'unlock-app' });
-  }, [identityLoading, prefsLoading, identity, encryptionKey, pendingEncryptionKey, showAuthPrompt, preferences.backgroundBunkerEnabled, preferences.signingMode, requestAuth]);
+  }, [identityLoading, prefsLoading, identity, encryptionKey, pendingEncryptionKey, showAuthPrompt, preferences.backgroundBunkerEnabled, bunkerServerEnabled, preferences.signingMode, requestAuth]);
 
   // My Keep reads the encrypted Keeps and signs with a persona's key, so it needs the
   // unlocked app like every other page that does. Opening it locked asks for the PIN
@@ -7421,6 +7474,21 @@ function AppContent() {
 
   const [pairChildFlow, setPairChildFlow] = useState(false);
 
+  /** The unfinished-setup notice's confirmed "start again": clears this device. */
+  const handleStartSetupAgain = useCallback(async () => {
+    // Another tab finished the setup meanwhile: there is something to open now.
+    if (isAuthSetUp()) { window.location.reload(); return; }
+    const toPairing = isPairedChild;
+    await purgeAllUserData();
+    clearAuthData();
+    await reloadPreferences();
+    storedAtStartRef.current = null;
+    setUnfinishedSetupId(null);
+    // A child's phone goes back to pairing, never to adult onboarding.
+    setPairChildFlow(toPairing);
+    await reloadIdentity();
+  }, [isPairedChild, reloadPreferences, reloadIdentity]);
+
   /**
    * Paired-child re-pair handler. When the
    * guardian's per-dep bunker endpoint has been revoked + regenerated
@@ -7593,14 +7661,7 @@ function AppContent() {
     } finally { tap?.end(); }
   }, [encryptionKey, identity, bunkerBackend, reloadIdentity, reloadPreferences, setBackgroundBunkerEnabled]);
 
-  const handleDeleteIdentity = useCallback(async ({ takeDownOnNostr }: { takeDownOnNostr: boolean }) => {
-    // Proof-of-presence gate: the most destructive action in the app must cost
-    // an unlock. Falls through only if no PIN/biometric was ever set up.
-    if (isAuthSetUp()) {
-      const key = await requestFreshAuth({ purpose: 'delete-my-signet' });
-      if (!key) return;
-    }
-
+  const deleteIdentityAndReload = useCallback(async ({ takeDownOnNostr }: { takeDownOnNostr: boolean }) => {
     // Native only: tear down the foreground bunker service before wiping
     // IDB. Without this, the FGS keeps running post-delete and
     // BootReceiver re-arms it across reboots, polling the relay for the
@@ -7686,11 +7747,32 @@ function AppContent() {
     await purgeAllUserData();
     clearAuthData();
     setEncryptionKey(null);
+    // Again: an arm already under way when deletion began may have landed since.
+    if (isNativeApp()) {
+      try { await SignetNative.stopBunkerService(); } catch { /* best-effort */ }
+    }
     window.location.reload();
-  }, [requestFreshAuth, identity, dependants, preferences.relayUrl, bunkerRouter, tombstoneGrantsFor, childDirect]);
+  }, [identity, dependants, preferences.relayUrl, bunkerRouter, tombstoneGrantsFor, childDirect]);
+
+  const handleDeleteIdentity = useCallback(async (opts: { takeDownOnNostr: boolean }) => {
+    // Proof-of-presence gate: the most destructive action in the app must cost
+    // an unlock. Falls through only if no PIN/biometric was ever set up.
+    if (isAuthSetUp()) {
+      const key = await requestFreshAuth({ purpose: 'delete-my-signet' });
+      if (!key) return;
+    }
+    setDeletingIdentity(true);
+    try {
+      await deleteIdentityAndReload(opts);
+    } catch (err) {
+      // Still here: let always-on serve again.
+      setDeletingIdentity(false);
+      throw err;
+    }
+  }, [requestFreshAuth, deleteIdentityAndReload]);
 
   const handleConnectSigner = useCallback(async (bunkerUri: string) => {
-    if (!encryptionKey) return;
+    if (!encryptionKey) throw new Error('Unlock My Signet first, then try again.');
     if (!identity) return;
     // Backup gate: deleting the mnemonic below is irreversible without a
     // prior backup. Enforce here, not just in the UI, so any caller-path
@@ -7722,14 +7804,12 @@ function AppContent() {
     // on disk" — the scenario that would silently defeat the whole point
     // of moving root-key custody to Heartwood.
     try {
-      const stripped: import('./types').SignetIdentity = {
-        ...identity,
-        mnemonic: '',
-        naturalPerson: { ...identity.naturalPerson, privateKey: '' },
-        persona: { ...identity.persona, privateKey: '' },
-        extraPersonas: identity.extraPersonas?.map((ep) => ({ ...ep, privateKey: '' })),
-      };
-      await saveIdentityEncrypted(stripped, encryptionKey);
+      // From storage, not from state: just after an unlock state can still hold
+      // the record without its keys, and saving that would blank the imported
+      // ones this is meant to keep.
+      const stored = await loadIdentityDecrypted(identity.id, encryptionKey);
+      if (!stored) throw new Error('No identity loaded.');
+      await saveIdentityEncrypted(stripIdentityForSigner(stored), encryptionKey);
     } catch (err) {
       await deleteBunkerSecret();
       bunker.destroy();
@@ -7955,7 +8035,7 @@ function AppContent() {
         const seen = await getSyncSeen(owner, LEGACY_CREDENTIALS_TAG);
         if (!isCurrent()) throw new Error('Credential backup session ended');
         const remote = await fetchCredentialsSync(owner, backend, syncRelays.read, undefined, undefined, 'complete');
-        if (!isCurrent() || remote === 'unreachable' || (seen && (!remote || remote.createdAt < seen.createdAt))) {
+        if (!isCurrent() || remote === 'unreachable' || remote === 'unreadable' || (seen && (!remote || remote.createdAt < seen.createdAt))) {
           throw new Error('The older credential backup could not be checked. Try again when connected.');
         }
         if (remote) await args.adapter.merge(JSON.stringify({ v: 1, credentials: remote.credentials }), remote.createdAt);
@@ -8029,7 +8109,9 @@ function AppContent() {
     ready: contactsImport.status === 'done' && !dependantsLoading
       && (preferences.signingMode !== 'bunker' || signerStatus === 'connected')
       && !ownerHoldsBackups,
-    migrationReady: (credentialBackupSourceReady || ['choose', 'enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode))
+    // An unreadable older credential backup holds credentials only, not every backup.
+    holdCredentials: credentialsRemoteState === 'unreadable' && credentialsUseLegacy,
+    migrationReady: (credentialBackupSourceReady || credentialsRemoteState === 'unreadable' || ['choose', 'enrolling', 'protected', 'rotating', 'retired'].includes(credentialBackupMode))
       && [personasRemoteState, dependantsRemoteState, grantsRemoteState,
         contactsRemoteState, contactsV2RemoteState, contactsGrantsRemoteState]
         .every(state => state === 'present' || state === 'never-seen'),
@@ -8999,7 +9081,7 @@ function AppContent() {
     startRouterProbe(candidate, clientSecret);
   }, [encryptionKey, isPairedChild, preferences.signingMode, bunkerRouter, bunkerBackend, reloadPreferences, startRouterProbe, identity]);
 
-  const handleApproveVerification = useCallback(() => {
+  const handleApproveVerification = useCallback(async () => {
     if (!pendingVerifyRequest) return;
     const credToUse = pickCredential(credentials, pendingVerifyRequest, Math.floor(Date.now() / 1000));
     if (!credToUse) {
@@ -9042,11 +9124,18 @@ function AppContent() {
       // AND a sessionPubkey to gift-wrap to. Without a recipient key we'd be
       // putting a credential on the relay in cleartext, which is no longer
       // permitted (see relay-publish.ts).
-      if (pendingVerifyRequest.relayUrl && activeBackend && pendingVerifyRequest.sessionPubkey) {
-        publishVerifyResponseToRelay(response, pendingVerifyRequest.relayUrl, activeBackend, pendingVerifyRequest.sessionPubkey).catch(() => {
-          // Relay publish is best-effort — the same-device broadcast above
-          // already delivered the response.
-        });
+      if (pendingVerifyRequest.relayUrl && pendingVerifyRequest.sessionPubkey) {
+        const sending = activeBackend
+          ? publishVerifyResponseToRelay(response, pendingVerifyRequest.relayUrl, activeBackend, pendingVerifyRequest.sessionPubkey).catch(() => false)
+          : Promise.resolve(false);
+        // A redirect back carries the answer itself. Otherwise the site is on
+        // another device, where the broadcast above reaches nothing: say so
+        // when the relay did not take the answer.
+        if (!(verifyArrivedViaUrl && pendingVerifyRequest.callbackUrl)) {
+          if (!await sending) throw new Error("The answer couldn't be sent to the website. Check your connection, then try again.");
+          // Denied, or replaced by another request, while it was being sent.
+          if (pendingVerifyRequestRef.current !== pendingVerifyRequest) return;
+        }
       }
     }
     const callback = pendingVerifyRequest.callbackUrl;
@@ -12154,15 +12243,31 @@ function AppContent() {
     setContactsGrantPairedChildRequest(pendingContactsGrantV2);
   }, [pendingContactsGrantV2, prefsLoading, isPairedChild]);
 
+  const reloadApp = () => window.location.reload();
+
   // Loading
   if (identityLoading || prefsLoading) {
+    // Waiting on another tab never ends by itself, so say what it waits for.
+    if (storageState === 'blocked') return <StorageProblem problem="blocked" onReload={reloadApp} />;
     return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', color: 'var(--text-secondary)' }}>Loading...</div>;
   }
+
+  // Before onboarding, always: `identity` is null here because it could not be
+  // read, and offering to create one would look like the old one is gone.
+  // A full reload is the retry, since every other hook's read failed too.
+  if (identityLoadError) return <StorageProblem problem="failed" onReload={reloadApp} />;
 
   // Pending auth setup (new account or bunker onboarding) — must check before !identity
   // because bunker onboarding saves identity to IndexedDB but useIdentity hasn't reloaded yet
   if (pendingEncryptionKey) {
     return <SetupAuth encryptionKey={pendingEncryptionKey} onComplete={handleSetupComplete} />;
+  }
+
+  // After the setup above: its key is only in memory, and a reload would lose it.
+  if (storageState === 'outdated') return <StorageProblem problem="outdated" onReload={reloadApp} />;
+
+  if (identity && identity.id === unfinishedSetupId) {
+    return <UnfinishedSetupNotice pairedChild={isPairedChild} onStartAgain={handleStartSetupAgain} />;
   }
 
   // Auth gate removed from app entry — identity public data loads without auth.
@@ -12376,6 +12481,19 @@ function AppContent() {
         ? `Your ${missingBackupList} backup is missing from your relay. If this device holds it it will be republished; check the relay if this keeps happening.`
         : `Your ${missingBackupList} backups are missing from your relay. If this device holds them they will be republished; check the relay if this keeps happening.`}
     </div>
+  ) : null;
+
+  // A credential backup that is there but will not open. Nothing is saved over
+  // it until the owner says so; once the private vault holds the credentials
+  // the older copy no longer matters.
+  const credentialVaultStatus = privateVaultHealth.datasets[vaultPurpose('credentials')];
+  const credentialBackupUnreadableBanner = (!isPairedChild && !signInChildMode && credentialsUseLegacy
+    && credentialsRemoteState === 'unreadable'
+    && (!privateVaultSupported || (credentialVaultStatus && !credentialVaultStatus.canonical))) ? (
+    <CredentialBackupUnreadableBanner
+      onRetry={retryCredentialBackupRead}
+      onReplace={replaceUnreadableCredentialBackup}
+    />
   ) : null;
 
   // Neither banner shows in child mode: their buttons re-run the guardian's
@@ -12642,11 +12760,11 @@ function AppContent() {
       {childReadyNotice}
     </>
   ) : null;
-  const topBannersFor = (signer: React.ReactNode) => (updateBanner || signer || syncBackupBanner || privateVaultApprovalBanner || ownerAgainBanner
+  const topBannersFor = (signer: React.ReactNode) => (updateBanner || signer || syncBackupBanner || credentialBackupUnreadableBanner || privateVaultApprovalBanner || ownerAgainBanner
     || contactsBackupTooLargeBanner
     || contactsGrantsBackupBanner || contactsGrantsSkippedBanner || contactsGrantPairedChildBanner || nativeLinkNothingToOpenBanner || childModeInviteDroppedBanner || keepInviteNoticeBanner || addDependantRefusedBanner || appPermissionNoticeBanner
     || personasSkippedBanner || restoreNoBackupBanner || childApprovalsBanner) ? (
-    <div className="app-notices">{updateBanner}{signer}{syncBackupBanner}{privateVaultApprovalBanner}{ownerAgainBanner}{contactsBackupTooLargeBanner}
+    <div className="app-notices">{updateBanner}{signer}{syncBackupBanner}{credentialBackupUnreadableBanner}{privateVaultApprovalBanner}{ownerAgainBanner}{contactsBackupTooLargeBanner}
       {contactsGrantsBackupBanner}{contactsGrantsSkippedBanner}{contactsGrantPairedChildBanner}{nativeLinkNothingToOpenBanner}{childModeInviteDroppedBanner}{keepInviteNoticeBanner}{addDependantRefusedBanner}{appPermissionNoticeBanner}
       {personasSkippedBanner}{restoreNoBackupBanner}{childApprovalsBanner}</div>
   ) : null;
@@ -12751,6 +12869,8 @@ function AppContent() {
           onDeny={nip55.deny}
           onDenyAlways={nip55.denyAlways}
         />
+      ) : nip55.guardianWait && childDirect && !showAuthPrompt ? (
+        <GuardianWaitOverlay wait={nip55.guardianWait} onCancel={nip55.cancelGuardianWait} />
       ) : null;
 
   // Home, where a guardian spends most of their time: without this a child's
@@ -13369,6 +13489,10 @@ function AppContent() {
         <Profile
           identity={identity!}
           onUpdateName={async (name) => { await updateDisplayName('natural-person', name); }}
+          realIdentityActive={npActive}
+          // No key for it on this signer: nothing to set up from here.
+          onSetUpRealIdentity={!isPairedChild && identity?.naturalPerson.publicKey
+            ? () => navigateTo('activate-real-identity', { returnTo: 'settings-profile' }) : undefined}
           nameManagedNote={isPairedChild ? CHILD_SIDE_COPY.namesGuardianManaged : undefined}
           onUpdatePhoto={() => navigateTo('photo-capture')}
           ownBadge={ownBadge}
@@ -14290,9 +14414,12 @@ function AppContent() {
     );
   }
 
+  // Professional actions ask for the PIN themselves, so each page here must draw
+  // the prompt (authOverlay), or the action waits for ever.
   if (page === 'settings-professional' && identity) {
     return (
       <Layout title="Professional role" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <Professional
           anchor={proAnchor}
           isLoading={proAnchorLoading}
@@ -14316,6 +14443,7 @@ function AppContent() {
   if (page === 'sub-role-pro-dashboard' && proPersonaPubkey) {
     return (
       <Layout title="Professional role" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <SubRoleProDashboard
           claimedFirm={selfCertClaimedFirm}
           claimedFirmKind={selfCertClaimedFirmKind}
@@ -14325,7 +14453,8 @@ function AppContent() {
           proPersonaPubkey={proPersonaPubkey}
           isChainConfirmed={isChainConfirmedSubRole}
           onIssueSelfCert={() => navigateTo('self-cert-issue')}
-          onAttest={() => navigateTo('pro-attest')}
+          // No `onAttest` yet: the credential it makes is published unencrypted and
+          // names the person, the firm and the relationship.
           onBack={() => navigateBack()}
         />
       </Layout>
@@ -14335,6 +14464,7 @@ function AppContent() {
   if (page === 'self-cert-issue' && effectiveProBackend && proPersonaPubkey) {
     return (
       <Layout title="Issue credential" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <SelfCertIssue
           professionKind={selfCertProfessionKind}
           prefilledFirm={selfCertClaimedFirm || undefined}
@@ -14359,24 +14489,28 @@ function AppContent() {
       confirmedSelfCertClaimedFirmKind === 'SRA-FirmNumber' ? 'solicitor-firm' :
       selfCertProfessionKind;
     return (
-      <ProAttest
-        professionKind={professionKind}
-        prefilledFirm={confirmedSelfCertClaimedFirm || undefined}
-        prefilledFirmKind={confirmedSelfCertClaimedFirmKind || undefined}
-        prefilledRole={confirmedSelfCertClaimedRole || undefined}
-        proBackend={effectiveProBackend}
-        proPersonaPubkey={proPersonaPubkey}
-        requestFreshAuth={requestFreshAuth}
-        onComplete={() => navigateReplace('sub-role-pro-dashboard')}
-        onSave={addCredential}
-        onBack={() => navigateBack()}
-      />
+      <>
+        {authOverlay}{nip55Overlay}
+        <ProAttest
+          professionKind={professionKind}
+          prefilledFirm={confirmedSelfCertClaimedFirm || undefined}
+          prefilledFirmKind={confirmedSelfCertClaimedFirmKind || undefined}
+          prefilledRole={confirmedSelfCertClaimedRole || undefined}
+          proBackend={effectiveProBackend}
+          proPersonaPubkey={proPersonaPubkey}
+          requestFreshAuth={requestFreshAuth}
+          onComplete={() => navigateReplace('sub-role-pro-dashboard')}
+          onSave={addCredential}
+          onBack={() => navigateBack()}
+        />
+      </>
     );
   }
 
   if (page === 'pro-onboarding' && identity && (effectiveProBackend ?? activeBackend)) {
     return (
       <Layout title="Set up Professional role" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <ProOnboarding
           leadPubkeyHex={proPersonaPubkey ?? ''}
           backend={effectiveProBackend ?? activeBackend!}
@@ -14391,6 +14525,7 @@ function AppContent() {
   if (page === 'pro-dashboard' && proAnchor) {
     return (
       <Layout title="Professional dashboard" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <ProDashboard
           anchor={proAnchor}
           backend={effectiveProBackend ?? activeBackend}
@@ -14406,9 +14541,8 @@ function AppContent() {
   }
 
   // Lead Add Staff page (Phase 7, Task 17)
-  // Fix: fetch the current kind-30202 roster from relay before rendering so that
-  // buildRosterAppendEvent receives the existing members — otherwise the append
-  // would publish a fresh event with only the new pubkey, silently dropping prior staff.
+  // The page reads the current kind-30202 roster itself, just before it publishes,
+  // and refuses when it can't: the event replaces the whole roster.
   if (page === 'lead-add-staff' && proAnchor && effectiveProBackend) {
     const anchorContext = {
       registry: proAnchor.registry,
@@ -14419,70 +14553,16 @@ function AppContent() {
       jurisdiction: proAnchor.jurisdiction,
       leadPubkey: proPersonaPubkey ?? proAnchor.pubkey,
     };
-    const dTagValue = `${proAnchor.registry}:${proAnchor.identifier}`;
-    // Fetch current roster from relay if not yet loaded for this session.
-    // null = not yet fetched; [] = fetched (empty); populated array = existing members.
-    // This ensures buildRosterAppendEvent receives the full existing roster so the
-    // new kind-30202 event preserves all previously-added staff.
-    if (leadAddStaffRoster === null && !leadAddStaffRosterLoading && proPersonaPubkey) {
-      void (async () => {
-        setLeadAddStaffRosterLoading(true);
-        try {
-          const events = await fetchEvents([{
-            kinds: [PRO_ROSTER],
-            authors: [proPersonaPubkey],
-            '#d': [dTagValue],
-            limit: 1,
-          }]);
-          // Verify the roster was actually signed by the lead — a hostile relay
-          // could substitute member/delegate tags, causing the lead to re-publish
-          // an attacker-shaped roster under their own sig. Audit-3 catch.
-          const raw = events[0] as unknown as { pubkey: string; sig: string; id: string } | undefined;
-          const rosterEvent = verifiedAuthoredEvent(raw, proPersonaPubkey);
-          if (rosterEvent) {
-            const tags = (rosterEvent as unknown as { tags: string[][] }).tags;
-            const members: RosterMember[] = tags
-              .filter(t => t[0] === 'p' && typeof t[1] === 'string')
-              .map(t => ({ pubkey: t[1], role: t[2] ?? '', scope: t[3] }));
-            setLeadAddStaffRoster(members);
-          } else {
-            // No prior roster event — first-time add, empty is correct.
-            setLeadAddStaffRoster([]);
-          }
-        } catch {
-          // Relay unavailable — proceed with empty roster (first-time add is safe;
-          // subsequent adds may lose prior members but this is better than a crash).
-          setLeadAddStaffRoster([]);
-        } finally {
-          setLeadAddStaffRosterLoading(false);
-        }
-      })();
-    }
-    if (leadAddStaffRoster === null || leadAddStaffRosterLoading) {
-      return (
-        <Layout title="Add staff" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
-          <div style={{ padding: 24, textAlign: 'center' }}>
-            <p style={{ color: 'var(--text-secondary)', marginTop: 48 }}>Loading current roster…</p>
-          </div>
-        </Layout>
-      );
-    }
     return (
-      <Layout title="Add staff" showBack onBack={() => { setLeadAddStaffRoster(null); navigateBack(); }} {...guardianLayoutProps}>
+      <Layout title="Add staff" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <LeadAddStaff
           anchorContext={anchorContext}
-          currentRosterMembers={leadAddStaffRoster}
           proBackend={effectiveProBackend}
           requestAuth={requestAuth}
           requestFreshAuth={requestFreshAuth}
-          onComplete={() => {
-            setLeadAddStaffRoster(null);
-            navigateReplace('pro-dashboard');
-          }}
-          onBack={() => {
-            setLeadAddStaffRoster(null);
-            navigateBack();
-          }}
+          onComplete={() => navigateReplace('pro-dashboard')}
+          onBack={() => navigateBack()}
         />
       </Layout>
     );
@@ -14500,36 +14580,14 @@ function AppContent() {
       jurisdiction: proAnchor.jurisdiction,
       leadPubkey: proPersonaPubkey ?? proAnchor.pubkey,
     };
-    const dTagValue = `${proAnchor.registry}:${proAnchor.identifier}`;
     // Fetch current roster if not yet loaded for this page visit.
     if (manageDelegatesRoster === null && !manageDelegatesLoading && proPersonaPubkey) {
       void (async () => {
         setManageDelegatesLoading(true);
         try {
-          const events = await fetchEvents([{
-            kinds: [PRO_ROSTER],
-            authors: [proPersonaPubkey],
-            '#d': [dTagValue],
-            limit: 1,
-          }]);
-          // Verify the roster was actually signed by the lead — audit-3 sibling
-          // to the staff-add fetch above.
-          const raw = events[0] as unknown as { pubkey: string; sig: string; id: string } | undefined;
-          const rosterEvent = verifiedAuthoredEvent(raw, proPersonaPubkey);
-          if (rosterEvent) {
-            const tags = (rosterEvent as unknown as { tags: string[][] }).tags;
-            const members: RosterMember[] = tags
-              .filter(t => t[0] === 'p' && typeof t[1] === 'string')
-              .map(t => ({ pubkey: t[1], role: t[2] ?? '', scope: t[3] }));
-            const delegates: string[] = tags
-              .filter(t => t[0] === 'delegate' && typeof t[1] === 'string')
-              .map(t => t[1]);
-            setManageDelegatesRoster({ members, delegates });
-          } else {
-            setManageDelegatesRoster({ members: [], delegates: [] });
-          }
+          setManageDelegatesRoster(await fetchLatestRoster(anchorContext, proPersonaPubkey) ?? 'failed');
         } catch {
-          setManageDelegatesRoster({ members: [], delegates: [] });
+          setManageDelegatesRoster('failed');
         } finally {
           setManageDelegatesLoading(false);
         }
@@ -14538,17 +14596,26 @@ function AppContent() {
     if (manageDelegatesRoster === null || manageDelegatesLoading) {
       return (
         <Layout title="Manage delegates" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+          {authOverlay}{nip55Overlay}
           <div style={{ padding: 24, textAlign: 'center' }}>
             <p style={{ color: 'var(--text-secondary)', marginTop: 48 }}>Loading current roster…</p>
           </div>
         </Layout>
       );
     }
+    if (manageDelegatesRoster === 'failed') {
+      return (
+        <Layout title="Manage delegates" showBack onBack={() => { setManageDelegatesRoster(null); navigateBack(); }} {...guardianLayoutProps}>
+          {authOverlay}{nip55Overlay}
+          <RosterLoadFailed onRetry={() => setManageDelegatesRoster(null)} />
+        </Layout>
+      );
+    }
     return (
       <Layout title="Manage delegates" showBack onBack={() => { setManageDelegatesRoster(null); navigateBack(); }} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <LeadManageDelegates
           currentDelegates={manageDelegatesRoster.delegates}
-          currentMembers={manageDelegatesRoster.members}
           anchorCtx={anchorContext}
           proBackend={effectiveProBackend}
           onComplete={() => {
@@ -14570,6 +14637,7 @@ function AppContent() {
     // Anchor gone (revoked or relay miss) — fall back to gateway
     return (
       <Layout title="Professional role" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
+        {authOverlay}{nip55Overlay}
         <Professional
           anchor={null}
           isLoading={false}
@@ -14650,7 +14718,7 @@ function AppContent() {
               await enablePictureBackup();
             },
           } : undefined}
-          lists={contactsIdentityLists}
+          lists={contactsIdentityChoices}
           onReviewAppList={(grantId, accept) => contactsV2.reviewAppList(record.contactId, grantId, accept)}
           onLinkList={(key) => contactsV2.linkList(record.contactId, key)}
           onUnlinkList={async (key) => {
@@ -14772,7 +14840,7 @@ function AppContent() {
   if (page === 'contact-invite-send' && pendingContactInvite && !isPairedChild) {
     const invite = parseContactInviteLink(pendingContactInvite, Math.floor(Date.now() / 1000));
     const finish = () => { setPendingContactInvite(undefined); setPendingInviteSender(undefined); navigateReplace('home'); };
-    const sendPersonas = contactsIdentityLists.map(l => ({ pubkey: l.ownerIdentityPubkey, label: l.label }));
+    const sendPersonas = contactsIdentityChoices.map(l => ({ pubkey: l.ownerIdentityPubkey, label: l.label }));
     const ownPubkeys = [...new Set([...sendPersonas.map(p => p.pubkey),
       ...(identity?.naturalPerson?.publicKey ? [identity.naturalPerson.publicKey.toLowerCase()] : [])])];
     return <Layout title="Send a contact request" showBack onBack={finish} {...guardianLayoutProps}>
@@ -14803,7 +14871,7 @@ function AppContent() {
   if (page === 'contact-invites' && contactsScope.directoryId && !isPairedChild) {
     return <Layout title="Contact invites" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
       <ContactInvites service={inviteService} identityPubkey={contactsWriteIdentity}
-        identityName={contactsIdentityLists.find(i => i.ownerIdentityPubkey === contactsWriteIdentity)?.label ?? 'this identity'}
+        identityName={contactsIdentityChoices.find(i => i.ownerIdentityPubkey === contactsWriteIdentity)?.label ?? 'this identity'}
         relays={syncRelays.write.filter(url => url.startsWith('wss:'))} version={contactsV2Version}
         initialInvite={pendingContactInvite}
         cards={isPairedChild ? undefined : {
@@ -14863,7 +14931,7 @@ function AppContent() {
           onExecute={guardianChildExecute} onAbandon={guardianChildAbandon} onReply={guardianChildReply} onCancel={item => guardianChildCancel(item)}
           onChanged={() => { bumpContactsV2(); pendingGuardianChildRequests.reload(); }} />}
         {isPairedChild && <ChildContactDirectory view={pairedContactDirectory}
-          lists={contactsIdentityLists} selectedList={contactsListIdentity} onSelectList={setContactsIdentityChoice} />}
+          lists={contactsIdentityChoices} selectedList={contactsListIdentity} onSelectList={setContactsIdentityChoice} />}
         {/* D4: replaces the old single "your guardian replied" line — each
             of the 20 most recent requests shows its own distinct status. */}
         {isPairedChild && childContactHistory.length > 0 && <section aria-label="Your contact requests" className="stack">
@@ -14903,7 +14971,7 @@ function AppContent() {
           initialSearch={contactCardSearch}
           initialFollowsOpen={contactsOpenFollows}
           contacts={contactsListIdentity === 'all' ? contactsV2.effective : contactsV2.effective.filter(c => contactBelongsToList(c, contactsListIdentity))}
-          lists={contactsIdentityLists}
+          lists={contactsIdentityChoices}
           pendingLinks={contactsV2.records.reduce((n, r) => n + (r.appIntroductions?.filter(i => i.status === 'pending').length ?? 0), 0)}
           selectedList={contactsListIdentity}
           onSelectList={setContactsIdentityChoice}
@@ -14931,7 +14999,7 @@ function AppContent() {
     return (
       <Layout title="New contact" showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
         <ContactNew
-          subjectName={contactsIdentityLists.find(l => l.ownerIdentityPubkey === contactsWriteIdentity)?.label ?? contactsScope.subjectName}
+          subjectName={contactsIdentityChoices.find(l => l.ownerIdentityPubkey === contactsWriteIdentity)?.label ?? contactsScope.subjectName}
           ownerPubkeyHex={contactsWriteIdentity || undefined}
           ownKeys={contactsIdentityLists.map(l => l.ownerIdentityPubkey)}
           profileRelays={syncRelays.read}
@@ -15080,6 +15148,7 @@ function AppContent() {
           <ApproveVerification
             request={pendingVerifyRequest}
             credential={personaCred}
+            publicKey={activePubkey ?? undefined}
             onApprove={handleApproveVerification}
             onDeny={handleDenyVerification}
             onNavigateGetVerified={() => { setPendingVerifyRequest(null); navigateReplace('get-verified'); }}
@@ -15532,7 +15601,7 @@ function AppContent() {
             void noteDependantAdded({ clearSnooze: identity?.backedUp !== true });
             return dep.id;
           }}
-          onSwitchToDependant={(depId) => { chooseDependantScope(depId); navigateReplace('home'); }}
+          onSwitchToDependant={(depId) => { handleEnterChildMode(depId); navigateReplace('home'); }}
           onPairDevice={(depId) => {
             // The pair page takes this entry's place, so leaving it (Done, back, hardware
             // back) returns to wherever Add Dependant was opened from, never a blank form.
@@ -15568,7 +15637,7 @@ function AppContent() {
       <Layout title={FAMILY_CONTACTS_PAGE_TITLE} showBack onBack={() => { setFamilyContactsUnlocked(false); navigateBack(); }}>
         <FamilyContacts
           identityListsByDirectory={Object.fromEntries(familyDirectoryRefs.map(ref => [ref.directoryId,
-            contactIdentityLists(identity, ref.isOwner ? null : dependants.find(dep => directoryIdForDependant(dep) === ref.directoryId) ?? null),
+            identityListsForDisplay(contactIdentityLists(identity, ref.isOwner ? null : dependants.find(dep => directoryIdForDependant(dep) === ref.directoryId) ?? null)),
           ]))}
           rows={familyManagerRows}
           directories={familyContacts.directories}
@@ -16324,7 +16393,10 @@ function AppContent() {
       {/* Where the child is: a link invite dropped in child mode says so here, not only on Settings. */}
       {childModeInviteDroppedBanner}
       {/* Not in child mode: its button leads to the guardian's security settings and Shamir split. */}
-      {showBackupNudge && !signInChildMode && (
+      {/* One top banner at a time: the pairing and rate-limit ones come first. Only on
+          the owner's identity card, so it never covers a QR, the camera or a child's card. */}
+      {showBackupNudge && !signInChildMode && !showRepairBanner && !rateLimitAlert
+        && carousel.col === 0 && !carousel.activeIdentity.isDependant && (
         <BackupCard
           {...backupNudgeCopy(dependants.map(d => d.displayName))}
           onBackup={() => { navigateTo('settings-security'); }}
@@ -16743,6 +16815,8 @@ function AppContent() {
               isPairedChild={isPairedChild}
               childDirect={childDirect}
               heartwoodByDefault={signInLinkDefault}
+              bunkerServerOn={bunkerServerEnabled}
+              combinedPermission={!!signInAppPermissionsRef.current.get(pendingAuthRequest)}
               heartwoodSigner={preferences.signingMode === 'bunker'}
               heartwoodLinkOffered={!overlayIdentity.isDependant
                 && !!overlayIdentity.publicKey
@@ -16785,7 +16859,7 @@ function AppContent() {
         bunkerPanelOpen={bunkerPanelOpen}
         bunkerTint={bunkerTint({
           serving: backgroundServing || stayAwakeUntil !== null,
-          alwaysOnWanted: isNativeApp() && preferences.backgroundBunkerEnabled === true,
+          alwaysOnWanted: isNativeApp() && bunkerServerEnabled && preferences.backgroundBunkerEnabled === true,
         })}
         onNavigate={(target) => {
           if (target === 'home') {
@@ -16814,7 +16888,8 @@ function AppContent() {
       >
         {renderPage()}
       </AppShell>
-      {bunkerPanelOpen && childModeNow === 'off' && !isBarHiddenPage(page) && (
+      {/* The PIN prompt is drawn below this panel, so the panel steps aside for it and comes back. */}
+      {bunkerPanelOpen && childModeNow === 'off' && !isBarHiddenPage(page) && !showAuthPrompt && (
         <BunkerPanel
           onClose={() => setBunkerPanelOpen(false)}
           bunkerAllowed={bunkerServerEnabled}

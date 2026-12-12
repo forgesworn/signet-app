@@ -160,12 +160,6 @@ export function usePreferences() {
     await db.savePreferences(updated);
   }, [preferences]);
 
-  const setBunkerServerEnabled = useCallback(async (enabled: boolean) => {
-    const updated = { ...preferences, bunkerServerEnabled: enabled };
-    setPreferences(updated);
-    await db.savePreferences(updated);
-  }, [preferences]);
-
   // Applied to the latest state AND a fresh IDB read, not a spread of the
   // `preferences` captured at render (see noteDependantAdded): the always-on
   // re-arm and a stay-awake window restored or armed at the same unlock write
@@ -187,6 +181,11 @@ export function usePreferences() {
   /** Show or hide the My Keep row in Settings. Refused on a paired-child install. */
   const setShowMyKeep = useCallback(async (show: boolean) => {
     await applyFresh(p => (p.signingMode === 'paired-child' || (p.showMyKeep ?? false) === show ? p : { ...p, showMyKeep: show }));
+  }, [applyFresh]);
+
+  // Turning it off also ends an open window, which writes `stayAwakeEndsAt` at once.
+  const setBunkerServerEnabled = useCallback(async (enabled: boolean) => {
+    await applyFresh(p => (p.bunkerServerEnabled === enabled ? p : { ...p, bunkerServerEnabled: enabled }));
   }, [applyFresh]);
 
   const setBackgroundBunkerEnabled = useCallback(async (enabled: boolean) => {

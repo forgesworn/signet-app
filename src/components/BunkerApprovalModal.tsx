@@ -9,6 +9,7 @@ import { CHILD_ASK_COPY, CHILD_DEVICE_COPY } from '../lib/child-device-copy';
 import { isDecryptMethod } from '../lib/bunker-crypto-approval';
 import { PendingRequestDetail, DetailToggle, DEPENDANT_FALLBACK, appHeadline, appKindOf } from './PendingRequestDetail';
 import { ageText, lookalikeNote, pairedLookalike } from '../lib/bunker-request-detail';
+import { withArticle } from '../lib/nip46-server';
 import { useNow } from '../hooks/useNow';
 
 /**
@@ -95,6 +96,8 @@ export function BunkerApprovalModal({ approval, onApproveOnce, onApproveAlways, 
         style={{
           width: '100%',
           maxWidth: 480,
+          maxHeight: '100%',
+          overflowY: 'auto',
           background: 'var(--bg-card)',
           borderRadius: 16,
           padding: 20,
@@ -111,7 +114,7 @@ export function BunkerApprovalModal({ approval, onApproveOnce, onApproveAlways, 
           </div>
           <h2 id="bunker-approval-title" style={{ margin: 0, fontSize: '1.2rem', lineHeight: 1.3 }}>
             {sign
-              ? <><strong>{headline.name}</strong> wants to sign a {approval.description}.</>
+              ? <><strong>{headline.name}</strong> wants to sign {withArticle(approval.description)}.</>
               : <><strong>{headline.name}</strong> wants to: {approval.description}.</>}
           </h2>
         </div>
@@ -247,7 +250,7 @@ export function ChildAskApprovalModal({ asks, alwaysAvailableFor, appPermissionS
       position: 'fixed', inset: 0, zIndex: 10000, background: 'var(--scrim)', display: 'flex', alignItems: 'flex-end',
       justifyContent: 'center', padding: 16,
     }}>
-      <div className="card" style={{ width: '100%', maxWidth: 480, background: 'var(--bg-card)', borderRadius: 16, padding: 20,
+      <div className="card" style={{ width: '100%', maxWidth: 480, maxHeight: '100%', overflowY: 'auto', background: 'var(--bg-card)', borderRadius: 16, padding: 20,
         display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
         {held ? (
           <>

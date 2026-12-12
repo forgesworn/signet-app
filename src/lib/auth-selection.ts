@@ -237,3 +237,24 @@ export function buildDependantKeypairOptions(
 
   return options;
 }
+
+interface PictureSlot { avatarHash?: string; avatarBlossomUrl?: string; avatarKey?: string }
+
+/** A sign-in carries the picture only when all three parts are there (see the approval handler in App.tsx). */
+export function slotSharesPicture(slot: PictureSlot | undefined | null): boolean {
+  return !!(slot?.avatarHash && slot.avatarBlossomUrl && slot.avatarKey);
+}
+
+/** Whether signing in as this selection sends a picture to the site. */
+export function selectionSharesPicture(
+  sel: AuthSelection | null,
+  identity: SignetIdentity,
+  dependants?: ReadonlyArray<DepLite>,
+): boolean {
+  if (!sel) return false;
+  const holder = sel.source === 'guardian' ? identity : dependants?.find(d => d.id === sel.dependantId);
+  if (!holder) return false;
+  if (sel.keypairType === 'natural-person') return slotSharesPicture(holder.naturalPerson);
+  if (sel.keypairType === 'persona') return slotSharesPicture(holder.persona);
+  return slotSharesPicture(holder.extraPersonas?.find(p => p.publicKey === sel.keypairType));
+}

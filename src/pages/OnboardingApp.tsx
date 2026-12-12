@@ -1,3 +1,4 @@
+import { useSecureScreen } from '../hooks/useSecureScreen';
 import { PRODUCTION_RELAY_URL } from '../lib/relay-defaults';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { validateMnemonic, decodeNsec, getPublicKey, bytesToHex } from '../lib/signet';
@@ -71,6 +72,8 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
   const [importStep, setImportStep] = useState<ImportStep>('phrase');
   const [liteImportStep, setLiteImportStep] = useState<LiteImportStep>('phrase');
   const [importProfileMissed, setImportProfileMissed] = useState(false);
+  // The boxes that take recovery words or an nsec.
+  useSecureScreen(flow === 'import' || flow === 'import-lite' || flow === 'import-nsec');
 
   // Shared state
   const [displayName, setDisplayName] = useState('');
@@ -127,6 +130,18 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
   }, []);
 
   // --- Import flow ---
+  // Leaving a restore or import, or starting one afresh: whoever picks the
+  // phone up next must not find the last person's words or key in the box.
+  // Stepping back inside a flow keeps them, so a typo can be fixed.
+  const forgetTypedKeys = () => {
+    setImportWords('');
+    setImportMnemonic('');
+    setLegacyImport(false);
+    setLiteImportWords('');
+    setNsecInput('');
+    setError('');
+  };
+
   const handleImportPhrase = async () => {
     const parsed = parseRestoreInput(importWords, legacyImport ? 'legacy-bip39' : 'recovery-words');
     if (!parsed.ok) {
@@ -567,7 +582,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
             Restore your identity using your backup or an existing signing device.
           </p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <button className="btn btn-primary" onClick={() => { setImportStep('phrase'); setError(''); setFlow('import'); }}>
+            <button className="btn btn-primary" onClick={() => { forgetTypedKeys(); setImportStep('phrase'); setFlow('import'); }}>
               Enter my recovery words
             </button>
             <button className="btn btn-secondary" onClick={() => { setHeartwoodStep('uri'); setBunkerUri(''); setError(''); setBunkerScanning(scannerSettings.autoStart); setFlow('heartwood'); }}>
@@ -675,7 +690,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
             <button className="btn btn-primary" onClick={handleImportPhrase} style={{ marginTop: 16 }}>
               Continue
             </button>
-            <button className="btn btn-ghost" onClick={asBack(() => setFlow('signet-restore'))} style={{ marginTop: 8 }}>
+            <button className="btn btn-ghost" onClick={asBack(() => { forgetTypedKeys(); setFlow('signet-restore'); })} style={{ marginTop: 8 }}>
               Back
             </button>
           </div>
@@ -698,7 +713,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
           <div className="page fade-in" role="main">
             <h1 style={{ marginBottom: 8 }}>How do you want to appear?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
-              Do you want to use your real name, or a nickname?
+              This sets your main identity on this device. Choose the one you used before.
             </p>
             {importProfileMissed && (
               <div style={{ padding: 12, background: 'var(--warning-light)', border: '1px solid var(--warning)', borderRadius: 'var(--radius-sm)', marginBottom: 16, fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -706,8 +721,10 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
               </div>
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <button className="btn btn-primary" onClick={() => handleImportNameChoice('natural-person')}>Use my real name</button>
-              <button className="btn btn-secondary" onClick={() => handleImportNameChoice('persona')}>Use a nickname</button>
+              <button className="btn btn-primary" aria-describedby="import-real-hint" onClick={() => handleImportNameChoice('natural-person')}>Use my real name</button>
+              <p id="import-real-hint" className="field-hint" style={{ margin: '-4px 0 8px' }}>Your legal name becomes your main identity.</p>
+              <button className="btn btn-secondary" aria-describedby="import-nickname-hint" onClick={() => handleImportNameChoice('persona')}>Use a nickname</button>
+              <p id="import-nickname-hint" className="field-hint" style={{ margin: '-4px 0 0' }}>For everyday use. You can set up your real identity later.</p>
             </div>
             <button className="btn btn-ghost" onClick={asBack(() => setImportStep('phrase'))} style={{ marginTop: 8 }}>
               Back
@@ -721,10 +738,12 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
           <div className="page fade-in" role="main">
             <h1 style={{ marginBottom: 8 }}>What should we call you?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>
-              Your name, a nickname, whatever you like. You can change it anytime.
+              {primaryKeypair === 'natural-person'
+                ? 'Your full legal name, as it appears on your passport or driving licence.'
+                : 'A nickname, or whatever you like. You can change it anytime.'}
             </p>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: 24 }}>
-              e.g. "Margaret Smith" or "DarkWolf99"
+              {primaryKeypair === 'natural-person' ? 'e.g. "Margaret Smith"' : 'e.g. "DarkWolf99"'}
             </p>
             <input
               className="input"
@@ -788,7 +807,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
             <button className="btn btn-primary" onClick={handleLiteImportPhrase}>
               Continue
             </button>
-            <button className="btn btn-ghost" onClick={asBack(() => setFlow('signet-restore'))} style={{ marginTop: 8 }}>
+            <button className="btn btn-ghost" onClick={asBack(() => { forgetTypedKeys(); setFlow('signet-restore'); })} style={{ marginTop: 8 }}>
               Back
             </button>
           </div>
@@ -852,7 +871,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
             <button className="btn btn-primary" onClick={handleNsecSubmit} style={{ marginTop: 16 }}>
               Continue
             </button>
-            <button className="btn btn-ghost" onClick={asBack(() => setFlow('nostr-native'))} style={{ marginTop: 8 }}>
+            <button className="btn btn-ghost" onClick={asBack(() => { forgetTypedKeys(); setFlow('nostr-native'); })} style={{ marginTop: 8 }}>
               Back
             </button>
           </div>

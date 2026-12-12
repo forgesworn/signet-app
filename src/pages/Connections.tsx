@@ -77,7 +77,7 @@ export function Connections({ connectedClients, onDisconnectClient, phoneApps, o
           <div className="section">
             <h3 style={{ fontSize: '0.95rem', marginBottom: 6 }}>Paired over Nostr Connect</h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 16 }}>
-              Apps paired over a bunker (NIP-46) connection. One marked <strong>Always allowed</strong> can sign and decrypt for you <strong>without a prompt</strong> — disconnect it to stop that access. The next request from it will ask you again.
+              Apps paired over a bunker (NIP-46) connection. One marked <strong>Always allowed</strong> can sign and decrypt for you <strong>without a prompt</strong>. One marked <strong>Asks before signing</strong> can only decrypt without a prompt. Disconnect an app to stop its access. The next request from it will ask you again.
             </p>
           </div>
           <div className="card card-flush">
@@ -92,10 +92,18 @@ export function Connections({ connectedClients, onDisconnectClient, phoneApps, o
                     <div className="connections-details">
                       <div style={{ fontWeight: 600, fontSize: '0.95rem', marginBottom: 2, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         {(client.appName || 'Unnamed app').slice(0, 100)}
-                        {client.allowAlways && (
+                        {client.allowAlways && client.askToSign && (
+                          <span
+                            title="Asks you each time it signs. It can encrypt and decrypt without a prompt"
+                            style={{ fontSize: '0.65rem', fontWeight: 600, padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border)', color: 'var(--text-secondary)' }}
+                          >
+                            ASKS BEFORE SIGNING
+                          </span>
+                        )}
+                        {client.allowAlways && !client.askToSign && (
                           <span
                             title="This app can sign and decrypt without a prompt"
-                            style={{ fontSize: '0.65rem', fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: 'var(--danger)', color: '#fff' }}
+                            style={{ fontSize: '0.65rem', fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: 'var(--danger-fill)', color: '#fff' }}
                           >
                             ALWAYS ALLOWED
                           </span>
@@ -126,7 +134,7 @@ export function Connections({ connectedClients, onDisconnectClient, phoneApps, o
                         <button
                           className="btn btn-ghost"
                           onClick={() => { onDisconnectClient(client.clientPubkey); setConfirmingClient(null); }}
-                          style={{ color: '#fff', background: 'var(--danger)', fontSize: '0.8rem', padding: '6px 12px' }}
+                          style={{ color: '#fff', background: 'var(--danger-fill)', fontSize: '0.8rem', padding: '6px 12px' }}
                         >
                           Confirm
                         </button>
@@ -171,7 +179,7 @@ export function Connections({ connectedClients, onDisconnectClient, phoneApps, o
                         {app.allowAlways && (
                           <span
                             title="This app can sign without a prompt"
-                            style={{ fontSize: '0.65rem', fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: 'var(--danger)', color: '#fff' }}
+                            style={{ fontSize: '0.65rem', fontWeight: 600, padding: '2px 6px', borderRadius: 4, background: 'var(--danger-fill)', color: '#fff' }}
                           >
                             ALWAYS ALLOWED
                           </span>
@@ -212,7 +220,7 @@ export function Connections({ connectedClients, onDisconnectClient, phoneApps, o
                         <button
                           className="btn btn-ghost"
                           onClick={() => { onForgetPhoneApp(app.packageName, app.pubkey); setConfirmingApp(null); }}
-                          style={{ color: '#fff', background: 'var(--danger)', fontSize: '0.8rem', padding: '6px 12px' }}
+                          style={{ color: '#fff', background: 'var(--danger-fill)', fontSize: '0.8rem', padding: '6px 12px' }}
                         >
                           Confirm
                         </button>

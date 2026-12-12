@@ -28,8 +28,8 @@ import { runProGate } from '../lib/professional/pro-gates';
 import { PRO_ROSTER } from '../lib/professional/kinds';
 import type { AnchorContext, RosterMember } from '../lib/professional/role-anchor';
 import type { SigningBackend } from '../lib/signing-backend';
-import { publishEvent, fetchEvents } from '../lib/relay-service';
-import { verifiedAuthoredEvent } from '../lib/event-verify';
+import { publishEvent } from '../lib/relay-service';
+import { readPublishedRoster } from '../lib/published-roster';
 
 const SUB_ROLE_OPTIONS = [
   { value: '', label: '— Unspecified —' },
@@ -44,46 +44,35 @@ const SUB_ROLE_OPTIONS = [
 ];
 
 /**
- * Re-fetch the latest kind-30202 roster for this firm's d-tag, verified as
- * genuinely signed by the lead. Returns `null` (not `[]`) on any failure —
- * fetch error, no event found, or a signature/author mismatch — so the
- * caller can distinguish "confirmed empty roster" from "couldn't confirm"
- * and fall back to its own snapshot rather than silently treating an
- * unreachable relay as "the roster is now empty."
- *
- * Exported for the M6 compare-and-swap regression test.
+ * Read the lead's current kind-30202 roster, members and delegates. `null`
+ * means it could not be read: never treat that as an empty roster, because the
+ * next publish replaces the whole list.
  */
-export async function fetchLatestRosterMembers(
-  anchorContext: AnchorContext,
+export async function fetchLatestRoster(
+  anchorContext: Pick<AnchorContext, 'registry' | 'identifier'>,
   leadPubkey: string,
-): Promise<RosterMember[] | null> {
-  const dTagValue = `${anchorContext.registry}:${anchorContext.identifier}`;
-  try {
-    const events = await fetchEvents([{
-      kinds: [PRO_ROSTER],
-      authors: [leadPubkey],
-      '#d': [dTagValue],
-      limit: 1,
-    }]);
-    if (events.length === 0) return [];
-    const raw = events[0] as unknown as { pubkey: string; sig: string; id: string; tags: string[][] };
-    const rosterEvent = verifiedAuthoredEvent(raw, leadPubkey);
-    if (!rosterEvent) return null;
-    return rosterEvent.tags
+): Promise<{ members: RosterMember[]; delegates: string[] } | null> {
+  const read = await readPublishedRoster(PRO_ROSTER, `${anchorContext.registry}:${anchorContext.identifier}`, leadPubkey);
+  if (read.status === 'unknown') return null;
+  const tags = read.status === 'found' ? read.event.tags : [];
+  return {
+    members: tags
       .filter(t => t[0] === 'p' && typeof t[1] === 'string')
-      .map(t => ({ pubkey: t[1], role: t[2] ?? '', scope: t[3] }));
-  } catch {
-    return null;
-  }
+      .map(t => ({ pubkey: t[1], role: t[2] ?? '', scope: t[3] })),
+    delegates: tags
+      .filter(t => t[0] === 'delegate' && typeof t[1] === 'string')
+      .map(t => t[1]),
+  };
 }
+
+export const ROSTER_UNREADABLE = "Couldn't load your current staff list, so nothing was changed. Please try again.";
+export const ROSTER_NOT_ACCEPTED = "The change wasn't accepted by any relay. Please try again.";
 
 type Step = 'scan' | 'preview' | 'confirm' | 'signing' | 'done' | 'error';
 
 interface Props {
   /** Anchor context for the lead's firm — drives the roster d-tag. */
   anchorContext: AnchorContext;
-  /** Current roster members (read from relay before entering this page). */
-  currentRosterMembers: RosterMember[];
   /** Pro persona signing backend for the lead. */
   proBackend: SigningBackend;
   requestAuth: (ctx?: PurposeContext) => Promise<string | null>;
@@ -94,7 +83,6 @@ interface Props {
 
 export function LeadAddStaff({
   anchorContext,
-  currentRosterMembers,
   proBackend,
   requestAuth,
   requestFreshAuth,
@@ -165,28 +153,20 @@ export function LeadAddStaff({
     setDoubleConfirmWorking(true);
     setDoubleConfirmError(null);
 
-    // M6 compare-and-swap guard: `currentRosterMembers` is a snapshot taken
-    // when this page was entered — the lead may have sat on the scan/
-    // preview/confirm screens for a while, or another device may have
-    // appended a DIFFERENT staff member in the meantime. Re-fetch the
-    // latest roster immediately before publish and build the append
-    // against THAT instead of the stale snapshot, so a concurrent change
-    // is merged rather than silently clobbered when this event replaces
-    // the roster at the relay (kind-30202 is parameterised-replaceable).
-    // Best-effort: falls back to the snapshot if the fresh fetch fails —
-    // proceeding on a slightly stale base beats blocking the whole flow
-    // on a relay hiccup (matches the initial-load fallback in App.tsx).
-    const freshMembers = await fetchLatestRosterMembers(anchorContext, proBackend.activePublicKeyHex);
-    const baseMembers = freshMembers ?? currentRosterMembers;
-
-    const template = buildRosterAppendEvent(
-      anchorContext,
-      baseMembers,
-      scannedPubkey,
-      selectedRole,
-    );
-
     try {
+      // Read the roster now rather than when the page opened: this event
+      // replaces the whole list (kind-30202 is parameterised-replaceable), and
+      // another device may have changed it since. No answer means no publish.
+      const base = await fetchLatestRoster(anchorContext, proBackend.activePublicKeyHex);
+      if (!base) throw new Error(ROSTER_UNREADABLE);
+      const template = buildRosterAppendEvent(
+        anchorContext,
+        base.members,
+        scannedPubkey,
+        selectedRole,
+        base.delegates,
+      );
+
       setShowDoubleConfirm(false);
       setStep('signing');
 
@@ -205,7 +185,8 @@ export function LeadAddStaff({
         pubkey: proBackend.activePublicKeyHex,
       }) as SignedEvent;
 
-      await publishEvent(signedEvent);
+      const result = await publishEvent(signedEvent);
+      if (!result.ok) throw new Error(ROSTER_NOT_ACCEPTED);
 
       setStep('done');
     } catch (e) {

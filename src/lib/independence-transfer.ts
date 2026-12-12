@@ -33,7 +33,7 @@ export function independenceTransferProblem(dep: DependantIdentity): string | nu
     return 'Unpair their phone and connected apps before transferring their identity.';
   }
   if (dep.extraPersonas?.some(p => p.imported || !/^persona-\d+$/.test(p.derivationName))) {
-    return 'Back up and remove imported personas before transferring their identity.';
+    return "The handover can't carry extra personas yet. It works once they are removed, but a removed persona can't be brought back, so you may prefer to wait.";
   }
   return null;
 }
