@@ -8,7 +8,7 @@ import { shortNpub } from '../lib/signet';
  *   4. Tier 1 PIN gate (requestAuth)
  *   5. Build self-cert credential event via buildSelfCertCredentialEvent
  *   6. Sign with proBackend
- *   7. Publish to relay
+ *   7. Send it to the recipient, encrypted
  *   8. Store in IDB with verifierStatus: 'pending', pendingIssuedAt: now
  *   9. Success message
  *
@@ -25,7 +25,7 @@ import { buildSelfCertCredentialEvent, SUB_ROLE_TOKENS } from '../lib/profession
 import type { SubRoleToken } from '../lib/professional/cold-start';
 import type { SigningBackend } from '../lib/signing-backend';
 import type { StoredCredential } from '../types';
-import { publishEvent } from '../lib/relay-service';
+import { CREDENTIAL_NOT_SENT_COPY, deliverProCredential } from '../lib/professional/deliver-credential';
 
 const PROFESSION_CREDENTIAL_TYPES: Record<string, Array<{ value: string; label: string }>> = {
   school: [
@@ -91,6 +91,7 @@ export function SelfCertIssue({
   const [signStep, setSignStep] = useState<SignStep>('pick');
   const [errorMsg, setErrorMsg] = useState('');
   const [issuedCredId, setIssuedCredId] = useState('');
+  const [sent, setSent] = useState(true);
 
   const credentialOptions: ProScanPickerCredentialOption[] =
     PROFESSION_CREDENTIAL_TYPES[professionKind] ?? [{ value: 'credential', label: 'Credential' }];
@@ -148,12 +149,8 @@ export function SelfCertIssue({
       return;
     }
 
-    // Publish to relay.
-    try {
-      await publishEvent(signedEvent);
-    } catch {
-      // Publish failure is non-fatal — credential is still stored locally.
-    }
+    // Encrypted to the recipient. Not fatal: the credential is still stored locally.
+    setSent(await deliverProCredential(signedEvent, result.recipientPubkey, proBackend));
 
     // Store in IDB with verifierStatus: 'pending' and pendingIssuedAt.
     const cred: StoredCredential = {
@@ -196,6 +193,7 @@ export function SelfCertIssue({
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.6 }}>
             Credential issued. It will confirm once your head signs the roster (within 30 days), or it will lapse.
           </p>
+          {!sent && <p role="alert" style={{ color: 'var(--danger)', fontSize: '0.9rem' }}>{CREDENTIAL_NOT_SENT_COPY}</p>}
         </div>
         <button
           className="btn btn-primary"
@@ -237,7 +235,7 @@ export function SelfCertIssue({
       defaultFirmKind={PROFESSION_FIRM_KIND[professionKind] ?? 'URN'}
       statusLabel="Pending — self-certified"
       statusColor="var(--warning)"
-      statusNote="This credential will be signed with your Professional Persona key and published as pending. It will confirm once your head signs the roster (within 30 days), or it will lapse."
+      statusNote="This credential will be signed with your Professional Persona key and sent to them, encrypted, as pending. It will confirm once your head signs the roster (within 30 days), or it will lapse."
       onConfirmed={handleConfirmed}
       onBack={onBack}
     />

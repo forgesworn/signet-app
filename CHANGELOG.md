@@ -13,6 +13,8 @@ section for the version being published (`release_notes` in zapstore.yaml).
 - On Android, screenshots are blocked while recovery words, backup shares or a PIN pad are on screen
 - A credential backup that can't be opened is never replaced without asking you first
 - Changing a published staff list never drops people or delegates already on it, and the last person can be removed
+- Professional roles and in-person verification are no longer shown while they are being finished. If you already have a professional role, you can still manage or remove it
+- A professional's credential about someone is encrypted, so only that person can read it
 - The professional pages show the PIN prompt when they need it, and a professional name is published only when you press the button
 - A verification is only said to be sent, saved or published when it was
 - A PIN lockout shows the time left, the Bunker panel no longer covers the PIN prompt, and approval screens scroll when they are taller than the phone

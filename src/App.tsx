@@ -269,6 +269,7 @@ import {
 import { forgetContactPictureKeys, contactPictureGeneration } from './lib/contact-picture-crypto';
 import { DEFAULT_BLOSSOM_URL } from './lib/blossom';
 import { GetVerified } from './pages/GetVerified';
+import { PROFESSIONAL_SHOWN } from './lib/planned-features';
 import { MyDocuments } from './pages/MyDocuments';
 import { VerifySomeone } from './pages/VerifySomeone';
 import { ShamirBackup } from './pages/ShamirBackup';
@@ -13499,7 +13500,8 @@ function AppContent() {
           knownPlaceCount={knownPlaceCountActive}
           onNavigateKnownPlaces={openKnownPlaces}
           onNavigateBadgeEmbed={() => navigateTo('badge-embed')}
-          onGoToProfessional={() => navigateTo('settings-professional')}
+          // Hidden for now (planned-features.ts); someone who already has a role can still manage or remove it.
+          onGoToProfessional={PROFESSIONAL_SHOWN || proAnchor ? () => navigateTo('settings-professional') : undefined}
           onSaveProName={async (name) => {
             if (!identity || !encryptionKey || !effectiveProBackend) return;
             const publishedThroughSignet = identity.professionalPersona?.publicProfile?.enabled === true;
@@ -14453,8 +14455,7 @@ function AppContent() {
           proPersonaPubkey={proPersonaPubkey}
           isChainConfirmed={isChainConfirmedSubRole}
           onIssueSelfCert={() => navigateTo('self-cert-issue')}
-          // No `onAttest` yet: the credential it makes is published unencrypted and
-          // names the person, the firm and the relationship.
+          onAttest={() => navigateTo('pro-attest')}
           onBack={() => navigateBack()}
         />
       </Layout>
@@ -15151,7 +15152,7 @@ function AppContent() {
             publicKey={activePubkey ?? undefined}
             onApprove={handleApproveVerification}
             onDeny={handleDenyVerification}
-            onNavigateGetVerified={() => { setPendingVerifyRequest(null); navigateReplace('get-verified'); }}
+            onNavigateGetVerified={PROFESSIONAL_SHOWN ? () => { setPendingVerifyRequest(null); navigateReplace('get-verified'); } : undefined}
           />
         </Layout>
         {/* See approve-auth: the re-unlock prompt must be mountable after an auto-lock. */}

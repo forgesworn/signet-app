@@ -123,7 +123,7 @@ test.describe('Verification', () => {
     await page.getByRole('button', { name: 'Submit' }).click();
 
     await expect(page.getByText('Age Verification Request')).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText('You need to get verified first')).toBeVisible();
+    await expect(page.getByText("My Signet can't prove your age to websites yet")).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).not.toBeVisible();
 
     await page.getByRole('button', { name: 'Cancel' }).click();
@@ -131,7 +131,7 @@ test.describe('Verification', () => {
     await expect(page.getByText('Test User')).toBeVisible();
   });
 
-  test('verification request without credential shows get-verified prompt', async ({ page }) => {
+  test('verification request without credential says age proofs are not available yet', async ({ page }) => {
     await unlockWithActiveNp(page);
     await navigateViaHarness(page, 'web-verify');
 
@@ -148,12 +148,9 @@ test.describe('Verification', () => {
     await page.getByRole('button', { name: 'Submit' }).click();
 
     await expect(page.getByText('Age Verification Request')).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText('You need to get verified first')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Get Verified' })).toBeVisible();
-
-    await page.getByRole('button', { name: 'Get Verified' }).click();
-
-    await expect(page.getByText('How verification works')).toBeVisible();
+    await expect(page.getByText("My Signet can't prove your age to websites yet")).toBeVisible();
+    // Verification is written but not offered yet (src/lib/planned-features.ts).
+    await expect(page.getByRole('button', { name: 'Get Verified' })).toHaveCount(0);
   });
 
   test('get verified page shows steps', async ({ page }) => {

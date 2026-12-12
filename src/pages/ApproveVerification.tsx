@@ -112,7 +112,9 @@ export function ApproveVerification({ request, credential, publicKey, onApprove,
             }}
           >
             <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: 0 }}>
-              You need to get verified first before you can prove your age to websites.
+              {onNavigateGetVerified
+                ? 'You need to get verified first before you can prove your age to websites.'
+                : "My Signet can't prove your age to websites yet. Nothing has been shared with this site."}
             </p>
           </div>
 

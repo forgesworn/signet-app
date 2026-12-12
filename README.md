@@ -1,6 +1,6 @@
 # My Signet
 
-Identity verification app for the Signet protocol. Verify your identity, then share proofs with sites and services while choosing which information to disclose.
+Identity verification app for the Signet protocol. Keep your own keys, sign in to sites and services, and choose which information to disclose.
 
 **Needs:** A browser, or Android via Capacitor. Nostr relays (wss:// in production); keys stay on the device. No money; the web build is static, so no server of its own.
 
@@ -11,14 +11,20 @@ Built on [Nostr](https://nostr.com/) using the [Signet Protocol](https://github.
 - **Create an identity** from a BIP-39 mnemonic with dual keypairs (Natural Person + Persona)
 - **Import** from existing backup words or Nostr nsec key
 - **Add family members** via QR code or Signet ID — verified with directional spoken-token words
-- **Get verified** by a professional (GP, solicitor, teacher) — in-person credential ceremony
-- **Verify someone else** — issue two credentials (identity + anonymous persona)
-- **Prove your age** to websites via QR scan — share age range and tier without including your date of birth or document details in the age proof
 - **Sign in with Signet** — websites redirect to mysignet.app, user approves, redirected back with cryptographic proof
 - **Log in** to Nostr apps via NIP-46 remote signing
 - **Sign for Android apps** on the same phone as a NIP-55 signer: Amethyst, KithMoot and anything Amber-shaped find "My Signet" in their signer list, ask once, and can be allowed always. Settings → Connected Sites lists them under "Apps on this phone", where an allow-always is taken back. For five minutes after serving one, My Signet keeps its key while hidden behind that app, so an allowed-always app signs without a PIN each time
 - **Back up** via Shamir secret sharing (2-of-3)
 - **Manage connections** — view and revoke sites you've signed in to
+
+## In the pipeline
+
+The code for these is here, but the app does not offer them yet:
+
+- **Professional verification** by a school, GP practice or solicitor, anchored to a public register and the organisation's own website
+- **Age proofs** for websites that share an age range, never a date of birth
+
+See [how it works and what it still needs](docs/professional-verification.md).
 
 ## Security
 
