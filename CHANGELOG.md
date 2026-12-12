@@ -5,6 +5,7 @@ section for the version being published (`release_notes` in zapstore.yaml).
 
 ## Unreleased
 
+- When another app on your phone asks My Signet who you are while your Heartwood is still connecting, the screen now says so and shows your personas as soon as they're ready. If the Heartwood can't be reached, it says that and offers Retry. Before, there were no personas to pick and "Allow" was greyed out with no reason
 - On a child's phone paired to your phone (not to a Heartwood), another app asking My Signet to sign in is now told why it can't. Before, the approval screen stayed up with "Allow" greyed out
 
 ## 0.34.0
