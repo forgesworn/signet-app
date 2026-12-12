@@ -14,6 +14,7 @@ section for the version being published (`release_notes` in zapstore.yaml).
 - A credential backup that can't be opened is never replaced without asking you first
 - Changing a published staff list never drops people or delegates already on it, and the last person can be removed
 - Professional roles and in-person verification are no longer shown while they are being finished. If you already have a professional role, you can still manage or remove it
+- Authorised Roster is no longer shown in Advanced settings for now. A staff list you already published stays published
 - A professional's credential about someone is encrypted, so only that person can read it
 - The professional pages show the PIN prompt when they need it, and a professional name is published only when you press the button
 - A verification is only said to be sent, saved or published when it was

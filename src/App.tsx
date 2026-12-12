@@ -13673,7 +13673,7 @@ function AppContent() {
         signingMode={preferences.signingMode}
         bunkerUri={preferences.bunkerUri}
         onNavigateBridge={() => navigateTo('identity-bridge')}
-        onNavigateRoster={() => navigateTo('roster')}
+        onNavigateRoster={PROFESSIONAL_SHOWN ? () => navigateTo('roster') : undefined}
         onNavigateDeveloper={() => navigateTo('settings-developer')}
         onOpenMigration={() => navigateTo('migrate-heartwood')}
         onSetShowMyKeep={preferences.signingMode !== 'paired-child' ? (show => { void setShowMyKeep(show); }) : undefined}

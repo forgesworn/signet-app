@@ -37,6 +37,7 @@ does not control the organisation's website.
 | Issuing credentials | `src/pages/ProAttest.tsx`, `src/pages/SelfCertIssue.tsx` |
 | In-person verification | `src/pages/GetVerified.tsx`, `src/pages/VerifySomeone.tsx` |
 | Answering an age check | `src/pages/ApproveVerification.tsx` |
+| A public staff list for other apps to check | `src/pages/Roster.tsx` |
 | The switch that hides it | `src/lib/planned-features.ts` |
 
 To see the screens: `VITE_SHOW_PROFESSIONAL=true npm run dev`. Use test
@@ -56,6 +57,7 @@ identities: some steps publish to relays.
 - The in-person journey from start to finish, including age proofs that websites
   can check (with `signet-protocol` and `signet-verify`).
 - An arrangement for SRA lookups, which need an API key or a mirror.
+- A way to share a staff list with the apps that check it without publishing names.
 - The first organisations.
 
 If this fits something you are building, open an issue.
