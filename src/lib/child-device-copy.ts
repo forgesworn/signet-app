@@ -102,6 +102,13 @@ export const CHILD_DEVICE_COPY = {
   },
 } as const;
 
+/** A child's phone paired to the guardian's phone, asked by another app on it to sign: it has no key and no signer. */
+export const CANNOT_SIGN_COPY = {
+  heading: "This phone can't sign in to other apps",
+  body: (app: string) => `${app} asked My Signet to sign in. This phone is paired to your guardian's phone and holds no key of its own. It needs to be paired to your family's Heartwood first.`,
+  close: 'Close',
+} as const;
+
 /** Child-phone side of the child-direct pairing (spec §4 steps 2, 5, 6). */
 export const CHILD_SIDE_COPY = {
   pasteHint: 'It starts with bunker:// or signet-child:.',

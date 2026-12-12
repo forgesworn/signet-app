@@ -814,6 +814,62 @@ describe('useNip55Server', () => {
 // serves the owner's own keys, so while a child holds the phone every request
 // is refused with the reject answer, an "always" grant included, nothing is
 // shown, nothing is signed and no PIN is asked for.
+describe('useNip55Server on a phone that can never sign', () => {
+  beforeEach(() => { for (const k of Object.keys(listeners)) delete listeners[k]; respond.mockClear(); pendingFromShell.mockClear(); localStorage.clear(); });
+  const ask = { type: 'get_public_key', payload: null };
+  const setUp = (locked: boolean, cannotSign = true) => renderHook(
+    (p: { locked: boolean; cannotSign: boolean; routes?: BunkerRoute[] }) => useNip55Server({ enabled: true, routes: p.routes ?? [], locked: p.locked, activePubkey: pubkey, cannotSign: p.cannotSign }),
+    { initialProps: { locked, cannotSign } as { locked: boolean; cannotSign: boolean; routes?: BunkerRoute[] } });
+
+  it('held through the PIN: explains, then refuses when closed, remembering nothing', async () => {
+    // The pairing record is read after the unlock, so the flag arrives late.
+    const { result, rerender } = setUp(true, false);
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const raw = request(ask);
+    await act(async () => { listeners.nip55Request[0](raw); });
+    rerender({ locked: false, cannotSign: false });
+    rerender({ locked: false, cannotSign: true });
+    expect(result.current.pending).toMatchObject({ unavailable: true });
+    expect(respond).not.toHaveBeenCalled();
+    await act(async () => { result.current.deny(result.current.pending!.handle); });
+    expect(respond).toHaveBeenCalledExactlyOnceWith({ id: raw.id, status: 'rejected' });
+    expect(result.current.pending).toBeNull();
+    expect(loadNip55Grants()).toEqual({});
+  });
+
+  it('arriving unlocked: explains by intent, sends a provider query to the intent', async () => {
+    const { result } = setUp(false);
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const query = request({ ...ask, viaProvider: true });
+    await act(async () => { listeners.nip55Request[0](query); });
+    expect(respond).toHaveBeenCalledExactlyOnceWith({ id: query.id, status: 'deferred' });
+    await act(async () => { listeners.nip55Request[0](request(ask)); });
+    expect(result.current.pending).toMatchObject({ unavailable: true });
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it('an app denied always is refused after the unlock without a screen', async () => {
+    localStorage.setItem('signet.nip55.grants', JSON.stringify({ 'dev.forgesworn.kithmoot': { pubkey, allowAlways: false, denyAlways: true, grantedAt: 1 } }));
+    const { result, rerender } = setUp(true);
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const raw = request(ask);
+    await act(async () => { listeners.nip55Request[0](raw); });
+    rerender({ locked: false, cannotSign: true });
+    await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith({ id: raw.id, status: 'rejected' }));
+    expect(result.current.pending).toBeNull();
+  });
+
+  it('without the flag, a phone whose keys are still to come keeps waiting and is not marked', async () => {
+    const { result, rerender } = setUp(true, false);
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    await act(async () => { listeners.nip55Request[0](request(ask)); });
+    rerender({ locked: false, cannotSign: false });
+    expect(respond).not.toHaveBeenCalled();
+    rerender({ locked: false, cannotSign: false, routes: [route] });
+    expect(result.current.pending).toMatchObject({ unavailable: false, pubkey });
+  });
+});
+
 describe('useNip55Server in child mode', () => {
   const PKG = 'dev.forgesworn.kithmoot';
   type Props = { childMode: 'on' | 'off' | 'unknown'; locked: boolean };

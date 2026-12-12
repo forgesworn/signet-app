@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PendingNip55 } from '../hooks/useNip55Server';
 import { npubOf } from '../lib/nip55';
+import { CANNOT_SIGN_COPY } from '../lib/child-device-copy';
 
 /** One of the person's own keys, as the picker shows it. */
 export interface Nip55Identity {
@@ -62,6 +63,20 @@ export function Nip55ApprovalModal({ approval, identities, onApproveOnce, onAppr
     : listed(chosen) ?? listed(approval.pubkey) ?? identities[0];
   const key = selected?.pubkey ?? null;
   const namedUnavailable = approval.named && !selected;
+
+  // Nothing here to allow: say why, and leave one way back to the app.
+  if (approval.unavailable) {
+    return (
+      <div role="dialog" aria-modal="true" aria-labelledby="nip55-approval-title"
+        style={{ position: 'fixed', inset: 0, zIndex: 10000, background: 'var(--scrim)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', padding: 16 }}>
+        <div className="card" style={{ width: '100%', maxWidth: 480, background: 'var(--bg-card)', borderRadius: 'var(--radius-lg)', padding: 20, display: 'flex', flexDirection: 'column', gap: 12, boxShadow: 'var(--shadow-lg)' }}>
+          <h2 id="nip55-approval-title" style={{ margin: 0, fontSize: '1.2rem', lineHeight: 1.3 }}>{CANNOT_SIGN_COPY.heading}</h2>
+          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{CANNOT_SIGN_COPY.body(app)}</p>
+          <button className="btn btn-primary" onClick={() => onDeny(approval.handle)}>{CANNOT_SIGN_COPY.close}</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="nip55-approval-title"

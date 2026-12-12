@@ -11,7 +11,7 @@ const C = 'c'.repeat(64);
 function approval(over: Partial<PendingNip55> = {}): PendingNip55 {
   return {
     handle: 1, id: 'r1', callerPackage: 'dev.forgesworn.kithmoot', callerLabel: 'Kithmoot', method: 'get_public_key',
-    description: 'know which key you are', permissions: [], existing: false, pubkey: A, named: false, ...over,
+    description: 'know which key you are', permissions: [], existing: false, pubkey: A, named: false, unavailable: false, ...over,
   };
 }
 
@@ -39,6 +39,15 @@ describe('Nip55ApprovalModal', () => {
     expect((screen.getByText('Allow once') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByText(/Allow always/) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByText('Deny'));
+    expect(onDeny).toHaveBeenCalledWith(1);
+  });
+
+  it('a phone that can never sign says why and offers only a way back', () => {
+    const { onDeny } = setup(approval({ pubkey: null, unavailable: true }), []);
+    expect(screen.getByRole('heading').textContent).toBe("This phone can't sign in to other apps");
+    expect(screen.getByText(/Kithmoot asked My Signet to sign in/)).toBeTruthy();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByText('Close'));
     expect(onDeny).toHaveBeenCalledWith(1);
   });
 
