@@ -992,3 +992,54 @@ describe('useNip55Server in child mode', () => {
     expect(respond.mock.calls[0][0]).toMatchObject({ status: 'ok' });
   });
 });
+
+describe('useNip55Server while the keys are still on their way from the signer', () => {
+  beforeEach(() => { for (const k of Object.keys(listeners)) delete listeners[k]; respond.mockClear(); localStorage.clear(); });
+  const otherKey = generateSecretKey();
+  const other = getPublicKey(otherKey);
+  const otherRoute: BunkerRoute = { pubkey: other, backend: new LocalSigningBackend(bytesToHex(otherKey)) };
+  type P = { routes: BunkerRoute[]; awaitedPubkeys: string[]; locked?: boolean };
+  const setUp = (p: P) => renderHook((q: P) => useNip55Server({ enabled: true, locked: false, activePubkey: pubkey, ...q }), { initialProps: p });
+
+  it('a sign-in waits on the screen, then offers the keys that arrive', async () => {
+    const { result, rerender } = setUp({ routes: [], awaitedPubkeys: [pubkey, other] });
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const pick = request({ type: 'get_public_key', payload: null });
+    await act(async () => { listeners.nip55Request[0](pick); });
+    expect(respond).not.toHaveBeenCalled();
+    expect(result.current.pending).toMatchObject({ method: 'get_public_key', pubkey: null });
+    await act(async () => { rerender({ routes: [route, otherRoute], awaitedPubkeys: [] }); });
+    await act(async () => { result.current.approveOnce(result.current.pending!.handle, other); });
+    expect(respond).toHaveBeenCalledExactlyOnceWith({ id: pick.id, status: 'ok', result: nip19.npubEncode(other) });
+  });
+
+  it('a request naming a key still to come survives the first key arriving, and is refused if it never does', async () => {
+    const { result, rerender } = setUp({ routes: [], awaitedPubkeys: [pubkey, other], locked: true });
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const sign = request({ currentUser: other });
+    await act(async () => { listeners.nip55Request[0](sign); });
+    await act(async () => { rerender({ routes: [route], awaitedPubkeys: [other] }); });
+    expect(respond).not.toHaveBeenCalled();
+    expect(result.current.pending).toMatchObject({ pubkey: other, named: true });
+    await act(async () => { rerender({ routes: [route], awaitedPubkeys: [] }); });
+    expect(respond).toHaveBeenCalledExactlyOnceWith({ id: sign.id, status: 'rejected' });
+  });
+
+  it('a provider query for a key still to come is sent back as an intent; a stranger key is refused', async () => {
+    setUp({ routes: [route], awaitedPubkeys: [other] });
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const mine = request({ currentUser: other, viaProvider: true });
+    const stranger = request({ currentUser: getPublicKey(generateSecretKey()) });
+    await act(async () => { listeners.nip55Request[0](mine); listeners.nip55Request[0](stranger); });
+    expect(respond.mock.calls.map(c => c[0])).toEqual([{ id: mine.id, status: 'deferred' }, { id: stranger.id, status: 'rejected' }]);
+  });
+
+  it('an app denied for good is still refused at once', async () => {
+    localStorage.setItem('signet.nip55.grants', JSON.stringify({ 'dev.forgesworn.kithmoot': { pubkey, allowAlways: false, denyAlways: true, grantedAt: 1 } }));
+    setUp({ routes: [], awaitedPubkeys: [pubkey] });
+    await waitFor(() => expect(listeners.nip55Request?.length).toBe(1));
+    const pick = request({ type: 'get_public_key', payload: null });
+    await act(async () => { listeners.nip55Request[0](pick); });
+    expect(respond).toHaveBeenCalledExactlyOnceWith({ id: pick.id, status: 'rejected' });
+  });
+});

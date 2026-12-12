@@ -2,16 +2,19 @@ import { useState } from 'react';
 import type { PendingNip55 } from '../hooks/useNip55Server';
 import { npubOf } from '../lib/nip55';
 import { CANNOT_SIGN_COPY } from '../lib/child-device-copy';
-
-/** One of the person's own keys, as the picker shows it. */
-export interface Nip55Identity {
-  pubkey: string;
-  label: string;
-}
+import type { Nip55Identity, Nip55SignerNotice } from '../lib/nip55-identities';
 
 interface Props {
   approval: PendingNip55;
   identities: Nip55Identity[];
+  /** Why some or all of the person's keys are not in the list yet. */
+  signerNotice?: Nip55SignerNotice;
+  /** Which device holds the keys, for the wording. */
+  signerDevice?: 'heartwood' | 'signer';
+  /** The signer's own refusal, in words; replaces the general "can't reach" line. */
+  signerRefusalText?: string | null;
+  /** Try the signer link again. */
+  onRetrySigner?: () => void;
   onApproveOnce: (handle: number, pubkey: string) => void;
   onApproveAlways: (handle: number, pubkey: string) => void;
   onDeny: (handle: number) => void;
@@ -45,7 +48,7 @@ function safeLabel(label: string | null | undefined): string | null {
  * the key picker, because `get_public_key` is the moment the person decides
  * which of their keys that app gets.
  */
-export function Nip55ApprovalModal({ approval, identities, onApproveOnce, onApproveAlways, onDeny, onDenyAlways }: Props) {
+export function Nip55ApprovalModal({ approval, identities, signerNotice = null, signerDevice = 'signer', signerRefusalText = null, onRetrySigner, onApproveOnce, onApproveAlways, onDeny, onDenyAlways }: Props) {
   // Only an explicit tap lands here; the default is derived, so it follows
   // the request and the list as they change.
   const [chosen, setChosen] = useState<string | null>(null);
@@ -63,6 +66,15 @@ export function Nip55ApprovalModal({ approval, identities, onApproveOnce, onAppr
     : listed(chosen) ?? listed(approval.pubkey) ?? identities[0];
   const key = selected?.pubkey ?? null;
   const namedUnavailable = approval.named && !selected;
+  // Said only where it matters: no key to answer with, or a choice of keys
+  // that is not complete yet.
+  const notice = !selected || (approval.method === 'get_public_key' && !approval.named) ? signerNotice : null;
+  const device = signerDevice === 'heartwood' ? 'Heartwood' : 'signer';
+  const noticeText = notice === 'connecting'
+    ? (selected ? `Connecting to your ${device}. More of your personas will appear here.` : `Connecting to your ${device}. Your personas will appear here.`)
+    : notice === 'unavailable'
+      ? (signerRefusalText ?? (selected ? `Can't reach your ${device}, so some of your personas are missing.` : `Can't reach your ${device}, so your personas can't be shown.`))
+      : notice === 'no-keys' ? 'My Signet has no persona it can use on this phone right now.' : null;
 
   // Nothing here to allow: say why, and leave one way back to the app.
   if (approval.unavailable) {
@@ -137,6 +149,15 @@ export function Nip55ApprovalModal({ approval, identities, onApproveOnce, onAppr
             </div>
           ) : null}
         </div>
+
+        {noticeText && (
+          <div role="status" style={{ fontSize: '0.9rem', color: 'var(--text-primary)', padding: '4px 2px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1 }}>{noticeText}</span>
+            {notice === 'unavailable' && onRetrySigner && (
+              <button className="btn btn-secondary" style={{ width: 'auto', padding: '6px 14px' }} onClick={onRetrySigner}>Retry</button>
+            )}
+          </div>
+        )}
 
         {approval.method === 'nip04_decrypt' && (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', padding: '4px 2px' }}>

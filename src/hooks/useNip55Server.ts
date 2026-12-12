@@ -93,6 +93,13 @@ interface Options {
    * closes it. Leave it false while keys or a signer may still arrive.
    */
   cannotSign?: boolean;
+  /**
+   * The person's own keys that have no route yet but still may get one: they
+   * are on a Heartwood whose link is coming up, or is down and can be retried.
+   * A request that needs one is shown and waits, instead of being refused as
+   * if the key were not theirs. Empty once the signer has settled.
+   */
+  awaitedPubkeys?: string[];
 }
 
 interface Waiting {
@@ -110,14 +117,23 @@ function grantForRequest(grants: Nip55Grants[string] | undefined, pubkey?: strin
 
 /** A stable default clock: a fresh function each render would re-register the native listeners. */
 const defaultNow = () => Date.now();
+const NONE_AWAITED: string[] = [];
 
-export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsUnlock, onServed, keyExpired, onKeyExpired, now = defaultNow, gate, childMode = 'off', cannotSign = false }: Options) {
+/** Refused only because the key it needs has no route yet. */
+function waitsForKey(plan: Nip55Plan, parsed: ParsedNip55 | null, awaited: string[]): boolean {
+  if (!parsed || plan.kind !== 'reject' || (plan.reason !== 'no-identity' && plan.reason !== 'unknown-identity')) return false;
+  return parsed.currentUser ? awaited.includes(parsed.currentUser) : awaited.length > 0;
+}
+
+export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsUnlock, onServed, keyExpired, onKeyExpired, now = defaultNow, gate, childMode = 'off', cannotSign = false, awaitedPubkeys = NONE_AWAITED }: Options) {
   const childModeRef = useRef(childMode);
   childModeRef.current = childMode;
   /** Requests that arrived before child mode was known; planned once it is. */
   const heldForChildMode = useRef<NativeNip55Request[]>([]);
   const cannotSignRef = useRef(cannotSign);
   cannotSignRef.current = cannotSign;
+  const awaitedRef = useRef(awaitedPubkeys);
+  awaitedRef.current = awaitedPubkeys;
   const keyExpiredRef = useRef(keyExpired);
   keyExpiredRef.current = keyExpired;
   const onKeyExpiredRef = useRef(onKeyExpired);
@@ -268,6 +284,13 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       setQueue(q => [...q, { handle: nextHandle.current++, raw, parsed, pubkey: parsed.currentUser ?? null }]);
       return;
     }
+    // The key is on a signer this phone has not reached yet. An intent waits on
+    // the screen, which says so; a provider query is sent back as an intent.
+    if (!lockedRef.current && waitsForKey(plan, parsed, awaitedRef.current)) {
+      if (raw.viaProvider) { await respond({ id: raw.id, status: 'deferred' }); return; }
+      setQueue(q => [...q, { handle: nextHandle.current++, raw, parsed: parsed!, pubkey: parsed!.currentUser ?? null }]);
+      return;
+    }
     // This phone can sign for no app: say why before refusing. Only an intent
     // has a screen; a provider query was deferred above and comes back as one.
     if (!raw.viaProvider && cannotSignRef.current && parsed && plan.kind === 'reject' && plan.reason === 'no-identity') {
@@ -370,6 +393,7 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
       const plan = planFor(item.parsed, item.raw.viaProvider, grant, owned, activePubkey);
       if (plan.kind === 'forward') { settled.push(item.handle); void execute(item.raw, item.parsed, plan.pubkey); }
       else if (plan.kind === 'reject' && plan.reason === 'no-identity' && cannotSign) continue;
+      else if (waitsForKey(plan, item.parsed, awaitedPubkeys)) continue;
       else if (plan.kind === 'reject') { settled.push(item.handle); void respond({ id: item.raw.id, status: 'rejected' }, !item.raw.viaProvider); }
       else if (plan.kind === 'ask' && item.pubkey === null) {
         const key = plan.pubkey ?? defaultNip55Pubkey(owned, grant, activePubkey);
@@ -381,7 +405,7 @@ export function useNip55Server({ enabled, routes, locked, activePubkey, onNeedsU
         .filter(w => !settled.includes(w.handle))
         .map(w => (w.pubkey === null && keyed.has(w.handle) ? { ...w, pubkey: keyed.get(w.handle)! } : w)));
     }
-  }, [locked, queue, routes, grants, activePubkey, execute, respond, planFor, childMode, cannotSign]);
+  }, [locked, queue, routes, grants, activePubkey, execute, respond, planFor, childMode, cannotSign, awaitedPubkeys]);
 
   const remember = useCallback((pkg: string, grant: Nip55Grant) => {
     updateGrants(g => ({

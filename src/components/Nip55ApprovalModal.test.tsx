@@ -116,4 +116,37 @@ describe('Nip55ApprovalModal', () => {
     fireEvent.click(screen.getByText('Deny'));
     expect(onDeny).toHaveBeenCalledWith(1);
   });
+
+  it('no personas yet: says it is connecting, then offers them all once they arrive', () => {
+    const { rerender, props, onApproveOnce } = setup(approval({ pubkey: null }), []);
+    rerender(<Nip55ApprovalModal {...props} signerNotice="connecting" signerDevice="heartwood" />);
+    expect(screen.getByRole('status').textContent).toBe('Connecting to your Heartwood. Your personas will appear here.');
+    expect(screen.queryByText('Retry')).toBeNull();
+    rerender(<Nip55ApprovalModal {...props} identities={[{ pubkey: A, label: 'Persona' }, { pubkey: B, label: 'Extra' }]} />);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('radio', { name: /Extra/ }));
+    fireEvent.click(screen.getByText('Allow once'));
+    expect(onApproveOnce).toHaveBeenCalledWith(1, B);
+  });
+
+  it('an unreachable signer is named, with a way to retry', () => {
+    const onRetrySigner = vi.fn();
+    const { rerender, props } = setup(approval({ pubkey: null }), []);
+    rerender(<Nip55ApprovalModal {...props} signerNotice="unavailable" signerDevice="heartwood" onRetrySigner={onRetrySigner} />);
+    expect(screen.getByText("Can't reach your Heartwood, so your personas can't be shown.")).toBeTruthy();
+    fireEvent.click(screen.getByText('Retry'));
+    expect(onRetrySigner).toHaveBeenCalledTimes(1);
+    rerender(<Nip55ApprovalModal {...props} signerNotice="unavailable" signerRefusalText="Pair this phone with it again." />);
+    expect(screen.getByRole('status').textContent).toContain('Pair this phone with it again.');
+  });
+
+  it('an incomplete list says more are coming, but a signature with its key listed says nothing', () => {
+    const one = [{ pubkey: A, label: 'Persona' }];
+    const { rerender, props } = setup(approval(), one);
+    rerender(<Nip55ApprovalModal {...props} signerNotice="connecting" />);
+    expect(screen.getByRole('status').textContent).toBe('Connecting to your signer. More of your personas will appear here.');
+    rerender(<Nip55ApprovalModal {...props} approval={approval({ method: 'sign_event', named: true })} signerNotice="connecting" />);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });

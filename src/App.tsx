@@ -175,6 +175,7 @@ import { primaryBadge, badgesFor } from './lib/known-place-badges';
 import { heartwoodEntriesFor } from './lib/known-place-heartwood';
 import { BunkerApprovalModal } from './components/BunkerApprovalModal';
 import { Nip55ApprovalModal } from './components/Nip55ApprovalModal';
+import { nip55SignerNotice, splitNip55Identities } from './lib/nip55-identities';
 import { useNip55Server } from './hooks/useNip55Server';
 import { phoneAppsKeyExpired } from './lib/phone-apps-window';
 import { nip55GrantFor } from './lib/nip55';
@@ -4611,6 +4612,33 @@ function AppContent() {
       return childGateRef.current.authorise(req);
     }
     : undefined), [childDirect]);
+  const { identities: nip55Identities, missing: nip55Missing } = useMemo(() => {
+    if (!identity) return { identities: [], missing: [] };
+    // Persona first, and the real identity only once activated — same rule as
+    // the NIP-46 server: a dormant real identity has no owner route, so it can
+    // never be the key another app on this phone signs with.
+    const out = [{ pubkey: identity.persona.publicKey.toLowerCase(), label: identity.persona.displayName || 'Persona' }];
+    if (npActive) {
+      out.push({ pubkey: identity.naturalPerson.publicKey.toLowerCase(), label: identity.naturalPerson.displayName || 'Real identity' });
+    }
+    for (const ep of identity.extraPersonas ?? []) if (ep.publicKey) out.push({ pubkey: ep.publicKey.toLowerCase(), label: ep.displayName });
+    if (identity.professionalPersona?.publicKey) out.push({ pubkey: identity.professionalPersona.publicKey.toLowerCase(), label: identity.professionalPersona.displayName || 'Professional' });
+    // The same routes the NIP-55 server signs with (on a direct-paired child
+    // these are the personas, not the NIP-46 transport keys).
+    // A key with no route yet is reported, so the approval screen can say why.
+    return splitNip55Identities(out, nip55Routes.filter(r => !r.dependantId).map(r => r.pubkey));
+  }, [identity, npActive, nip55Routes]);
+  const nip55SignerState = {
+    remoteSigner: preferences.signingMode === 'bunker' || preferences.signingMode === 'paired-child',
+    signerStatus,
+    routerReady: bunkerRouter !== null,
+    routerProbeState,
+    identityCount: nip55Identities.length,
+    someMissing: nip55Missing.length > 0,
+  };
+  // Keys still on their way from the signer: a request that needs one waits for it.
+  const nip55AwaitingSigner = ['connecting', 'unavailable'].includes(nip55SignerNotice({ ...nip55SignerState, searching: false }) ?? '');
+  const nip55Awaited = useMemo(() => (nip55AwaitingSigner ? nip55Missing : []), [nip55AwaitingSigner, nip55Missing]);
   const nip55 = useNip55Server({
     enabled: isNativeApp(),
     routes: nip55Routes,
@@ -4623,6 +4651,7 @@ function AppContent() {
     onKeyExpired: lockExpiredPhoneAppsKey,
     // Waits for the pairing record: until it is read, a Heartwood-paired child can look like this one.
     cannotSign: isPairedChild && !childDirect && !!identity && pairedChildLoadedFor === identity.id,
+    awaitedPubkeys: nip55Awaited,
     childMode: nip55ChildMode,
   });
   refuseHeldNip55Ref.current = nip55.refuseHeld;
@@ -4630,22 +4659,6 @@ function AppContent() {
   const phoneApps = useMemo<PhoneApp[]>(() => Object.entries(nip55.grants)
     .flatMap(([packageName, grants]) => grants.map(g => ({ packageName, label: g.label ?? null, pubkey: g.pubkey, allowAlways: g.allowAlways, denyAlways: g.denyAlways, grantedAt: Math.floor(g.grantedAt / 1000) })))
     .sort((a, b) => b.grantedAt - a.grantedAt), [nip55.grants]);
-  const nip55Identities = useMemo(() => {
-    if (!identity) return [];
-    // Persona first, and the real identity only once activated — same rule as
-    // the NIP-46 server: a dormant real identity has no owner route, so it can
-    // never be the key another app on this phone signs with.
-    const out = [{ pubkey: identity.persona.publicKey.toLowerCase(), label: identity.persona.displayName || 'Persona' }];
-    if (npActive) {
-      out.push({ pubkey: identity.naturalPerson.publicKey.toLowerCase(), label: identity.naturalPerson.displayName || 'Real identity' });
-    }
-    for (const ep of identity.extraPersonas ?? []) if (ep.publicKey) out.push({ pubkey: ep.publicKey.toLowerCase(), label: ep.displayName });
-    if (identity.professionalPersona?.publicKey) out.push({ pubkey: identity.professionalPersona.publicKey.toLowerCase(), label: identity.professionalPersona.displayName || 'Professional' });
-    // The same routes the NIP-55 server signs with (on a direct-paired child
-    // these are the personas, not the NIP-46 transport keys).
-    const owned = new Set(nip55Routes.filter(r => !r.dependantId).map(r => r.pubkey.toLowerCase()));
-    return out.filter((id, i) => owned.has(id.pubkey) && out.findIndex(o => o.pubkey === id.pubkey) === i);
-  }, [identity, npActive, nip55Routes]);
   const bunkerServeStatusRef = useRef(bunkerServeStatus);
   bunkerServeStatusRef.current = bunkerServeStatus;
 
@@ -12729,6 +12742,10 @@ function AppContent() {
         <Nip55ApprovalModal
           approval={nip55.pending}
           identities={nip55Identities}
+          signerNotice={nip55SignerNotice({ ...nip55SignerState, searching: signerSearching })}
+          signerDevice={childDirect ? 'heartwood' : refusalDevice}
+          signerRefusalText={signerRefusal ? signerRefusalCopy(signerRefusal, refusalDevice) : null}
+          onRetrySigner={handleManualRetryConnect}
           onApproveOnce={nip55.approveOnce}
           onApproveAlways={nip55.approveAlways}
           onDeny={nip55.deny}
