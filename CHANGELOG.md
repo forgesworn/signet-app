@@ -3,7 +3,7 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
-## Unreleased
+## 0.35.0
 
 - Connecting a signer keeps the keys of imported accounts, which your recovery words can't bring back, and lists what will be removed before you confirm
 - My Signet says so when its storage can't be opened or setup was interrupted, instead of offering to start again as if nothing was there
