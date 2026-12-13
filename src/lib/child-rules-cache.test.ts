@@ -31,7 +31,7 @@ vi.mock('./crypto-store', async (importOriginal) => {
   };
 });
 
-import { saveChildRulesCache, loadChildRulesCache, clearChildRulesCache } from './db';
+import { saveChildRulesCache, loadChildRulesCache, clearChildRulesCache, purgeAllUserData } from './db';
 
 const DEP = 'ef'.repeat(32);
 const KEY = 'k'.repeat(64);
@@ -88,6 +88,16 @@ describe('child rules cache: writes land in call order', () => {
     release();
     await Promise.all([first, clear, second]);
     expect((await loadChildRulesCache(DEP, KEY))?.updatedAt).toBe(2);
+  });
+
+  it('a save still encrypting when the account is deleted does not leave the row behind', async () => {
+    const release = holdNextSave();
+    const save = saveChildRulesCache(DEP, payload(1), KEY);
+    const purge = purgeAllUserData();
+    await settleOrWait(purge);
+    release();
+    await Promise.all([save, purge]);
+    expect(await loadChildRulesCache(DEP, KEY)).toBeNull();
   });
 
   it('a save that fails does not stop the next one', async () => {

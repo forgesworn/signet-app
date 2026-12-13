@@ -3261,7 +3261,9 @@ export async function purgeAllUserData(): Promise<void> {
   clearKeepNicknames();
   clearGameChoices();
   const db = await getDB();
-  await db.clear('identity');
+  // On the rules-cache queue, so a child-rules save still encrypting when the
+  // purge started lands before the clear rather than after it.
+  await childRulesCacheQueue.run(() => db.clear('identity'));
   await db.clear('contacts');
   await db.clear('child-settings');
   await db.clear('preferences');
