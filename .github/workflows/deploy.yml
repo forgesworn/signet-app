@@ -31,9 +31,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # Canary is pinned so a Canary change can't block a Signet deploy (canary-kit
+      # #138 moved its app to /app/ and stopped every deploy). The regression step
+      # then catches Signet-side breakage only; the production smoke after the
+      # deploy runs against the live Canary site and catches Canary changes.
+      # Bump the ref by hand after checking the cross-app test against it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: forgesworn/canary-kit
+          ref: 94ffeb132c05238d82ef3c3feaf1d4240d8d255d # main on 2026-12-13
           path: canary-kit
           persist-credentials: false
 
