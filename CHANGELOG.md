@@ -3,6 +3,11 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.35.2
+
+- Fix: if two rule changes reached a child's phone close together, the phone could go back to the older rules after it was locked, and keep them while offline. It now keeps the newest
+- Fix: unpairing a child's phone, or deleting My Signet, always removes the rules the phone had saved
+
 ## 0.35.1
 
 - Updated the library that makes backup shares. New shares use the same format as before.

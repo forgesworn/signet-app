@@ -3261,7 +3261,9 @@ export async function purgeAllUserData(): Promise<void> {
   clearKeepNicknames();
   clearGameChoices();
   const db = await getDB();
-  await db.clear('identity');
+  // On the rules-cache queue, so a child-rules save still encrypting when the
+  // purge started lands before the clear rather than after it.
+  await childRulesCacheQueue.run(() => db.clear('identity'));
   await db.clear('contacts');
   await db.clear('child-settings');
   await db.clear('preferences');
@@ -3686,11 +3688,23 @@ const CHILD_RULES_CACHE_PREFIX = 'childRulesCache:';
 /** Guardian-local child-direct rows (approved-once kinds, verdict history, pending revokes). Not identities. */
 const CHILD_DIRECT_ROW_PREFIX = 'childDirect:';
 
+/**
+ * Saves and clears of the rules cache, one at a time in call order. The child's
+ * phone saves every newer payload it receives without awaiting, and each save
+ * spends a variable time in PBKDF2 before its put: unordered, an older payload
+ * could land after a newer one, or after the clear on unpairing, and be what
+ * the phone enforces offline after its next unlock. Not re-entrant: no task
+ * here may call another queued function.
+ */
+const childRulesCacheQueue = createSerialQueue();
+
 export async function saveChildRulesCache(dependantPubkey: string, payload: ChildRulesPayload, encryptionKey: string): Promise<void> {
   if (!HEX64.test(dependantPubkey)) throw new Error('Invalid dependantPubkey');
-  const secret = await encryptSecret(JSON.stringify(payload), encryptionKey);
-  const db = await getDB();
-  await db.put('identity', { id: CHILD_RULES_CACHE_PREFIX + dependantPubkey.toLowerCase(), secret });
+  return childRulesCacheQueue.run(async () => {
+    const secret = await encryptSecret(JSON.stringify(payload), encryptionKey);
+    const db = await getDB();
+    await db.put('identity', { id: CHILD_RULES_CACHE_PREFIX + dependantPubkey.toLowerCase(), secret });
+  });
 }
 
 /** Null when absent, undecryptable, or not a payload for this dependant. */
@@ -3724,8 +3738,10 @@ export async function loadChildRulesCache(dependantPubkey: string, encryptionKey
 
 export async function clearChildRulesCache(dependantPubkey: string): Promise<void> {
   if (!HEX64.test(dependantPubkey)) return;
-  const db = await getDB();
-  await db.delete('identity', CHILD_RULES_CACHE_PREFIX + dependantPubkey.toLowerCase());
+  return childRulesCacheQueue.run(async () => {
+    const db = await getDB();
+    await db.delete('identity', CHILD_RULES_CACHE_PREFIX + dependantPubkey.toLowerCase());
+  });
 }
 
 export async function loadPairedChild(dependantPubkey: string, encryptionKey: string): Promise<PairedChildRecord | null> {
