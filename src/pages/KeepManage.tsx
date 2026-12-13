@@ -11,10 +11,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EffectiveContact } from '../types';
 import { parseKeepPairLink, type KeepPairLink } from '../lib/keep-link';
 import {
-  NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeOwners, claimKeep, createInvite,
+  NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeHosts, changeOwners, claimKeep, createInvite,
   forgetKeep, keepShareLink, loadStoredKeeps, openKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
   setReturnPasses, watchAcks,
-  type KeepDeps, type OwnerChange,
+  type HostChange, type KeepDeps, type OwnerChange,
 } from '../lib/keep-service';
 import {
   KEEPS_UNREADABLE_TEXT, KeepsUnreadableError, inviteStatusLabel, isExpired, passStatusLabel, refusalText, returnPassesLabel,
@@ -22,7 +22,8 @@ import {
 } from '../lib/keep-store';
 import { canUnlink, gamesOn, gamesState, isActiveOwner, isLinked, playInvite, scopeLabel, updateFailedText } from '../lib/keep-owners';
 import { KEEP_MAX_OWNER_PERSONAS } from '../lib/keep-wire';
-import { inviteCandidates, passPlayerName } from '../lib/keep-personas';
+import { hostCandidates, inviteCandidates, passPlayerName, type KeepChild } from '../lib/keep-personas';
+import { KeepHosts } from './KeepHosts';
 import { shareInviteLink } from '../lib/keep-share';
 import { relayHostLabel } from '../lib/relay-url';
 import { forgetGameChoice, gamesOffered, keepGameName, loadGameChoice, pickGame, saveGameChoice } from '../lib/keep-games';
@@ -59,6 +60,13 @@ export interface KeepHost {
   confirmClaim: (keepName: string, personaName: string) => Promise<boolean>;
   /** The same check before an owner persona is linked to a Keep or unlinked from it. True when confirmed. */
   confirmOwnerChange: (keepName: string, personaName: string, linking: boolean) => Promise<boolean>;
+  /** Letting other people host rooms. Absent where that is not offered (see `KEEP_HOSTS_SHOWN`). */
+  hosting?: {
+    /** The children this account looks after; null until they have been read. */
+    children: KeepChild[] | null;
+    /** The same check before someone may host, or their limits change. True when confirmed. */
+    confirm: (keepName: string, hostName: string) => Promise<boolean>;
+  };
 }
 
 export const NOT_AVAILABLE = 'Not available for this persona yet.';
@@ -476,6 +484,21 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
     if (done) setMessage(done);
   });
 
+  const changeHost = async (c: HostChange, hostName: string): Promise<boolean> => {
+    let saved = false;
+    await run(async () => {
+      if (!actor || !host.hosting) return;
+      // Giving someone room on the Keep asks for the PIN. Stopping or blocking someone is never held up by it.
+      if ((c.kind === 'add' || c.kind === 'change') && !await host.hosting.confirm(keep.name, hostName)) {
+        setMessage('Not confirmed. Nothing was sent.');
+        return;
+      }
+      setKeeps(await changeHosts(host.deps, keep.keep, actor.pubkey, c));
+      saved = true;
+    });
+    return saved;
+  };
+
   const shareOutcome = (outcome: string) => {
     if (outcome === 'copied') setMessage('Link copied.');
     else if (outcome === 'failed') setMessage('Couldn’t open the share sheet or copy the link. Use Share link on the invite.');
@@ -734,6 +757,13 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
               </div>
             </div>
           </section>
+
+          {host.hosting && (
+            <KeepHosts
+              keep={keep} now={now} busy={busy} linkedChildren={host.hosting.children} onChange={changeHost}
+              candidates={host.contacts ? hostCandidates(host.contacts, actor!.pubkey, host.hosting.children ?? []) : null}
+            />
+          )}
         </>
       )}
 

@@ -112,3 +112,29 @@ export const KEEP_MAX_PASSES = 256;
 
 /** K1f: a Keep whose last report (or last passes request) is older than this is asked for its passes again. */
 export const KEEP_PASSES_REQUEST_AFTER_S = 7 * 86400;
+
+/*
+ * Hosts (PROPOSED, not agreed and not built in any Keep): the owner lets another person open rooms on the Keep,
+ * within limits. The messages are built and read only in `keep-host-wire.ts`; see docs/keep-hosts-message-format.md.
+ */
+export const KEEP_MSG_HOST_KIND = 27670;
+export const KEEP_MSG_BLOCK_KIND = 27671;
+export const KEEP_MSG_HOSTS_REQUEST_KIND = 27672;
+export const KEEP_MSG_HOST_REPORT_KIND = 27673;
+export const KEEP_MSG_HOST_ANSWER_KIND = 27674;
+
+/** A host grant that simply ran out keeps its rooms open this much longer, so they can be moved. A revoke has no grace. */
+export const KEEP_HOST_GRACE_S = 7 * 86400;
+
+/** The owner is warned once less than this is left of a host grant. */
+export const KEEP_HOST_WARN_S = 14 * 86400;
+
+/** The bounds of a host grant. */
+export const KEEP_HOST_MAX_ROOMS = 20;
+export const KEEP_HOST_MAX_GUESTS = 200;
+export const KEEP_HOST_MAX_STORAGE = 2 ** 40;
+export const KEEP_HOST_MAX_LIFETIME_S = 366 * 86400;
+
+/** Host grants and blocked keys a Keep record holds at most. */
+export const KEEP_MAX_HOSTS = 16;
+export const KEEP_MAX_BLOCKS = 256;

@@ -26,12 +26,17 @@ import {
   type KeepScope, type StoredInvite, type StoredKeep,
 } from './keep-store';
 import {
-  REVISION_LIMIT_TEXT, applyOwnersAck, canCompose, canUnlink, composeUpdate, isActiveOwner, linkPersona, markOwnersSent, ownersDue, pickSigner, reconcileKeep,
+  REVISION_LIMIT_TEXT, applyOwnersAck, canCompose, canUnlink, composeUpdate, isActiveOwner, isLinked, linkPersona, markOwnersSent, ownersDue, pickSigner, reconcileKeep,
   retryGames, setSection, unlinkPersona, type ReconcileContext,
 } from './keep-owners';
+import { blockRumor, hostRumor, hostsRequestRumor, validLimits, type HostLimits } from './keep-host-wire';
+import {
+  addHost, applyHostAnswer, applyHostReport, changeHost, forgetHost, hostsDue, hostsRequestDue, markHostsSent, restartHosts, retryBlock, retryHost,
+  revokeHost, setBlock,
+} from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
-import { KEEP_GUEST_PASS_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
+import { KEEP_GUEST_PASS_S, KEEP_HOST_MAX_LIFETIME_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
 
 export interface KeepDeps {
   encryptionKey: string;
@@ -44,6 +49,8 @@ export interface KeepDeps {
   eligiblePersonas?: () => string[];
   /** The name the person gave a persona, for the label of its games invite. */
   personaName?: (persona: string) => string;
+  /** Every key of every child this account looks after; none may host rooms. Null or absent: not known, so nobody new may. */
+  childKeys?: () => string[] | null;
   /** Defaults to publishing to each relay and reporting which accepted. */
   publish?: (wrap: NostrEvent, relays: readonly string[]) => Promise<boolean[]>;
   now?: () => number;
@@ -179,7 +186,7 @@ export async function claimKeep(deps: KeepDeps, link: KeepPairLink, claimedBy: s
       if (existing.status === 'pending' && existing.code === link.code) { out.kind = 'exists'; return list; }
       if (existing.claimedBy !== claimedBy) { out.kind = 'other-owner'; return list; }
       out.kind = 'repair';
-      const repaired = repairKeep(existing, { name: link.name, relays: link.relays, code: link.code, now: nowOf(deps), scope, games: link.games });
+      const repaired = restartHosts(repairKeep(existing, { name: link.name, relays: link.relays, code: link.code, now: nowOf(deps), scope, games: link.games }), nowOf(deps));
       // The list goes out again at a higher revision once the Keep has paired (see `repairKeep`).
       out.keep = (repaired.scope === 'all' || repaired.personas.length > 1) && canCompose(repaired) ? composeUpdate(repaired, claimedBy, nowOf(deps)) : repaired;
       return withKeep(list, out.keep);
@@ -392,6 +399,17 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
           updated = markPassesRequested(updated, at);
           out.push({ keep: k, signer, build: (b, now) => passesRequestRumor(b, k.keep, now) });
         }
+        const due = hostsDue(k, at);
+        updated = markHostsSent(updated, due, at);
+        // Withdrawals and blocks first: they are the ones that cannot wait.
+        for (const b of due.blocks) out.push({ keep: k, signer, build: (s, now) => blockRumor(s, k.keep, b.key, b.rev, b.blocked, now) });
+        for (const h of [...due.hosts].sort((x, y) => Number(y.revoked) - Number(x.revoked))) {
+          out.push({ keep: k, signer, build: (s, now) => hostRumor(s, { ...h, keep: k.keep }, now) });
+        }
+        if (hostsRequestDue(k, at, k.keep === opts.openKeep)) {
+          updated = { ...updated, hostsRequestedAt: at };
+          out.push({ keep: k, signer, build: (s, now) => hostsRequestRumor(s, k.keep, now) });
+        }
       }
       if (out.length === 0) continue;
       batch.push(...out.map(o => ({ ...o, keep: updated })));
@@ -476,6 +494,67 @@ export async function changeOwners(deps: KeepDeps, keepId: string, actor: string
   return settle(deps);
 }
 
+// ---- hosts -------------------------------------------------------------------
+
+/** A child can never host. Says so in words for the screen. */
+export const CHILD_CANNOT_HOST = 'A child can’t host rooms.';
+
+export type HostChange =
+  | { kind: 'add'; host: string; label: string; limits: HostLimits; expiration: number }
+  | { kind: 'change'; grant: string; limits: HostLimits; expiration: number }
+  | { kind: 'revoke' | 'retry' | 'forget'; grant: string }
+  | { kind: 'block'; key: string; blocked: boolean; label?: string }
+  | { kind: 'retry-block'; key: string };
+
+/**
+ * Change who may host rooms on a Keep, or which keys are blocked there, as `actor`, which must be an active
+ * owner persona with its key on this device. Saved first, then sent; what the Keep does not answer is sent
+ * again when its page opens. Resolves with the new list.
+ */
+export async function changeHosts(deps: KeepDeps, keepId: string, actor: string, change: HostChange): Promise<StoredKeep[]> {
+  if (!deps.backendFor(actor)) throw new PersonaNotAvailableError();
+  const now = nowOf(deps);
+  const refuse = (text: string): never => { throw new OwnerChangeRefusedError(text); };
+  const key = change.kind === 'add' ? change.host : change.kind === 'block' ? change.key : undefined;
+  if (key !== undefined && !/^[0-9a-f]{64}$/.test(key)) refuse('That is not a valid key.');
+  if (change.kind === 'add') {
+    const children = deps.childKeys?.() ?? null;
+    if (children === null) return refuse('Your family list isn’t ready yet. Try again in a moment.');
+    if (children.some(k => k.toLowerCase() === change.host)) refuse(CHILD_CANNOT_HOST);
+  }
+  if ((change.kind === 'add' || change.kind === 'change')
+    && (!validLimits(change.limits) || change.expiration <= now || change.expiration > now + KEEP_HOST_MAX_LIFETIME_S)) refuse('Those limits can’t be used.');
+  await updateStoredKeeps(deps.encryptionKey, list => {
+    const found = findKeep(list, keepId);
+    if (!found || found.status !== 'paired') return refuse('This Keep is not connected yet.');
+    if (!isActiveOwner(found, actor)) throw new NotAnOwnerError();
+    if (key !== undefined && (isLinked(found, key) || deps.eligiblePersonas?.().includes(key))
+      && !(change.kind === 'block' && !change.blocked)) refuse('That is one of your own personas.');
+    let next: StoredKeep | null;
+    switch (change.kind) {
+      case 'add':
+        if (found.blocks?.some(b => b.blocked && b.key === change.host)) refuse('That key is blocked on this Keep. Unblock it first.');
+        next = addHost(found, { grant: randomHex(16), host: change.host, label: change.label, limits: change.limits, expiration: change.expiration, now });
+        if (!next) refuse('They can already host here, or the list is full.');
+        break;
+      case 'change':
+        next = changeHost(found, change.grant, { limits: change.limits, expiration: change.expiration, now });
+        if (!next) refuse('That permission is already over.');
+        break;
+      case 'revoke': next = revokeHost(found, change.grant, now); break;
+      case 'retry': next = retryHost(found, change.grant, now); break;
+      case 'forget': next = forgetHost(found, change.grant, now); break;
+      case 'block':
+        next = setBlock(found, change.key, change.blocked, now, change.label);
+        if (!next) refuse(change.blocked ? 'That key is already blocked, or the list is full.' : 'That key is not blocked.');
+        break;
+      case 'retry-block': next = retryBlock(found, change.key, now); break;
+    }
+    return next ? withKeep(list, next) : list;
+  });
+  return settle(deps);
+}
+
 /** Try again a games invite the Keep refused: a new grant for the persona, sent at once. */
 export async function retryGamesInvite(deps: KeepDeps, keepId: string, actor: string, persona: string): Promise<StoredKeep[]> {
   if (!deps.backendFor(actor)) throw new PersonaNotAvailableError();
@@ -507,6 +586,14 @@ export async function forgetKeep(deps: KeepDeps, keepId: string): Promise<Stored
 
 // ---- receiving -------------------------------------------------------------
 
+function keepOfMessage(m: KeepMessage): string {
+  switch (m.kind) {
+    case 'ack': return m.ack.keep;
+    case 'host-answer': return m.answer.keep;
+    default: return m.report.keep;
+  }
+}
+
 /**
  * Open gift wraps and apply what is inside: acks, and (K1f) pass reports. Wraps that are not valid ones from our
  * Keeps are ignored. A valid report moves the persona's cursor just as an ack does.
@@ -528,13 +615,15 @@ export async function applyAckEvents(deps: KeepDeps, events: readonly NostrEvent
   return updateStoredKeeps(deps.encryptionKey, list => advanceAckCursors(
     read.reduce((l, { message }) => {
       if (message.kind === 'report') return applyPassReport(l, message.report, now);
+      if (message.kind === 'host-report') return applyHostReport(l, message.report, now);
+      if (message.kind === 'host-answer') return applyHostAnswer(l, message.answer, now);
       const { ack } = message;
       // The games an ack names are kept whatever else the ack is for.
       const withGames = applyKeepGames(l, ack, now);
       if (ack.settings) return applySettingsAck(withGames, ack, now);
       return ack.owners ? applyOwnersAck(withGames, ack, now) : applyAck(withGames, ack, now);
     }, list),
-    read.map(r => ({ keep: r.message.kind === 'report' ? r.message.report.keep : r.message.ack.keep, persona: r.persona, wrapAt: r.wrapAt })), now,
+    read.map(r => ({ keep: keepOfMessage(r.message), persona: r.persona, wrapAt: r.wrapAt })), now,
   ));
 }
 

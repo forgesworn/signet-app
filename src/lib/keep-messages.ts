@@ -20,6 +20,7 @@ import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import { giftWrap } from './relay-publish';
 import { sanitizeDisplayName } from './text-sanitize';
 import { cleanGames } from './keep-games';
+import { isHostMessageKind, parseHostRumor, type HostMessage } from './keep-host-wire';
 import type { DecryptingSigningBackend } from './signing-backend';
 import {
   KEEP_ACK_STATUSES, KEEP_INVITE_LABEL_MAX, KEEP_MAX_OWNER_PERSONAS, KEEP_MAX_REV, KEEP_MSG_ACCEPT_KIND, KEEP_MSG_ACK_KIND,
@@ -183,7 +184,7 @@ export interface KeepPassReport {
 }
 
 /** What a gift wrap addressed to an owner persona held, once it passed the checks. */
-export type KeepMessage = { kind: 'ack'; ack: KeepAck } | { kind: 'report'; report: KeepPassReport };
+export type KeepMessage = { kind: 'ack'; ack: KeepAck } | { kind: 'report'; report: KeepPassReport } | HostMessage;
 
 function single(tags: string[][], name: string): string[] | null {
   const found = tags.filter(t => Array.isArray(t) && t[0] === name);
@@ -354,6 +355,7 @@ export async function unwrapKeepMessage(
       const report = parsePassReportRumor(rumor, seal.pubkey);
       return report ? { kind: 'report', report } : null;
     }
+    if (isHostMessageKind(rumor.kind)) return parseHostRumor(rumor, seal.pubkey);
     const ack = parseAckRumor(rumor, seal.pubkey);
     if (!ack) return null;
     return { kind: 'ack', ack: ack.owners || ack.settings ? { ...ack, to: backend.activePublicKeyHex } : ack };

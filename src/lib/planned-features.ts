@@ -13,3 +13,15 @@ export function professionalShown(env: Record<string, unknown>): boolean {
 }
 
 export const PROFESSIONAL_SHOWN = professionalShown(import.meta.env);
+
+/**
+ * Letting someone host rooms on your Keep. No Keep understands the messages
+ * yet and their format is only proposed (docs/keep-hosts-message-format.md),
+ * so the section is hidden. Build or run with `VITE_SHOW_KEEP_HOSTS=true` to
+ * see it.
+ */
+export function keepHostsShown(env: Record<string, unknown>): boolean {
+  return env.VITE_SHOW_KEEP_HOSTS === 'true';
+}
+
+export const KEEP_HOSTS_SHOWN = keepHostsShown(import.meta.env);

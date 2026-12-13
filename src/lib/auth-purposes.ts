@@ -138,8 +138,8 @@ export type PurposeContext =
   | { purpose: 'manage-signing-session'; minutes?: number }
   | { purpose: 'manage-dependant'; depName: string; action: keyof typeof DEPENDANT_ACTION_TITLES }
   | { purpose: 'manage-bot'; action: keyof typeof BOT_ACTION_TITLES; botName?: string; siteName?: string }
-  /** `claim` (the default): make the Keep this persona's. `link` / `unlink`: add or take off an owner persona of a Keep. */
-  | { purpose: 'manage-keep'; keepName: string; personaName: string; action?: 'claim' | 'link' | 'unlink' }
+  /** `claim` (the default): make the Keep this persona's. `link` / `unlink`: add or take off an owner persona of a Keep. `host`: let `personaName` (someone else) host rooms on it. */
+  | { purpose: 'manage-keep'; keepName: string; personaName: string; action?: 'claim' | 'link' | 'unlink' | 'host' }
   | { purpose: 'rotate-backup-key' }
   | { purpose: 'credential-backup' }
   /** `scope: 'key'`: the 31 words of one imported Nostr key, not the whole Signet. */
@@ -247,12 +247,16 @@ export const PURPOSES: Record<AuthPurpose, PurposeConfig> = {
     tier: 2, icon: 'key-plus', accent: 'warning',
     title: raw => {
       const action = as(raw, 'manage-keep').action;
+      if (action === 'host') return 'Let someone host rooms';
       return action === 'link' ? 'Link a persona to this Keep' : action === 'unlink' ? 'Unlink a persona from this Keep' : 'Make this your Keep';
     },
     description: raw => {
       const ctx = as(raw, 'manage-keep');
       if (ctx.action === 'link') {
         return `**${ctx.personaName}** will be able to manage **${ctx.keepName}**, and the Keep will be able to tell it belongs to the same person as the personas already linked. Confirm with your PIN or biometrics.`;
+      }
+      if (ctx.action === 'host') {
+        return `**${ctx.personaName}** will be able to open rooms on **${ctx.keepName}** and let their own friends in, within the limits you set. Confirm with your PIN or biometrics.`;
       }
       if (ctx.action === 'unlink') {
         return `**${ctx.personaName}** will no longer be able to manage **${ctx.keepName}**, and its place in the game there will be revoked. Confirm with your PIN or biometrics.`;
