@@ -4,6 +4,8 @@ import { RoutedRelay, hasFilterValue } from './helpers/routed-relay';
 import { clearDatabase, confirmRealNameIfPrompted, createIdentityAndUnlock, unlockWithPin } from './fixtures';
 
 const CANARY_BASE_URL = process.env.CANARY_BASE_URL ?? 'http://127.0.0.1:5173';
+// Canary's root is its homepage; the group app with "Sign in with Signet" is at /app/.
+const CANARY_APP_URL = new URL('/app/', CANARY_BASE_URL).toString();
 const RELAY_URL = 'wss://relay.example.com';
 
 test.skip(process.env.SIGNET_CROSS_APP_E2E !== '1', 'Run cross-app NostrConnect via npm run test:e2e:cross-app.');
@@ -26,7 +28,7 @@ test('Canary pairs with the real Signet NostrConnect signer and restores NIP-44 
   }, RELAY_URL);
 
   try {
-    await canaryPage.goto(CANARY_BASE_URL);
+    await canaryPage.goto(CANARY_APP_URL);
     await canaryPage.locator('#login-signet').click();
     await expect(canaryPage.locator('#signet-login-dialog')).toBeVisible();
 
@@ -56,7 +58,8 @@ test('Canary pairs with the real Signet NostrConnect signer and restores NIP-44 
     await expect(page.getByText('Connected!')).toBeVisible({ timeout: 20_000 });
 
     await expect(canaryPage.locator('#signet-login-dialog')).toBeHidden({ timeout: 20_000 });
-    await expect(canaryPage.locator('#sidebar')).toBeVisible({ timeout: 20_000 });
+    // Signed in: Canary's workspace navigation. The group sidebar is a closed drawer at phone width.
+    await expect(canaryPage.locator('[data-view="groups"]')).toBeVisible({ timeout: 20_000 });
 
     await canaryPage.waitForFunction(() => {
       const raw = localStorage.getItem('canary:identity');
