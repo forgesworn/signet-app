@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { closeRoomMessage, hostGrantMessage, type HostAnswer, type HostRefusal, type HostSpec } from './keep-host-wire';
+import {
+  addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostPhase, hostsDue, markHostsSent, openRooms, pendingText, revokeHost, shownHosts,
+} from './keep-hosts';
+import { newPendingKeep, parseStoredKeeps, type StoredKeep } from './keep-store';
+import { KEEP_HOST_GRACE_S, KEEP_MAX_HOSTS } from './keep-wire';
+
+const K = 'aa'.repeat(32), OWNER = 'bb'.repeat(32), HOST = 'cc'.repeat(32), G = '11'.repeat(16);
+const NOW = 1_800_000_000, DAY = 86400;
+const limits = { rooms: 2, guests: 10 };
+const signer = { activePublicKeyHex: OWNER };
+const spec = (over: Partial<HostSpec> = {}): HostSpec => ({ keep: K, grant: G, host: HOST, rev: 1, revoked: false, limits, expiration: NOW + 30 * DAY, ...over });
+const base = (): StoredKeep => {
+  const { code: _code, ...k } = newPendingKeep({ keep: K, name: 'Keep', relays: [], claimedBy: OWNER, code: '22'.repeat(16), now: NOW - DAY });
+  return { ...k, status: 'paired', direct: 'https://1.keep.example.org' };
+};
+const withHost = (): StoredKeep => addHost(base(), { grant: G, host: HOST, label: 'Dave', limits, expiration: NOW + 30 * DAY, now: NOW })!;
+/** The Keep's answer about the grant at `rev`: applied, or refused for `reason`. */
+const answer = (rev: number, reason?: HostRefusal): HostAnswer => ({ keep: K, about: { grant: G }, rev, ok: !reason, ...(reason ? { reason } : {}), at: NOW });
+const roomAnswer = (reason?: HostRefusal): HostAnswer => ({ keep: K, about: { grant: G, room: 'a' }, rev: 0, ok: !reason, ...(reason ? { reason } : {}), at: NOW });
+const apply = (keep: StoredKeep, a: HostAnswer) => applyHostAnswer([keep], a, NOW)[0];
+
+describe('host messages', () => {
+  it('a grant carries its limits and no space for files, and a withdrawal carries none', () => {
+    expect(hostGrantMessage(signer, spec(), NOW)).toEqual({
+      kind: 27670, pubkey: OWNER, created_at: NOW, content: '',
+      tags: [['keep', K], ['grant', G], ['p', HOST], ['rev', '1'], ['state', 'active'], ['rooms', '2'], ['guests', '10'], ['storage', '0'], ['expiration', String(NOW + 30 * DAY)]],
+    });
+    expect(hostGrantMessage(signer, spec({ revoked: true, rev: 2, expiration: 1 }), NOW).tags).toEqual([['keep', K], ['grant', G], ['p', HOST], ['rev', '2'], ['state', 'revoked']]);
+  });
+
+  it('refuses to build a grant outside the bounds', () => {
+    for (const bad of [{ rev: 0 }, { host: 'x' }, { limits: { ...limits, rooms: 0 } }, { limits: { ...limits, guests: 201 } }, { expiration: NOW + 400 * DAY }]) {
+      expect(() => hostGrantMessage(signer, spec(bad), NOW)).toThrow();
+    }
+  });
+
+});
+
+describe('host grants on a Keep', () => {
+  it('are stored in a shape the saved list reads back, and a bad one is not silently dropped', () => {
+    const keep = withHost();
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([keep])))).toEqual([keep]);
+    expect(parseStoredKeeps([{ ...keep, hosts: [{ ...keep.hosts![0], revoked: 'no' }] }])).toBeNull();
+  });
+
+  it('run out, then have seven days, then are over; a withdrawal has none', () => {
+    const h = withHost().hosts![0];
+    expect(hostPhase(h, h.expiration - 1)).toBe('active');
+    expect(hostPhase(h, h.expiration)).toBe('grace');
+    expect(hostPhase(h, h.expiration + KEEP_HOST_GRACE_S)).toBe('ended');
+    expect(hostPhase(revokeHost(withHost(), G, NOW)!.hosts![0], NOW)).toBe('revoked');
+  });
+
+  it('are sent until answered, at most every ten minutes unless the Keep’s page is opened', () => {
+    let keep = withHost();
+    expect(hostsDue(keep, NOW).hosts).toHaveLength(1);
+    keep = markHostsSent(keep, hostsDue(keep, NOW), NOW);
+    expect(hostsDue(keep, NOW + 600).hosts).toHaveLength(0);
+    expect(hostsDue(keep, NOW + 601).hosts).toHaveLength(1);
+    expect(hostsDue(keep, NOW + 1, true).hosts).toHaveLength(1);
+    expect(pendingText(keep.hosts![0])).toContain('hasn’t confirmed');
+    keep = apply(keep, answer(1));
+    expect(keep.hosts![0].confirmed).toBe(true);
+    expect(hostsDue(keep, NOW + 601, true).hosts).toHaveLength(0);
+    expect(pendingText(keep.hosts![0])).toBeUndefined();
+  });
+
+  it('an answer to an earlier message does not confirm a later withdrawal', () => {
+    const revoked = revokeHost(withHost(), G, NOW)!;
+    expect(apply(revoked, answer(1)).hosts![0].confirmed).toBe(false);
+    expect(shownHosts(revoked, NOW)).toHaveLength(1);
+    const done = apply(revoked, answer(2));
+    // It stays on the list, saying so, until the owner removes it.
+    expect(shownHosts(done, NOW)).toHaveLength(1);
+    expect(forgetHost(done, G, NOW).hosts).toHaveLength(0);
+  });
+
+  it('a withdrawal is sent even after the end date, and cannot be undone or forgotten before the Keep has it', () => {
+    const revoked = revokeHost(withHost(), G, NOW)!;
+    const late = NOW + 90 * DAY;
+    expect(hostsDue(revoked, late).hosts).toHaveLength(1);
+    expect(hostsDue(withHost(), late).hosts).toHaveLength(0);
+    expect(changeHost(revoked, G, { limits, expiration: late + DAY, now: NOW })).toBeNull();
+    expect(forgetHost(revoked, G, late).hosts).toHaveLength(1);
+    expect(forgetHost(withHost(), G, late).hosts).toHaveLength(0);
+    expect(addHost(revoked, { grant: '33'.repeat(16), host: HOST, label: 'Dave', limits, expiration: late, now: NOW })!.hosts).toHaveLength(2);
+  });
+
+  it('numbers itself above a Keep that is ahead, once', () => {
+    const keep = apply(withHost(), answer(7, 'stale'));
+    expect(keep.hosts![0]).toMatchObject({ rev: 8, sentAt: 0, retried: true });
+    const again = apply(keep, answer(9, 'stale'));
+    expect(again.hosts![0].refused).toBe('stale');
+    expect(hostsDue(again, NOW + DAY, true).hosts).toHaveLength(0);
+  });
+
+  it('are not given twice to one person, nor past the limit', () => {
+    let keep = withHost();
+    const add = (k: StoredKeep, n: number, host: string) => addHost(k, { grant: String(n).padStart(32, '0'), host, label: 'x', limits, expiration: NOW + DAY, now: NOW });
+    expect(add(keep, 1, HOST)).toBeNull();
+    for (let i = 1; i < KEEP_MAX_HOSTS; i++) keep = add(keep, i, String(i).padStart(64, '0'))!;
+    expect(add(keep, 99, 'ee'.repeat(32))).toBeNull();
+  });
+
+  it('take the newest report, and only for the same host', () => {
+    const report = { keep: K, grant: G, host: HOST, rev: 1, state: 'active' as const, rooms: [{ id: 'a', guests: 3 }], at: NOW };
+    const [keep] = applyHostReport([withHost()], report, NOW);
+    expect(keep.hosts![0].report!.rooms).toHaveLength(1);
+    expect(applyHostReport([keep], { ...report, rooms: [], at: NOW - 1 }, NOW)[0]).toBe(keep);
+    expect(applyHostReport([keep], { ...report, host: OWNER, at: NOW + 1 }, NOW)[0]).toBe(keep);
+  });
+
+  describe('closing one room', () => {
+    const report = { keep: K, grant: G, host: HOST, rev: 1, state: 'active' as const, rooms: [{ id: 'a', guests: 3 }, { id: 'b', guests: 1 }], at: NOW };
+    const closed = () => closeRoom(applyHostReport([withHost()], report, NOW)[0], G, 'a', NOW)!;
+
+    it('names the room by its id and has no revision', () => {
+      expect(closeRoomMessage(signer, K, G, 'a', NOW)).toMatchObject({ kind: 27675, content: '', tags: [['keep', K], ['grant', G], ['room', 'a']] });
+      expect(() => closeRoomMessage(signer, K, G, '', NOW)).toThrow();
+      expect(() => closeRoomMessage(signer, K, G, 'x'.repeat(65), NOW)).toThrow();
+    });
+
+    it('is for a reported room of a live host only, is stored, and is sent until answered', () => {
+      expect(closeRoom(withHost(), G, 'a', NOW)).toBeNull();
+      expect(closeRoom(closed(), G, 'zz', NOW)).toBeNull();
+      const keep = closed();
+      expect(parseStoredKeeps(JSON.parse(JSON.stringify([keep])))).toEqual([keep]);
+      expect(hostsDue(keep, NOW).closes.map(c => [c.grant, c.close.room])).toEqual([[G, 'a']]);
+      const sent = markHostsSent(keep, hostsDue(keep, NOW), NOW);
+      expect(hostsDue(sent, NOW + 600).closes).toHaveLength(0);
+      expect(hostsDue(sent, NOW + 601).closes).toHaveLength(1);
+      expect(hostsDue(revokeHost(keep, G, NOW)!, NOW).closes).toHaveLength(0);
+    });
+
+    it('hides the room once the Keep says so, and an answer about it never confirms the grant', () => {
+      const keep = apply(closed(), roomAnswer());
+      expect(openRooms(keep.hosts![0]).map(r => r.id)).toEqual(['b']);
+      expect(keep.hosts![0].confirmed).toBe(false);
+      expect(hostsDue(keep, NOW + DAY).closes).toHaveLength(0);
+      const [later] = applyHostReport([keep], { ...report, rooms: [report.rooms[1]], at: NOW + 1 }, NOW + 1);
+      expect(later.hosts![0].closing).toBeUndefined();
+    });
+
+    it('shows a refusal, and can be asked again', () => {
+      const keep = apply(closed(), roomAnswer('unknown_room'));
+      expect(pendingText(openRooms(keep.hosts![0])[0].closing!)).toContain('doesn’t know that room');
+      expect(hostsDue(closeRoom(keep, G, 'a', NOW + 5)!, NOW + 5).closes).toHaveLength(1);
+    });
+  });
+
+  it('keeps each room under the number it was first given, however the Keep orders them', () => {
+    const report = (rooms: string[], at: number) => ({ keep: K, grant: G, host: HOST, rev: 1, state: 'active' as const, rooms: rooms.map(id => ({ id, guests: 0 })), at });
+    const numbers = (k: StoredKeep) => openRooms(k.hosts![0]).map(r => [r.id, r.number]);
+    let [keep] = applyHostReport([withHost()], report(['a'], NOW), NOW);
+    expect(numbers(keep)).toEqual([['a', 1]]);
+    [keep] = applyHostReport([keep], report(['b', 'a'], NOW + 1), NOW + 1);
+    expect(numbers(keep)).toEqual([['a', 1], ['b', 2]]);
+    [keep] = applyHostReport([keep], report(['b'], NOW + 2), NOW + 2);
+    [keep] = applyHostReport([keep], report(['c', 'b'], NOW + 3), NOW + 3);
+    expect(numbers(keep)).toEqual([['b', 2], ['c', 3]]);
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([keep])))).toEqual([keep]);
+  });
+});

@@ -269,7 +269,7 @@ import {
 import { forgetContactPictureKeys, contactPictureGeneration } from './lib/contact-picture-crypto';
 import { DEFAULT_BLOSSOM_URL } from './lib/blossom';
 import { GetVerified } from './pages/GetVerified';
-import { PROFESSIONAL_SHOWN } from './lib/planned-features';
+import { KEEP_HOSTS_SHOWN, PROFESSIONAL_SHOWN } from './lib/planned-features';
 import { MyDocuments } from './pages/MyDocuments';
 import { VerifySomeone } from './pages/VerifySomeone';
 import { ShamirBackup } from './pages/ShamirBackup';
@@ -282,7 +282,7 @@ import { ApproveCompanionGrant } from './pages/ApproveCompanionGrant';
 import { CompanionApps } from './pages/CompanionApps';
 import { MyKeep } from './pages/MyKeep';
 import { heartwoodLookupKey } from './lib/keep-owner';
-import { accountPersonas, holdsKeyFor, keepDepsFor, personaNameMap, shouldPromptUnlockForMyKeep } from './lib/keep-personas';
+import { accountPersonas, childrenOf, holdsKeyFor, keepDepsFor, personaNameMap, shouldPromptUnlockForMyKeep } from './lib/keep-personas';
 import { catchUp as catchUpKeeps, hasSavedKeeps } from './lib/keep-service';
 import { Connections, type PhoneApp } from './pages/Connections';
 import { ApproveAuth, approveAuthTitle } from './pages/ApproveAuth';
@@ -13113,7 +13113,12 @@ function AppContent() {
         : !encryptionKey ? { state: 'locked', onUnlock: () => { void requestAuth({ purpose: 'unlock-app' }); } }
         : identity.encrypted ? { state: 'unlocking' } : undefined}
       keepHost={encryptionKey && !activeDependant && !childDirect ? {
-        deps: keepDepsFor(identity, encryptionKey),
+        deps: keepDepsFor(identity, encryptionKey, dependantsLoadedWithKey ? dependants : null),
+        hosting: KEEP_HOSTS_SHOWN ? {
+          children: dependantsLoadedWithKey ? childrenOf(dependants) : null,
+          confirm: async (keepName, personaName) =>
+            (await requestFreshAuth({ purpose: 'manage-keep', keepName, personaName, action: 'host' })) !== null,
+        } : undefined,
         canSign: persona => holdsKeyFor(identity, persona),
         personas: accountPersonas(identity),
         // Play here hands <game>://keep/<K>/<secret> to Android through the WebView: Capacitor's

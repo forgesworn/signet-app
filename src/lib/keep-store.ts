@@ -19,6 +19,8 @@
  * join the Keep, hence the encryption. This file holds the shape, validation
  * and the pure state changes; `keep-service.ts` does the sending.
  */
+import type { StoredHost } from './keep-hosts';
+import { isStoredHost } from './keep-hosts';
 import type { KeepAck, KeepPassReport, PassState, PassVia, RefusalReason } from './keep-messages';
 import { cleanGames } from './keep-games';
 import {
@@ -186,6 +188,15 @@ export interface StoredKeep {
   settings?: KeepSettings;
   /** K1f: when a passes request was last sent, unix seconds. */
   passesRequestedAt?: number;
+  /** People the owner lets host rooms here (see `keep-hosts.ts`). Absent: none, ever. */
+  hosts?: StoredHost[];
+  /**
+   * `https://host` of a Keep's room node that this record's persona paired with, using the node's own pairing link
+   * (see `keep-direct.ts`). Such a record has no relays: only the Keep sharing messages are sent, straight to the node.
+   */
+  direct?: string;
+  /** Why the last request to the room node failed (the node's error word); absent after one that worked. */
+  directError?: string;
   /**
    * The games this Keep hosts, allowlisted schemes only (see `keep-games.ts`), at most 16. From the pairing link's `g`
    * and, later, the `game` tags of an ack. Absent on older records and when the Keep never said: every game is then offered.
@@ -292,6 +303,9 @@ function isKeep(v: unknown): boolean {
     && (k.passes === undefined || (Array.isArray(k.passes) && k.passes.every(isPass)))
     && (k.settings === undefined || isSettings(k.settings))
     && (k.passesRequestedAt === undefined || Number.isSafeInteger(k.passesRequestedAt))
+    && (k.hosts === undefined || (Array.isArray(k.hosts) && k.hosts.every(isStoredHost)))
+    && (k.direct === undefined || (typeof k.direct === 'string' && /^https:\/\/[a-z0-9.-]{1,253}$/.test(k.direct)))
+    && (k.directError === undefined || (typeof k.directError === 'string' && k.directError.length <= 64))
     && (k.ackCursors === undefined || (!!k.ackCursors && typeof k.ackCursors === 'object' && !Array.isArray(k.ackCursors)
       && Object.entries(k.ackCursors).every(([p, at]) => HEX64.test(p) && Number.isSafeInteger(at))))
     && isK1dKeep(v);

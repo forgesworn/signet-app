@@ -26,12 +26,15 @@ import {
   type KeepScope, type StoredInvite, type StoredKeep,
 } from './keep-store';
 import {
-  REVISION_LIMIT_TEXT, applyOwnersAck, canCompose, canUnlink, composeUpdate, isActiveOwner, linkPersona, markOwnersSent, ownersDue, pickSigner, reconcileKeep,
+  REVISION_LIMIT_TEXT, applyOwnersAck, canCompose, canUnlink, composeUpdate, isActiveOwner, isLinked, linkPersona, markOwnersSent, ownersDue, pickSigner, reconcileKeep,
   retryGames, setSection, unlinkPersona, type ReconcileContext,
 } from './keep-owners';
+import { closeRoomMessage, hostGrantMessage, validLimits, type HostLimits } from './keep-host-wire';
+import { addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost } from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
+import { KeepDirectError, claimDirect, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
-import { KEEP_GUEST_PASS_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
+import { KEEP_GUEST_PASS_S, KEEP_HOST_MAX_LIFETIME_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
 
 export interface KeepDeps {
   encryptionKey: string;
@@ -44,6 +47,10 @@ export interface KeepDeps {
   eligiblePersonas?: () => string[];
   /** The name the person gave a persona, for the label of its games invite. */
   personaName?: (persona: string) => string;
+  /** Every key of every child this account looks after; none may host rooms. Null or absent: not known, so nobody new may. */
+  childKeys?: () => string[] | null;
+  /** How a Keep's room node is reached. Defaults to HTTPS. */
+  http?: DirectHttp;
   /** Defaults to publishing to each relay and reporting which accepted. */
   publish?: (wrap: NostrEvent, relays: readonly string[]) => Promise<boolean[]>;
   now?: () => number;
@@ -150,6 +157,80 @@ async function send(
   assertCurrent(deps);
   const results = await (deps.publish ?? publishWrappedToRelays)(wrap, keep.relays);
   return results.some(Boolean);
+}
+
+/**
+ * Pair with a Keep's room node, from the link the node itself prints. The node is asked for its key, then `persona`
+ * claims it with the link's one-use `code`; the node records that persona as its owner and never changes it. Only
+ * then is the record saved. Pairing again with the same persona is allowed (a new phone, or after Forget).
+ * Throws `KeepDirectError` when the node can't be read or refuses the claim.
+ */
+export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: string, code: string): Promise<StoredKeep> {
+  const backend = deps.backendFor(persona);
+  if (!backend) throw new PersonaNotAvailableError();
+  assertCurrent(deps);
+  const http = deps.http ?? directHttp;
+  const { serviceKey } = await readKeepInfo(http, origin);
+  assertCurrent(deps);
+  const known = findKeep(await loadStoredKeeps(deps.encryptionKey), serviceKey);
+  // The node keeps one owner for good, so a second persona must never claim it by accident.
+  if (known && (known.direct === undefined || known.claimedBy !== persona)) throw new KeepDirectError('other-persona');
+  await claimDirect(http, backend, origin, code, nowOf(deps));
+  assertCurrent(deps);
+  let out: StoredKeep | undefined;
+  await updateStoredKeeps(deps.encryptionKey, list => {
+    const found = findKeep(list, serviceKey);
+    if (found) {
+      const { directError: _gone, ...kept } = found;
+      out = kept;
+      return found.directError === undefined ? list : withKeep(list, kept);
+    }
+    const { code: _code, ...rest } = newPendingKeep({ keep: serviceKey, name: origin.slice('https://'.length), relays: [], claimedBy: persona, code: '0'.repeat(32), now: nowOf(deps) });
+    out = { ...rest, status: 'paired', links: { [persona]: { sections: [], addedRev: 0, active: true } }, direct: origin };
+    return withKeep(list, out);
+  });
+  return out!;
+}
+
+/**
+ * Send what is due to a Keep's room node, apply each answer as it comes, then read how the grants stand. A request
+ * the node could not act on leaves its message unanswered and is remembered as `directError`.
+ */
+async function settleDirect(
+  deps: KeepDeps, keep: StoredKeep & { direct: string }, signer: string,
+  messages: Array<(b: DecryptingSigningBackend, now: number) => ReturnType<typeof claimRumor>>, report: boolean,
+): Promise<number> {
+  const backend = deps.backendFor(signer);
+  if (!backend) throw new PersonaNotAvailableError();
+  const http = deps.http ?? directHttp;
+  const change = (work: (list: StoredKeep[], k: StoredKeep) => StoredKeep[]) => updateStoredKeeps(deps.encryptionKey, list => {
+    const k = findKeep(list, keep.keep);
+    return k ? work(list, k) : list;
+  });
+  let sent = 0;
+  let error: string | undefined;
+  try {
+    for (const build of messages) {
+      assertCurrent(deps);
+      const answer = await sendDirect(http, backend, keep.direct, keep.keep, build(backend, nowOf(deps)), nowOf(deps));
+      sent++;
+      await change(list => applyHostAnswer(list, answer, nowOf(deps)));
+    }
+    if (report) {
+      assertCurrent(deps);
+      const reports = await readDirectReports(http, backend, keep.direct, keep.keep, nowOf(deps));
+      await change(list => reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list));
+    }
+  } catch (e) {
+    if (!(e instanceof KeepDirectError)) throw e;
+    error = e.code;
+  }
+  await change((list, k) => {
+    if (k.directError === error) return list;
+    const { directError: _old, ...rest } = k;
+    return withKeep(list, error ? { ...rest, directError: error } : rest);
+  });
+  return sent;
 }
 
 export type ClaimResult =
@@ -352,6 +433,7 @@ export async function setReturnPasses(deps: KeepDeps, keepId: string, actor: str
 export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: string } = {}): Promise<number> {
   const at = nowOf(deps);
   const canSign = (p: string) => deps.backendFor(p) !== null;
+  const direct: Array<{ keep: StoredKeep & { direct: string }; signer: string; messages: Array<(typeof batch)[number]['build']>; report: boolean }> = [];
   const batch: Array<{ keep: StoredKeep; signer: string; build: (b: DecryptingSigningBackend, now: number) => ReturnType<typeof claimRumor> }> = [];
   await updateStoredKeeps(deps.encryptionKey, list => {
     assertCurrent(deps); // before anything is stamped as sent
@@ -374,6 +456,23 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
       }
       updated = markOwnersSent(updated, stamped, at);
       const signer = pickSigner(k, canSign);
+      if (k.direct !== undefined) {
+        // Only the Keep sharing messages go to a room node, and each is answered in its reply.
+        if (!signer) continue;
+        // Opening the Keep's page tries again at once whatever got no answer.
+        const due = hostsDue(k, at, k.keep === opts.openKeep);
+        // Withdrawals first: they are the ones that cannot wait.
+        const messages = [
+          ...[...due.hosts].sort((x, y) => Number(y.revoked) - Number(x.revoked)).map(h => (s: DecryptingSigningBackend, now: number) => hostGrantMessage(s, { ...h, keep: k.keep }, now)),
+          ...due.closes.map(c => (s: DecryptingSigningBackend, now: number) => closeRoomMessage(s, k.keep, c.grant, c.close.room, now)),
+        ];
+        const report = (k.hosts?.length ?? 0) > 0 && (messages.length > 0 || k.keep === opts.openKeep);
+        if (messages.length === 0 && !report) continue;
+        const stampedKeep = markHostsSent(k, due, at);
+        direct.push({ keep: { ...stampedKeep, direct: k.direct }, signer, messages, report });
+        next = withKeep(next, stampedKeep);
+        continue;
+      }
       if (signer) {
         for (const { invite, revoke } of resendDue(k, at)) {
           updated = revoke ? markRevokeSent(updated, invite.grant, at) : markInviteSent(updated, invite.grant, at);
@@ -400,6 +499,9 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
     return next;
   });
   let sent = 0;
+  for (const d of direct) {
+    try { sent += await settleDirect(deps, d.keep, d.signer, d.messages, d.report); } catch { /* tried again at the next opening */ }
+  }
   for (const { keep, signer, build } of batch) {
     try {
       await send(deps, keep, signer, build);
@@ -427,7 +529,7 @@ export function reconcileKeeps(deps: KeepDeps): Promise<StoredKeep[]> {
     assertCurrent(deps);
     const ctx = reconcileContext(deps);
     let changed = false;
-    const next = list.map(k => { const r = reconcileKeep(k, ctx); if (r !== k) changed = true; return r; });
+    const next = list.map(k => { const r = k.direct !== undefined ? k : reconcileKeep(k, ctx); if (r !== k) changed = true; return r; });
     return changed ? next : list;
   });
 }
@@ -474,6 +576,66 @@ export async function changeOwners(deps: KeepDeps, keepId: string, actor: string
     return withKeep(list, reconcileKeep(composed, reconcileContext(deps)));
   });
   return settle(deps);
+}
+
+// ---- hosts -------------------------------------------------------------------
+
+/** A child can never host. Says so in words for the screen. */
+export const CHILD_CANNOT_HOST = 'A child can’t host rooms.';
+
+export type HostChange =
+  | { kind: 'add'; host: string; label: string; limits: HostLimits; expiration: number }
+  | { kind: 'change'; grant: string; limits: HostLimits; expiration: number }
+  | { kind: 'revoke' | 'retry' | 'forget'; grant: string }
+  | { kind: 'close-room'; grant: string; room: string }
+  /** Ask the Keep again how things stand; changes nothing. */
+  | { kind: 'refresh' };
+
+/**
+ * Change who may host rooms on a Keep as `actor`, which must be the persona that paired with its room node, with
+ * its key on this device. Saved first, then sent; what the Keep does not answer is sent again when its page opens.
+ * Resolves with the new list.
+ */
+export async function changeHosts(deps: KeepDeps, keepId: string, actor: string, change: HostChange): Promise<StoredKeep[]> {
+  if (!deps.backendFor(actor)) throw new PersonaNotAvailableError();
+  const now = nowOf(deps);
+  const refuse = (text: string): never => { throw new OwnerChangeRefusedError(text); };
+  const key = change.kind === 'add' ? change.host : undefined;
+  if (key !== undefined && !/^[0-9a-f]{64}$/.test(key)) refuse('That is not a valid key.');
+  if (change.kind === 'add') {
+    const children = deps.childKeys?.() ?? null;
+    if (children === null) return refuse('Your family list isn’t ready yet. Try again in a moment.');
+    if (children.some(k => k.toLowerCase() === change.host)) refuse(CHILD_CANNOT_HOST);
+  }
+  if ((change.kind === 'add' || change.kind === 'change')
+    && (!validLimits(change.limits) || change.expiration <= now || change.expiration > now + KEEP_HOST_MAX_LIFETIME_S)) refuse('Those limits can’t be used.');
+  await updateStoredKeeps(deps.encryptionKey, list => {
+    const found = findKeep(list, keepId);
+    if (!found || found.status !== 'paired' || found.direct === undefined) return refuse('This Keep is not paired with its room node.');
+    if (!isActiveOwner(found, actor)) throw new NotAnOwnerError();
+    if (key !== undefined && (isLinked(found, key) || deps.eligiblePersonas?.().includes(key))) refuse('That is one of your own personas.');
+    let next: StoredKeep | null;
+    switch (change.kind) {
+      case 'add':
+        next = addHost(found, { grant: randomHex(16), host: change.host, label: change.label, limits: change.limits, expiration: change.expiration, now });
+        if (!next) refuse('They can already host here, or the list is full.');
+        break;
+      case 'change':
+        next = changeHost(found, change.grant, { limits: change.limits, expiration: change.expiration, now });
+        if (!next) refuse('That permission is already over.');
+        break;
+      case 'revoke': next = revokeHost(found, change.grant, now); break;
+      case 'close-room':
+        next = closeRoom(found, change.grant, change.room, now);
+        if (!next) refuse('That room is already closed.');
+        break;
+      case 'retry': next = retryHost(found, change.grant, now); break;
+      case 'forget': next = forgetHost(found, change.grant, now); break;
+      case 'refresh': next = null; break;
+    }
+    return next ? withKeep(list, next) : list;
+  });
+  return settle(deps, change.kind === 'refresh' ? { openKeep: keepId } : {});
 }
 
 /** Try again a games invite the Keep refused: a new grant for the persona, sent at once. */
@@ -549,7 +711,8 @@ export function ackPersonas(keep: StoredKeep): string[] {
  */
 function ackScopes(keeps: readonly StoredKeep[], now: number): Array<{ persona: string; relays: string[]; since: number }> {
   const byPersona = new Map<string, StoredKeep[]>();
-  for (const k of keeps) for (const p of ackPersonas(k)) byPersona.set(p, [...(byPersona.get(p) ?? []), k]);
+  // A Keep paired with its room node has no relays to read.
+  for (const k of keeps.filter(x => x.relays.length > 0)) for (const p of ackPersonas(k)) byPersona.set(p, [...(byPersona.get(p) ?? []), k]);
   return [...byPersona].map(([persona, group]) => ({
     persona, relays: [...new Set(group.flatMap(k => k.relays))], since: ackReadSince(group, persona, now),
   }));

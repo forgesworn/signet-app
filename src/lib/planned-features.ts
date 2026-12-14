@@ -13,3 +13,15 @@ export function professionalShown(env: Record<string, unknown>): boolean {
 }
 
 export const PROFESSIONAL_SHOWN = professionalShown(import.meta.env);
+
+/**
+ * Keep sharing: letting someone host rooms on your Keep. It needs a Keep whose
+ * room node understands the messages (docs/keep-hosts-message-format.md), and
+ * none has been released yet, so the section is hidden. Build or run with
+ * `VITE_SHOW_KEEP_HOSTS=true` to see it.
+ */
+export function keepHostsShown(env: Record<string, unknown>): boolean {
+  return env.VITE_SHOW_KEEP_HOSTS === 'true';
+}
+
+export const KEEP_HOSTS_SHOWN = keepHostsShown(import.meta.env);

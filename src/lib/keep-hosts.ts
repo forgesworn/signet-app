@@ -1,0 +1,308 @@
+/**
+ * The people an owner lets host rooms on a Keep: the stored shape and the
+ * state changes. Pure; `keep-service.ts` sends, and `keep-host-wire.ts` holds
+ * the message format.
+ *
+ * A host's guests are never known here. The Keep reports counts per room only.
+ */
+import type { HostAnswer, HostLimits, HostRefusal, HostReport, HostReportState, HostRoomUse } from './keep-host-wire';
+import { HOST_REFUSALS, HOST_REPORT_STATES, validLimits } from './keep-host-wire';
+import { CLAIM_ACK_SKEW_S, clampAckTime, findKeep, withKeep, type StoredKeep } from './keep-store';
+import { KEEP_HOST_GRACE_S, KEEP_HOST_WARN_S, KEEP_MAX_HOSTS, KEEP_RESEND_AFTER_S } from './keep-wire';
+
+/** A message to the Keep about one thing, sent until it is answered. */
+interface Asked {
+  /** When this was made. An answer dated before it cannot be about it. */
+  composedAt: number;
+  /** When it was last sent (0 = not yet), unix seconds. */
+  sentAt: number;
+  confirmed: boolean;
+  /** When the Keep's answer confirming it was read, unix seconds. */
+  confirmedAt?: number;
+  /** The Keep said no. */
+  refused?: HostRefusal;
+}
+
+/** One that can change later. The highest `rev` wins at the Keep. */
+interface Pending extends Asked {
+  rev: number;
+  /** True once a `stale` refusal made us number it above what the Keep had. */
+  retried?: boolean;
+}
+
+/** A room the owner closed. Kept until a report no longer lists it. */
+export interface RoomClose extends Asked {
+  room: string;
+}
+
+export interface StoredHost extends Pending {
+  grant: string;
+  /** The host's persona. */
+  host: string;
+  label: string;
+  limits: HostLimits;
+  expiration: number;
+  createdAt: number;
+  revoked: boolean;
+  report?: { state: HostReportState; rooms: HostRoomUse[]; at: number };
+  closing?: RoomClose[];
+  /**
+   * The number each open room is shown under, by the Keep's label for it. Given in the order rooms were first seen here
+   * and never moved or used again, so "Room 2" stays the same room however the Keep orders its report.
+   */
+  roomNumbers?: Record<string, number>;
+  /** How many rooms of this grant have been numbered so far. */
+  roomsSeen?: number;
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const HEX32 = /^[0-9a-f]{32}$/;
+const int = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+function isAsked(v: Record<string, unknown>): boolean {
+  return int(v.composedAt) && int(v.sentAt) && typeof v.confirmed === 'boolean'
+    && (v.confirmedAt === undefined || int(v.confirmedAt))
+    && (v.refused === undefined || (HOST_REFUSALS as readonly unknown[]).includes(v.refused));
+}
+
+function isPending(v: Record<string, unknown>): boolean {
+  return isAsked(v) && int(v.rev) && v.rev >= 1
+    && (v.retried === undefined || typeof v.retried === 'boolean');
+}
+
+function isReport(v: unknown): boolean {
+  const r = v as StoredHost['report'];
+  return !!r && typeof r === 'object' && HOST_REPORT_STATES.includes(r.state) && int(r.at) && Array.isArray(r.rooms)
+    && r.rooms.every(x => !!x && typeof x.id === 'string' && int(x.guests));
+}
+
+export function isStoredHost(v: unknown): v is StoredHost {
+  if (!v || typeof v !== 'object') return false;
+  const h = v as Record<string, unknown>;
+  return isPending(h) && typeof h.grant === 'string' && HEX32.test(h.grant) && typeof h.host === 'string' && HEX64.test(h.host)
+    && typeof h.label === 'string' && !!h.limits && typeof h.limits === 'object' && validLimits(h.limits as HostLimits)
+    && int(h.expiration) && int(h.createdAt) && typeof h.revoked === 'boolean' && (h.report === undefined || isReport(h.report))
+    && (h.closing === undefined || (Array.isArray(h.closing) && h.closing.every(c => !!c && typeof c === 'object' && typeof c.room === 'string' && isAsked(c))))
+    && (h.roomsSeen === undefined || int(h.roomsSeen))
+    && (h.roomNumbers === undefined || (!!h.roomNumbers && typeof h.roomNumbers === 'object' && !Array.isArray(h.roomNumbers)
+      && Object.values(h.roomNumbers).every(n => int(n) && n >= 1)));
+}
+
+const nextRev = (p: Pending | undefined, now: number): Pending => ({ rev: (p?.rev ?? 0) + 1, composedAt: now, sentAt: 0, confirmed: false, confirmedAt: undefined });
+
+// ---- where a grant stands --------------------------------------------------
+
+/** `grace`: it ran out, and the Keep keeps its rooms open a little longer. `ended`: that is over too. */
+export type HostPhase = 'active' | 'grace' | 'ended' | 'revoked';
+
+export function hostPhase(h: StoredHost, now: number): HostPhase {
+  if (h.revoked) return 'revoked';
+  if (now < h.expiration) return 'active';
+  return now < h.expiration + KEEP_HOST_GRACE_S ? 'grace' : 'ended';
+}
+
+/** The grant is one the owner can still change or withdraw. */
+export function isLiveHost(h: StoredHost, now: number): boolean {
+  const phase = hostPhase(h, now);
+  return phase === 'active' || phase === 'grace';
+}
+
+/** Ends soon enough to warn about, or is in its grace period. */
+export function hostNeedsAttention(h: StoredHost, now: number): boolean {
+  const phase = hostPhase(h, now);
+  return phase === 'grace' || (phase === 'active' && h.expiration - now < KEEP_HOST_WARN_S);
+}
+
+/** The rows to show: every grant still held here. A withdrawn one stays, saying so, until the owner removes it. */
+export function shownHosts(keep: StoredKeep, now: number): StoredHost[] {
+  return [...(keep.hosts ?? [])].sort((a, b) => Number(isLiveHost(b, now)) - Number(isLiveHost(a, now)) || a.label.localeCompare(b.label));
+}
+
+// ---- changes by the owner ---------------------------------------------------
+
+/** Someone new may host. Null when they already do, or the list is full. */
+export function addHost(keep: StoredKeep, a: { grant: string; host: string; label: string; limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
+  const hosts = keep.hosts ?? [];
+  if (hosts.some(h => h.host === a.host && isLiveHost(h, a.now))) return null;
+  // Only when the list is full is room made, from grants that are over; a withdrawal the Keep has not confirmed is never dropped.
+  const kept = hosts.length < KEEP_MAX_HOSTS ? hosts : hosts.filter(h => !isOverHost(h, a.now));
+  if (kept.length >= KEEP_MAX_HOSTS) return null;
+  const { now, ...rest } = a;
+  return { ...keep, hosts: [...kept, { ...rest, createdAt: now, revoked: false, ...nextRev(undefined, now) }] };
+}
+
+/** New limits or a new end date for a live grant. Null when it is over. */
+export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
+  const found = keep.hosts?.find(h => h.grant === grant);
+  if (!found || !isLiveHost(found, a.now)) return null;
+  return replaceHost(keep, { ...withoutAnswer(found), limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
+}
+
+/** The host may not host any more. Final for this grant. Null when there is nothing to withdraw. */
+export function revokeHost(keep: StoredKeep, grant: string, now: number): StoredKeep | null {
+  const found = keep.hosts?.find(h => h.grant === grant);
+  if (!found || found.revoked) return null;
+  return replaceHost(keep, { ...withoutAnswer(found), revoked: true, ...nextRev(found, now) });
+}
+
+/** A grant that is over for good: it ran out, or it was withdrawn and the Keep has confirmed that. */
+export function isOverHost(h: StoredHost, now: number): boolean {
+  return h.revoked ? h.confirmed : hostPhase(h, now) === 'ended';
+}
+
+/** Take a finished grant off the list. A live one, or a withdrawal the Keep has not confirmed, stays. */
+export function forgetHost(keep: StoredKeep, grant: string, now: number): StoredKeep {
+  return { ...keep, hosts: (keep.hosts ?? []).filter(h => h.grant !== grant || !isOverHost(h, now)) };
+}
+
+/** The same message again, numbered afresh, after the Keep refused it. */
+export function retryHost(keep: StoredKeep, grant: string, now: number): StoredKeep {
+  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === grant && !h.confirmed ? { ...withoutAnswer(h), ...nextRev(h, now) } : h)) };
+}
+
+/** Close one room the Keep reported. Also asks again after no answer or a refusal. Null when there is no such room to close. */
+export function closeRoom(keep: StoredKeep, grant: string, room: string, now: number): StoredKeep | null {
+  const found = keep.hosts?.find(h => h.grant === grant);
+  if (!found || !isLiveHost(found, now) || !found.report?.rooms.some(r => r.id === room)) return null;
+  const others = (found.closing ?? []).filter(c => c.room !== room);
+  if (found.closing?.some(c => c.room === room && c.confirmed)) return null;
+  return replaceHost(keep, { ...found, closing: [...others, { room, composedAt: now, sentAt: 0, confirmed: false }] });
+}
+
+/** The rooms to show for a host: what the Keep last reported, without those it has since closed for the owner. */
+export function openRooms(h: StoredHost): Array<HostRoomUse & { closing?: RoomClose; number: number }> {
+  return (h.report?.rooms ?? [])
+    .map((r, i) => ({ ...r, closing: h.closing?.find(c => c.room === r.id), number: h.roomNumbers?.[r.id] ?? i + 1 }))
+    .filter(r => !r.closing?.confirmed)
+    .sort((a, b) => a.number - b.number);
+}
+
+function withoutAnswer<T extends Pending>(p: T): T {
+  const { refused: _refused, retried: _retried, ...rest } = p;
+  return rest as T;
+}
+
+function replaceHost(keep: StoredKeep, next: StoredHost): StoredKeep {
+  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === next.grant ? next : h)) };
+}
+
+// ---- sending ----------------------------------------------------------------
+
+export interface HostsDue {
+  hosts: StoredHost[];
+  closes: Array<{ grant: string; close: RoomClose }>;
+}
+
+/**
+ * What the Keep has not answered yet. One that was tried and got no answer waits `KEEP_RESEND_AFTER_S` before the next
+ * try, unless `now` is forced (the Keep's page was opened, or the owner asked). A grant that ran out is not sent; a
+ * withdrawal always is, and it closes every room itself.
+ */
+export function hostsDue(keep: StoredKeep, now: number, force = false): HostsDue {
+  if (keep.status !== 'paired') return { hosts: [], closes: [] };
+  const isDue = (p: Asked) => !p.confirmed && !p.refused && (force || now - p.sentAt > KEEP_RESEND_AFTER_S);
+  return {
+    hosts: (keep.hosts ?? []).filter(h => isDue(h) && (h.revoked || now < h.expiration)),
+    closes: (keep.hosts ?? []).filter(h => isLiveHost(h, now))
+      .flatMap(h => (h.closing ?? []).filter(c => isDue(c)).map(close => ({ grant: h.grant, close }))),
+  };
+}
+
+export function markHostsSent(keep: StoredKeep, sent: HostsDue, now: number): StoredKeep {
+  if (sent.hosts.length === 0 && sent.closes.length === 0) return keep;
+  const closes = new Set(sent.closes.map(c => c.close));
+  return {
+    ...keep,
+    ...(keep.hosts ? { hosts: keep.hosts.map(h => ({
+      ...h,
+      ...(sent.hosts.includes(h) ? { sentAt: now } : {}),
+      ...(h.closing ? { closing: h.closing.map(c => (closes.has(c) ? { ...c, sentAt: now } : c)) } : {}),
+    })) } : {}),
+  };
+}
+
+// ---- what the Keep says ------------------------------------------------------
+
+function answered<T extends Pending>(p: T, a: HostAnswer, now: number): T {
+  if (p.confirmed || p.refused || a.at < p.composedAt - CLAIM_ACK_SKEW_S || a.rev < p.rev) return p;
+  if (a.ok) return a.rev === p.rev ? { ...p, confirmed: true, confirmedAt: now } : p;
+  // The Keep is at or above our number (another phone, or a reset here): go one above it, once.
+  if (a.reason === 'stale' && !p.retried) return { ...p, rev: a.rev + 1, composedAt: now, sentAt: 0, retried: true };
+  return { ...p, refused: a.reason };
+}
+
+/** Apply an answer to a grant or close-room message. The same list when nothing changed. */
+export function applyHostAnswer(list: readonly StoredKeep[], answer: HostAnswer, now: number): StoredKeep[] {
+  const keep = findKeep(list, answer.keep);
+  if (!keep) return list as StoredKeep[];
+  const { about } = answer;
+  const found = keep.hosts?.find(h => h.grant === about.grant);
+  if (!found) return list as StoredKeep[];
+  if ('room' in about) {
+    const asked = found.closing?.find(c => c.room === about.room);
+    if (!asked || asked.confirmed || asked.refused || answer.at < asked.composedAt - CLAIM_ACK_SKEW_S) return list as StoredKeep[];
+    const done = answer.ok ? { ...asked, confirmed: true } : { ...asked, refused: answer.reason };
+    return withKeep(list, replaceHost(keep, { ...found, closing: found.closing!.map(c => (c === asked ? done : c)) }));
+  }
+  let next = answered(found, answer, now);
+  // "Already withdrawn" is what a withdrawal wanted.
+  if (found.revoked && next.refused === 'revoked') next = { ...withoutAnswer(next), confirmed: true, confirmedAt: now };
+  return next === found ? list as StoredKeep[] : withKeep(list, replaceHost(keep, next));
+}
+
+/**
+ * Apply a report. The newest by its real time wins. It never brings back or ends
+ * a grant here: what the owner decided stands, and the report says how the Keep sees it.
+ */
+export function applyHostReport(list: readonly StoredKeep[], report: HostReport, now: number): StoredKeep[] {
+  const keep = findKeep(list, report.keep);
+  const found = keep?.hosts?.find(h => h.grant === report.grant);
+  if (!keep || !found || found.host !== report.host) return list as StoredKeep[];
+  const at = clampAckTime(report.at, now);
+  // One of the same second is taken too: a Keep can be asked twice within it.
+  if (found.report && at < found.report.at) return list as StoredKeep[];
+  // A room that has left the report is closed, whoever closed it.
+  const { closing, roomNumbers: _numbers, ...rest } = found;
+  const still = closing?.filter(c => report.rooms.some(r => r.id === c.room));
+  // Rooms keep the number they were first given; a new one takes the next, and a closed one's is never used again.
+  let seen = found.roomsSeen ?? 0;
+  const numbers: Record<string, number> = {};
+  for (const r of report.rooms) numbers[r.id] = found.roomNumbers?.[r.id] ?? ++seen;
+  return withKeep(list, replaceHost(keep, {
+    ...rest, report: { state: report.state, rooms: report.rooms, at }, ...(still?.length ? { closing: still } : {}),
+    ...(report.rooms.length ? { roomNumbers: numbers } : {}), ...(seen ? { roomsSeen: seen } : {}),
+  }));
+}
+
+// ---- words --------------------------------------------------------------------
+
+const REFUSALS: Record<HostRefusal, string> = {
+  stale: 'it has a newer change from another device',
+  malformed: 'it could not read the request',
+  revoked: 'this permission was already withdrawn',
+  conflict: 'this person can already host there',
+  too_many: 'it has no room for more',
+  expiry_too_long: 'the end date is too far away',
+  expired: 'the end date has passed',
+  not_allowed: 'it does not allow this',
+  unknown_room: 'it doesn’t know that room',
+};
+
+/** Said in words once the Keep has confirmed the last change, so that silence never has to mean "done". */
+export function confirmedText(p: Asked, now: number): string | undefined {
+  if (!p.confirmed) return undefined;
+  if (p.confirmedAt === undefined) return 'The Keep has this.';
+  const mins = Math.floor(Math.max(0, now - p.confirmedAt) / 60);
+  if (mins < 1) return 'The Keep has this. It said so just now.';
+  if (mins < 60) return `The Keep has this. It said so ${mins} minute${mins === 1 ? '' : 's'} ago.`;
+  return `The Keep has this. It said so on ${new Date(p.confirmedAt * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}.`;
+}
+
+/** Where the last change stands at the Keep, in words; undefined once the Keep has it. */
+export function pendingText(p: Asked): string | undefined {
+  if (p.confirmed) return undefined;
+  if (p.refused) return `The Keep said no: ${REFUSALS[p.refused]}`;
+  return p.sentAt > 0
+    ? 'The Keep hasn’t confirmed this, so it may not be in force.'
+    : 'Waiting for the Keep. This is not in force yet.';
+}

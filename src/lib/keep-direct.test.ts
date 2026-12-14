@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPublicKey, verifyEvent } from 'nostr-tools/pure';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+
+let row: unknown = null;
+vi.mock('./db', () => ({
+  loadKeepsRow: async () => (row === null ? null : JSON.parse(JSON.stringify(row))),
+  saveKeepsRow: async (value: unknown) => { row = JSON.parse(JSON.stringify(value)); },
+  loadKeepLookupsRow: async () => null,
+  saveKeepLookupsRow: async () => undefined,
+}));
+const relayRead = vi.fn(async () => ({ events: [], attempted: 1, reached: 1 }));
+vi.mock('./relay-service', () => ({ fetchEventsWithReach: (...a: unknown[]) => relayRead(...(a as [])), subscribeEvents: vi.fn(() => () => undefined) }));
+const published = vi.fn();
+vi.mock('./relay-publish', async () => ({ ...await vi.importActual<object>('./relay-publish'), publishWrappedToRelays: (...a: unknown[]) => { published(...a); return []; } }));
+
+import { parseKeepAddress, parseNodePairLink, type DirectHttp, type DirectResponse } from './keep-direct';
+import { changeHosts, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
+import { LocalSigningBackend } from './signing-backend';
+
+const OWNER_HEX = '0'.repeat(63) + '2';
+const O = getPublicKey(hexToBytes(OWNER_HEX));
+const NODE = 'ab'.repeat(32);
+const HOST = 'cd'.repeat(32);
+const ORIGIN = 'https://1.keep.example.org';
+const ROOM = '77'.repeat(16);
+
+type Req = Parameters<DirectHttp>[0];
+let requests: Req[] = [];
+let answer: (path: string, body: Record<string, unknown>) => DirectResponse;
+const nonces = new Set<string>();
+
+/** A stand-in node that checks the proof the way the real one says it does. */
+const http: DirectHttp = async req => {
+  requests.push(req);
+  const path = req.url.slice(ORIGIN.length);
+  if (req.method === 'GET') return { status: 200, body: { origin: ORIGIN, serviceKey: NODE, hosts: true } };
+  const proof = JSON.parse(atob(req.headers.Authorization.replace(/^Nostr /, '')));
+  const tag = (n: string) => proof.tags.find((t: string[]) => t[0] === n)?.[1];
+  expect(Object.keys(proof).sort()).toEqual(['content', 'created_at', 'id', 'kind', 'pubkey', 'sig', 'tags']);
+  expect(verifyEvent(proof)).toBe(true);
+  expect([proof.kind, proof.content, proof.pubkey, proof.tags.length]).toEqual([27235, '', O, 4]);
+  expect([tag('u'), tag('method')]).toEqual([req.url, 'POST']);
+  expect(tag('payload')).toBe(bytesToHex(sha256(new TextEncoder().encode(req.body!))));
+  expect(tag('nonce')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(nonces.has(tag('nonce'))).toBe(false);
+  nonces.add(tag('nonce'));
+  expect(req.headers['Content-Type']).toBe('application/json');
+  return answer(path, JSON.parse(req.body!));
+};
+
+const deps = (): KeepDeps => ({
+  encryptionKey: 'key', backendFor: p => (p === O ? new LocalSigningBackend(OWNER_HEX) : null), eligiblePersonas: () => [O], childKeys: () => [], http,
+});
+const tagOf = (e: Record<string, unknown>, n: string) => (e.tags as string[][]).find(t => t[0] === n)?.[1];
+const CODE = 'c'.repeat(43);
+const applied = (path: string, e: Record<string, unknown>): DirectResponse => {
+  if (path === '/node/v1/claim') return { status: 200, body: { paired: true } };
+  if (path.endsWith('/report')) return { status: 200, body: { v: 1, keep: NODE, grants: [], blocks: [] } };
+  expect(verifyEvent(e as never)).toBe(true);
+  expect(tagOf(e, 'keep')).toBe(NODE);
+  const room = tagOf(e, 'room');
+  return { status: 200, body: { v: 1, status: 'applied', ...(room ? { grant: tagOf(e, 'grant'), room } : tagOf(e, 'grant') ? { grant: tagOf(e, 'grant'), rev: Number(tagOf(e, 'rev')) } : { p: tagOf(e, 'p'), rev: Number(tagOf(e, 'rev')) }) } };
+};
+const add = () => changeHosts(deps(), NODE, O, { kind: 'add', host: HOST, label: 'Dave', limits: { rooms: 2, guests: 3 }, expiration: Math.floor(Date.now() / 1000) + 30 * 86400 });
+/** Pair as the real node would let its first owner, whatever `answer` is set to afterwards. */
+const pair = async () => { const then = answer; answer = applied; const keep = await pairDirectKeep(deps(), ORIGIN, O, CODE); answer = then; return keep; };
+const posts = (suffix: string) => requests.filter(r => r.method === 'POST' && r.url.endsWith(suffix));
+
+beforeEach(() => { row = null; requests = []; nonces.clear(); answer = applied; relayRead.mockClear(); published.mockClear(); });
+
+describe('a Keep paired with its room node', () => {
+  it('takes an https host only', () => {
+    expect(parseKeepAddress(' 1.Keep.Example.org ')).toBe(ORIGIN);
+    expect(parseKeepAddress('https://1.keep.example.org/')).toBe(ORIGIN);
+    for (const bad of ['', 'http://1.keep.example.org', 'https://1.keep.example.org:8443', 'https://1.keep.example.org/x', 'https://u@1.keep.example.org', 'localhost', 'signet-keep:pair?k=1', 'a b.org']) {
+      expect(parseKeepAddress(bad)).toBeNull();
+    }
+  });
+
+  const NOW = () => Math.floor(Date.now() / 1000);
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const pairLink = (over: Record<string, unknown> = {}) => `https://kithmoot.app/j/#kithmoot-node=${b64({ v: 1, node: ORIGIN, code: CODE, expiresAt: NOW() + 300, ...over })}`;
+
+  it('reads the node’s pairing link, whole or from the #, and nothing else', () => {
+    const link = pairLink();
+    expect(parseNodePairLink(` ${link}\n`, NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
+    expect(parseNodePairLink(link.slice(link.indexOf('#')), NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
+    expect(parseNodePairLink(pairLink({ expiresAt: NOW() - 1 }), NOW())).toBe('expired');
+    for (const bad of [pairLink({ expiresAt: NOW() + 4000 }), pairLink({ v: 2 }), pairLink({ code: 'short' }), pairLink({ node: 'http://1.keep.example.org' }),
+      pairLink({ node: `${ORIGIN}/x` }), pairLink({ extra: 1 }), 'https://kithmoot.app/j/#kithmoot-node=%%%', 'http://kithmoot.app/j/' + link.slice(link.indexOf('#')), ORIGIN, '']) {
+      expect(parseNodePairLink(bad, NOW())).toBeNull();
+    }
+  });
+
+  it('pairs with the link: one signed claim carrying the code, then the Keep is saved under the node’s own key', async () => {
+    answer = (path, body) => { expect(path).toBe('/node/v1/claim'); expect(body).toEqual({ code: CODE }); return { status: 200, body: { paired: true } }; };
+    const keep = await pairDirectKeep(deps(), ORIGIN, O, CODE);
+    expect(keep).toMatchObject({ keep: NODE, direct: ORIGIN, status: 'paired', relays: [], claimedBy: O, name: '1.keep.example.org' });
+    expect(requests.map(r => [r.method, r.url])).toEqual([['GET', `${ORIGIN}/node/v1/info`], ['POST', `${ORIGIN}/node/v1/claim`]]);
+    expect(JSON.stringify(row)).not.toContain(CODE);
+  });
+
+  it('pairs again with the same persona, keeping its hosts and clearing an old error', async () => {
+    await pair();
+    answer = () => ({ status: 403, body: { error: 'operator-required' } });
+    expect((await add())[0].directError).toBe('operator-required');
+    answer = applied;
+    const keep = await pairDirectKeep(deps(), ORIGIN, O, CODE);
+    expect(keep.hosts).toHaveLength(1);
+    expect(keep.directError).toBeUndefined();
+  });
+
+  it('refuses a node that answers for another address or cannot share rooms, before anything is claimed', async () => {
+    const other: DirectHttp = async () => ({ status: 200, body: { origin: 'https://evil.example.org', serviceKey: NODE, hosts: true } });
+    await expect(pairDirectKeep({ ...deps(), http: other }, ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'bad-answer' });
+    const off: DirectHttp = async () => ({ status: 200, body: { origin: ORIGIN, serviceKey: NODE } });
+    await expect(pairDirectKeep({ ...deps(), http: off }, ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'hosting-off' });
+    expect(row).toBeNull();
+  });
+
+  it('saves nothing when the node has a different owner or the code has run out', async () => {
+    answer = () => ({ status: 409, body: { error: 'node-already-paired' } });
+    await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'node-already-paired', status: 409 });
+    answer = () => ({ status: 403, body: { error: 'pairing-expired' } });
+    await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'pairing-expired' });
+    answer = () => ({ status: 200, body: { paired: false } });
+    await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'bad-answer' });
+    expect(row).toBeNull();
+  });
+
+  it('posts a signed grant with a one-use proof, takes the answer from the reply, and never uses relays', async () => {
+    await pair();
+    const [keep] = await add();
+    expect(keep.hosts![0]).toMatchObject({ host: HOST, rev: 1, confirmed: true });
+    const [sent] = posts('/hosts/events').map(r => JSON.parse(r.body!));
+    expect([sent.kind, sent.pubkey, tagOf(sent, 'p'), tagOf(sent, 'rooms'), tagOf(sent, 'guests'), tagOf(sent, 'storage')]).toEqual([27670, O, HOST, '2', '3', '0']);
+    expect(posts('/hosts/report')).toHaveLength(1);
+    expect(published).not.toHaveBeenCalled();
+    await openKeep(deps(), NODE);
+    expect(relayRead).not.toHaveBeenCalled();
+  });
+
+  it('shows the rooms the node reports and closes one', async () => {
+    await pair();
+    let grant = '';
+    let open = [{ id: ROOM, guests: 1 }];
+    answer = (path, e) => {
+      if (path.endsWith('/report')) return { status: 200, body: { v: 1, keep: NODE, blocks: [], grants: [{ grant, host: HOST, rev: 1, state: 'active', rooms: 2, guests: 3, storage: 0, expiration: 1, open }, { grant: 'zz' }] } };
+      if (e.kind === 27675) open = [];
+      else grant = tagOf(e, 'grant')!;
+      return applied(path, e);
+    };
+    const [keep] = await add();
+    expect(keep.hosts![0].report!.rooms).toEqual([{ id: ROOM, guests: 1 }]);
+    const [closed] = await changeHosts(deps(), NODE, O, { kind: 'close-room', grant, room: ROOM });
+    expect(posts('/hosts/events').map(r => JSON.parse(r.body!).kind)).toEqual([27670, 27675]);
+    // The node's next report no longer lists it.
+    expect(closed.hosts![0].report!.rooms).toEqual([]);
+    expect(closed.hosts![0].closing).toBeUndefined();
+  });
+
+  it('keeps a change unanswered and says why when the node does not count the key as its owner, then tries again when the page opens', async () => {
+    await pair();
+    answer = () => ({ status: 403, body: { error: 'operator-required' } });
+    const [keep] = await add();
+    expect(keep.hosts![0].confirmed).toBe(false);
+    expect(keep.directError).toBe('operator-required');
+    answer = applied;
+    // Opening the Keep's page tries again at once.
+    const [again] = await openKeep(deps(), NODE);
+    expect(again.hosts![0]).toMatchObject({ rev: 1, confirmed: true });
+    expect(again.directError).toBeUndefined();
+  });
+
+  it('takes a refusal, and ignores an answer about something else', async () => {
+    await pair();
+    answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });
+    expect((await add())[0].hosts![0].refused).toBe('too_many');
+    row = null;
+    await pair();
+    // A refusal may name neither the grant nor a number.
+    answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', reason: 'malformed' } });
+    expect((await add())[0].hosts![0].refused).toBe('malformed');
+    row = null;
+    await pair();
+    // The node is ahead: go one above its number, once, in the same visit or the next.
+    answer = (p, e) => (p.endsWith('/report') || tagOf(e, 'rev') !== '1' ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 6, reason: 'stale' } });
+    expect((await add())[0].hosts![0]).toMatchObject({ rev: 7, confirmed: false, retried: true });
+    expect((await openKeep(deps(), NODE))[0].hosts![0]).toMatchObject({ rev: 7, confirmed: true });
+    row = null;
+    await pair();
+    answer = () => ({ status: 200, body: { v: 1, status: 'applied', grant: '99'.repeat(16), rev: 1 } });
+    const [keep] = await add();
+    expect(keep.hosts![0].confirmed).toBe(false);
+    expect(keep.directError).toBe('bad-answer');
+  });
+});
