@@ -6,7 +6,7 @@
  * Hidden unless the build turns it on (`KEEP_HOSTS_SHOWN`). Until the Keep has
  * confirmed a change, its row says so.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CHILD_CANNOT_HOST, type HostChange } from '../lib/keep-service';
 import type { HostLimits } from '../lib/keep-host-wire';
 import {
@@ -46,6 +46,18 @@ function Choice({ label, value, options, text, onChange, disabled }: {
   );
 }
 
+const CLEAR_OF_BAR = 'calc(var(--app-bottom-bar) + 16px)';
+
+/**
+ * The buttons of a form or question that has just opened. It can open low on the page, where they would lie under the
+ * fixed bottom bar and a tap would land on the bar, so the page moves just enough to show them.
+ */
+function OpenedButtons({ gap, children }: { gap: number; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { row.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, []);
+  return <div ref={row} style={{ display: 'flex', gap, flexWrap: 'wrap', scrollMarginBottom: CLEAR_OF_BAR }}>{children}</div>;
+}
+
 /** Limits for someone new, or for someone who already hosts (who can also keep their end date). */
 function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel }: {
   name: string; start: HostLimits; currentEnd?: number; busy: boolean; action: string;
@@ -55,9 +67,6 @@ function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel 
   // 0 keeps the end date there is.
   const [days, setDays] = useState(currentEnd ? 0 : 90);
   const set = (part: Partial<HostLimits>) => setLimits(l => ({ ...l, ...part }));
-  // The form opens low on the page, where its buttons can lie under the fixed bottom bar.
-  const actions = useRef<HTMLDivElement>(null);
-  useEffect(() => { actions.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, []);
   return (
     <div data-testid="host-limits" style={{ marginTop: 12 }}>
       <Choice label="Rooms open at once" value={limits.rooms} options={ROOMS} text={String} disabled={busy} onChange={rooms => set({ rooms })} />
@@ -68,11 +77,11 @@ function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel 
         {name} decides who comes into their rooms. Their guests can’t use anything else on your Keep and can’t host. You see how many
         guests there are, not who they are. Rooms here can’t hold files yet.
       </p>
-      <div ref={actions} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', scrollMarginBottom: 'calc(var(--app-bottom-bar) + 16px)' }}>
+      <OpenedButtons gap={8}>
         <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }}
           onClick={() => onSubmit(limits, days === 0 ? currentEnd! : Math.floor(Date.now() / 1000) + days * DAY)}>{action}</button>
         <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }} onClick={onCancel}>Cancel</button>
-      </div>
+      </OpenedButtons>
     </div>
   );
 }
@@ -102,11 +111,11 @@ function RoomRow({ room, title, hostName, busy, onClose }: {
           <p style={{ fontSize: '0.85rem', margin: '0 0 8px' }}>
             Close {title}? Everyone is shut out and it can’t be opened again. Messages already on people’s phones stay there. {hostName} can still open another.
           </p>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <OpenedButtons gap={6}>
             <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: '#fff', background: 'var(--danger-fill)' }}
               onClick={() => { setAsking(false); onClose(); }}>Close {title}</button>
             <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => setAsking(false)}>Cancel</button>
-          </div>
+          </OpenedButtons>
         </div>
       ) : (
         <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, marginTop: 4, ...(waiting ? {} : { color: 'var(--danger)' }) }}
@@ -166,11 +175,11 @@ function HostRow({ host, now, busy, onChange }: {
           <p style={{ fontSize: '0.85rem', margin: '0 0 8px' }}>
             Stop {host.label} hosting? This asks the Keep to close their rooms and shut every guest out straight away. Messages already on people’s phones stay there.
           </p>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <OpenedButtons gap={6}>
             <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: '#fff', background: 'var(--danger-fill)' }}
               onClick={() => { void onChange({ kind: 'revoke', grant: host.grant }, host.label); }}>Stop hosting</button>
             <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => setMode(null)}>Cancel</button>
-          </div>
+          </OpenedButtons>
         </div>
       ) : (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
@@ -236,7 +245,7 @@ export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChang
           <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }} onClick={() => setPicking(p => !p)}>Let someone host</button>
         )}
         {pickerOpen && (
-          <div ref={picker} data-testid="host-picker" style={{ marginTop: 12, scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', scrollMarginBottom: 'calc(var(--app-bottom-bar) + 16px)' }}>
+          <div ref={picker} data-testid="host-picker" style={{ marginTop: 12, scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', scrollMarginBottom: CLEAR_OF_BAR }}>
             {!ready ? (
               <p style={muted}>Your contacts aren’t ready here. Open My Signet from your own card and try again.</p>
             ) : (

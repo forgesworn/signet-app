@@ -310,6 +310,26 @@ describe('Keep sharing', () => {
     }
   });
 
+  it('brings the question’s buttons into view before stopping a host or closing a room', async () => {
+    const before = Element.prototype.scrollIntoView;
+    const shown: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.textContent ?? ''); };
+    try {
+      row = [pairedKeep()];
+      rooms = [{ id: 'a', guests: 3 }];
+      await changeHosts(host().deps, K, O, { kind: 'add', host: FRIEND, label: 'Dave', limits, expiration: Math.floor(Date.now() / 1000) + 30 * 86400 });
+      await open();
+      expect(shown).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Close this room: Room 1' }));
+      expect(shown).toEqual(['Close Room 1Cancel']);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Stop hosting' }));
+      expect(shown).toEqual(['Close Room 1Cancel', 'Stop hostingCancel']);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('brings the list of people into view when it opens, and not while a key is typed', async () => {
     const before = Element.prototype.scrollIntoView;
     const shown: Array<[string | null, unknown]> = [];
