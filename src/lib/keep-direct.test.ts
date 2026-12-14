@@ -87,6 +87,9 @@ describe('a Keep paired with its room node', () => {
     const link = pairLink();
     expect(parseNodePairLink(` ${link}\n`, NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
     expect(parseNodePairLink(link.slice(link.indexOf('#')), NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
+    // Wrapped by a terminal: broken across lines, or with spaces in the middle.
+    expect(parseNodePairLink(`${link.slice(0, 30)}\n${link.slice(30, 80)}\r\n  ${link.slice(80)}`, NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
+    expect(parseNodePairLink(`${link.slice(0, 12)} ${link.slice(12, 60)}  ${link.slice(60)}`, NOW())).toMatchObject({ origin: ORIGIN, code: CODE });
     expect(parseNodePairLink(pairLink({ expiresAt: NOW() - 1 }), NOW())).toBe('expired');
     for (const bad of [pairLink({ expiresAt: NOW() + 4000 }), pairLink({ v: 2 }), pairLink({ code: 'short' }), pairLink({ node: 'http://1.keep.example.org' }),
       pairLink({ node: `${ORIGIN}/x` }), pairLink({ extra: 1 }), 'https://kithmoot.app/j/#kithmoot-node=%%%', 'http://kithmoot.app/j/' + link.slice(link.indexOf('#')), ORIGIN, '']) {

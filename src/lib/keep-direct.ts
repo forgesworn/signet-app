@@ -58,10 +58,11 @@ export interface NodePairLink { origin: string; code: string; expiresAt: number 
  * run out; null for anything else.
  */
 export function parseNodePairLink(raw: string, now: number): NodePairLink | 'expired' | null {
-  const text = raw.trim();
+  // Copied off a terminal the link is often wrapped, so spaces and line breaks anywhere in it are dropped.
+  const text = raw.length > 4096 ? '' : raw.replace(/\s+/g, '');
   const mark = '#kithmoot-node=';
   const at = text.indexOf(mark);
-  if (at < 0 || text.length > 2560 || /\s/.test(text)) return null;
+  if (at < 0 || text.length > 2560) return null;
   if (at > 0 && !/^https:\/\/[^#]+$/.test(text.slice(0, at))) return null;
   const value = text.slice(at + mark.length);
   if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
