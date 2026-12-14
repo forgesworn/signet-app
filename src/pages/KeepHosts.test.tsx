@@ -293,8 +293,11 @@ describe('Keep sharing', () => {
     Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.textContent ?? ''); };
     try {
       await open();
-      await letDaveHost();
+      fireEvent.click(screen.getByRole('button', { name: 'Let someone host' }));
+      shown.length = 0;
+      fireEvent.click(within(screen.getByTestId('host-picker')).getByRole('button', { name: /Dave/ }));
       expect(shown).toEqual(['Let them hostCancel']);
+      fireEvent.click(screen.getByRole('button', { name: 'Let them host' }));
       const hostRow = await screen.findByTestId('host-row');
       await within(hostRow).findByTestId('host-confirmed');
       fireEvent.click(within(hostRow).getByRole('button', { name: 'Change limits' }));
@@ -302,6 +305,27 @@ describe('Keep sharing', () => {
       // Only on opening: choosing a limit doesn't move the page.
       fireEvent.change(screen.getByLabelText('Rooms open at once'), { target: { value: '3' } });
       expect(shown).toHaveLength(2);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
+  it('brings the list of people into view when it opens, and not while a key is typed', async () => {
+    const before = Element.prototype.scrollIntoView;
+    const shown: Array<[string | null, unknown]> = [];
+    Element.prototype.scrollIntoView = function (this: Element, how?: unknown) { shown.push([this.getAttribute('data-testid'), how]); };
+    try {
+      await open();
+      expect(shown).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Let someone host' }));
+      // The whole list, whose last control is the key entry: `nearest` shows its end, or its top if it is too long to fit.
+      expect(shown).toEqual([['host-picker', { behavior: 'smooth', block: 'nearest' }]]);
+      expect(within(screen.getByTestId('host-picker')).getAllByRole('button').at(-1)).toHaveTextContent('Use this key');
+      fireEvent.change(screen.getByLabelText(/public key/), { target: { value: 'npub1' } });
+      expect(shown).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Let someone host' }));
+      expect(screen.queryByTestId('host-picker')).toBeNull();
+      expect(shown).toHaveLength(1);
     } finally {
       Element.prototype.scrollIntoView = before;
     }

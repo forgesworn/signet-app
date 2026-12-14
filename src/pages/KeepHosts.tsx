@@ -197,6 +197,12 @@ export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChang
   const [chosen, setChosen] = useState<HostCandidate | null>(null);
   const [keyText, setKeyText] = useState('');
   const [keyError, setKeyError] = useState('');
+  // Opened from low on the page, the picker can lie under the fixed bottom bar. A list too long for the screen is
+  // shown from its top instead, below the page header. It grows once the children have been read, so that counts as opening too.
+  const picker = useRef<HTMLDivElement>(null);
+  const ready = candidates !== null && linkedChildren !== null;
+  const pickerOpen = picking && !chosen;
+  useEffect(() => { if (pickerOpen) picker.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [pickerOpen, ready]);
   const hosts = shownHosts(keep, now);
   const hosting = new Set(hosts.filter(h => isLiveHost(h, now)).map(h => h.host));
   const adults = (candidates ?? []).filter(c => !c.child);
@@ -229,9 +235,9 @@ export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChang
         ) : (
           <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }} onClick={() => setPicking(p => !p)}>Let someone host</button>
         )}
-        {picking && !chosen && (
-          <div data-testid="host-picker" style={{ marginTop: 12 }}>
-            {candidates === null || linkedChildren === null ? (
+        {pickerOpen && (
+          <div ref={picker} data-testid="host-picker" style={{ marginTop: 12, scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', scrollMarginBottom: 'calc(var(--app-bottom-bar) + 16px)' }}>
+            {!ready ? (
               <p style={muted}>Your contacts aren’t ready here. Open My Signet from your own card and try again.</p>
             ) : (
               <>
