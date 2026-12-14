@@ -287,6 +287,26 @@ describe('Keep sharing', () => {
     expect(screen.getByTestId('host-room')).toHaveTextContent('Room 2: 1 guest');
   });
 
+  it('brings the form’s buttons into view when it opens, for a new host and for a change', async () => {
+    const before = Element.prototype.scrollIntoView;
+    const shown: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.textContent ?? ''); };
+    try {
+      await open();
+      await letDaveHost();
+      expect(shown).toEqual(['Let them hostCancel']);
+      const hostRow = await screen.findByTestId('host-row');
+      await within(hostRow).findByTestId('host-confirmed');
+      fireEvent.click(within(hostRow).getByRole('button', { name: 'Change limits' }));
+      expect(shown).toEqual(['Let them hostCancel', 'SaveCancel']);
+      // Only on opening: choosing a limit doesn't move the page.
+      fireEvent.change(screen.getByLabelText('Rooms open at once'), { target: { value: '3' } });
+      expect(shown).toHaveLength(2);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('offers no way to block a key or set space for files yet', async () => {
     await open();
     expect(screen.queryByText(/Blocked keys/)).toBeNull();

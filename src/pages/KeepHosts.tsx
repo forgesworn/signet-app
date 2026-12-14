@@ -6,7 +6,7 @@
  * Hidden unless the build turns it on (`KEEP_HOSTS_SHOWN`). Until the Keep has
  * confirmed a change, its row says so.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CHILD_CANNOT_HOST, type HostChange } from '../lib/keep-service';
 import type { HostLimits } from '../lib/keep-host-wire';
 import {
@@ -55,6 +55,9 @@ function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel 
   // 0 keeps the end date there is.
   const [days, setDays] = useState(currentEnd ? 0 : 90);
   const set = (part: Partial<HostLimits>) => setLimits(l => ({ ...l, ...part }));
+  // The form opens low on the page, where its buttons can lie under the fixed bottom bar.
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => { actions.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, []);
   return (
     <div data-testid="host-limits" style={{ marginTop: 12 }}>
       <Choice label="Rooms open at once" value={limits.rooms} options={ROOMS} text={String} disabled={busy} onChange={rooms => set({ rooms })} />
@@ -65,7 +68,7 @@ function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel 
         {name} decides who comes into their rooms. Their guests can’t use anything else on your Keep and can’t host. You see how many
         guests there are, not who they are. Rooms here can’t hold files yet.
       </p>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div ref={actions} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', scrollMarginBottom: 'calc(var(--app-bottom-bar) + 16px)' }}>
         <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }}
           onClick={() => onSubmit(limits, days === 0 ? currentEnd! : Math.floor(Date.now() / 1000) + days * DAY)}>{action}</button>
         <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }} onClick={onCancel}>Cancel</button>
