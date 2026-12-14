@@ -123,6 +123,28 @@ describe('a Keep paired with its room node', () => {
     expect(row).toBeNull();
   });
 
+  it('saves the Keep when the code is spent but the node already counts this persona as its owner', async () => {
+    // An earlier claim got through and its answer was lost: the node gives its report to its owner alone.
+    answer = path => (path === '/node/v1/claim' ? { status: 403, body: { error: 'pairing-expired' } } : { status: 200, body: { v: 1, keep: NODE, grants: [], blocks: [] } });
+    const keep = await pairDirectKeep(deps(), ORIGIN, O, CODE);
+    expect(keep).toMatchObject({ keep: NODE, status: 'paired', claimedBy: O, direct: ORIGIN });
+    expect(posts('/report')).toHaveLength(1);
+    expect(row).not.toBeNull();
+  });
+
+  it('does not take a spent code as paired when the report is refused or names another key', async () => {
+    for (const report of [{ status: 404, body: { error: 'not-found' } }, { status: 403, body: { error: 'operator-required' } },
+      { status: 200, body: { v: 1, keep: 'ef'.repeat(32), grants: [], blocks: [] } }] as DirectResponse[]) {
+      answer = path => (path === '/node/v1/claim' ? { status: 403, body: { error: 'pairing-expired' } } : report);
+      await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'pairing-expired' });
+    }
+    // A different owner is never asked about: the report is read only after a spent code.
+    answer = () => ({ status: 409, body: { error: 'node-already-paired' } });
+    await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'node-already-paired' });
+    expect(posts('/report')).toHaveLength(3);
+    expect(row).toBeNull();
+  });
+
   it('saves nothing when the node has a different owner or the code has run out', async () => {
     answer = () => ({ status: 409, body: { error: 'node-already-paired' } });
     await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'node-already-paired', status: 409 });

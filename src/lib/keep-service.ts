@@ -175,7 +175,15 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
   const known = findKeep(await loadStoredKeeps(deps.encryptionKey), serviceKey);
   // The node keeps one owner for good, so a second persona must never claim it by accident.
   if (known && (known.direct === undefined || known.claimedBy !== persona)) throw new KeepDirectError('other-persona');
-  await claimDirect(http, backend, origin, code, nowOf(deps));
+  try {
+    await claimDirect(http, backend, origin, code, nowOf(deps));
+  } catch (e) {
+    if (!(e instanceof KeepDirectError) || e.code !== 'pairing-expired') throw e;
+    // The code may be spent because an earlier claim from this phone got through and its answer was lost. The node
+    // gives its report to its owner alone, so a report naming this node's key says this persona is the owner. If the
+    // node ever lets anyone else read a report, this check must change.
+    try { await readDirectReports(http, backend, origin, serviceKey, nowOf(deps)); } catch { throw e; }
+  }
   assertCurrent(deps);
   let out: StoredKeep | undefined;
   await updateStoredKeeps(deps.encryptionKey, list => {

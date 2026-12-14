@@ -20,14 +20,21 @@ reads only the part from `#`, and takes a `node` that is a plain https host name
 
 Pasted under Add a Keep, My Signet:
 
-1. reads `GET <node>/node/v1/info` and checks that `origin` is the same address, that `serviceKey` is 64 hex and that
+1. asks the owner to confirm with their PIN or biometrics;
+2. reads `GET <node>/node/v1/info` and checks that `origin` is the same address, that `serviceKey` is 64 hex and that
    `hosts` is `true`;
-2. asks the owner to confirm with their PIN or biometrics;
 3. sends a signed `POST <node>/node/v1/claim` with the body `{"code": "<code>"}`.
 
 The node records the signer as its owner and never changes it. A different key gets 409 `node-already-paired`; a spent
 or old code gets 403 `pairing-expired`. The same persona may pair again with a fresh code, for example on a new phone.
 The code is never stored. The Keep is then saved under the node's `serviceKey`, with its address.
+
+A claim can reach the node while its answer is lost on the way back. The phone then shows that it couldn't reach the
+Keep, and the same link gets `pairing-expired` on the next try. So on `pairing-expired` My Signet asks the node's report
+once (below). A 200 answer whose `keep` is the `serviceKey` read from the info means the node already counts this
+persona as its owner, and the Keep is saved just as after a claim. Any other answer shows the usual message. This
+relies on the report being given to the owner alone: if the node ever lets anyone else read a report, the check must
+change.
 
 ## The proof on every request
 
