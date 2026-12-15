@@ -182,6 +182,9 @@ function HostRow({ host, now, busy, onChange }: {
             : 'The Keep has gone back to older limits or an older end date than you set here, so yours are being sent again.'}
         </div>
       )}
+      {host.editSuperseded && live && (
+        <div role="alert" style={muted}>Another phone changed this permission. Your edit wasn’t saved. Check the Keep’s current limits below before editing again.</div>
+      )}
       {waiting && !over && <div style={muted} role={stuck ? 'alert' : undefined} data-testid="host-waiting">{waiting}</div>}
       {!waiting && (live || host.revoked) && <div style={muted} data-testid="host-confirmed">{confirmedText(host, now)}</div>}
       {live && (
@@ -191,7 +194,7 @@ function HostRow({ host, now, busy, onChange }: {
         </>
       )}
       {mode === 'limits' && live ? (
-        <LimitsForm name={host.label} start={host.fromKeep ? DEFAULTS : host.limits} currentEnd={!host.fromKeep && (hostEnd(host) ?? 0) > now ? hostEnd(host) : undefined} busy={busy} action="Save"
+        <LimitsForm key={host.rev} name={host.label} start={host.fromKeep ? DEFAULTS : host.limits} currentEnd={!host.fromKeep && (hostEnd(host) ?? 0) > now ? hostEnd(host) : undefined} busy={busy} action="Save"
           onCancel={() => setMode(null)}
           onSubmit={(limits, expiration) => { void onChange({ kind: 'change', grant: host.grant, limits, expiration }, host.label).then(ok => { if (ok) setMode(null); }); }} />
       ) : mode === 'stop' && live ? (

@@ -89,8 +89,9 @@ The answer is `{"v":1,"status":"applied"|"refused","grant":…,"rev":…}`, with
 What My Signet relies on:
 
 1. The highest `rev` for a `grant` wins. An exact repeat is answered `applied` again. A lower `rev`, or the same `rev`
-   with different contents, is refused `stale` with the node's current `rev`; My Signet then numbers its message one
-   above that, once, and sends it again straight away. It doesn't follow a node more than 1,000,000 ahead of it, and never numbers a message above
+   with different contents, is refused `stale` with the node's current `rev`. My Signet numbers a withdrawal or first
+   grant one above that, once, and sends it again straight away. For an edit it reads back the current limits and
+   tells the owner to check them before editing again. It doesn't follow a node more than 1,000,000 ahead of it, and never numbers a message above
    2^53 − 2 (the most a saved Keep can hold and a message can carry): a change that would need more is refused on the
    phone, saying why, and nothing is sent. When the node's number is too far ahead to follow, the row says plainly that
    nothing more about it can be sent from this phone, and offers no Try again. Any other Try again after `stale` is
@@ -140,9 +141,10 @@ older copy) means the two disagree. The withdrawal is sent again at once, number
 report's `rev`, and the screen says the Keep still had them hosting. Sending it once too often is harmless: the node
 answers that it is already withdrawn.
 
-Where a grant made on this phone stands goes by the phone's own end date, unless the report has it in force for longer
-(it was extended on another phone): then the Keep's date wins, the host can still be stopped, and Forget this Keep
-counts them. And if the Keep confirmed the phone's last change and a later report shows an older `rev` (the Keep was
+A final withdrawal ends the grant on every phone. A newer complete report updates the confirmed grant's limits,
+end date and revision together so an edit to one field preserves the others. A pending withdrawal still takes priority.
+If an older node omits the limits, a later end date still keeps Stop and the warning on Forget available.
+If the Keep confirmed the phone's last change and a later report shows an older `rev` (the Keep was
 restored from a copy made before the change), the Keep holds older limits or an older end date than the owner set: the
 phone's are sent again at once, numbered above both, and the screen says so.
 

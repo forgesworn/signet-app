@@ -318,6 +318,74 @@ describe('a Keep paired with its room node', () => {
     await expect(add(deps())).resolves.toBeDefined();
   });
 
+  it('uses the revised limits and shorter date from another phone for a date-only edit', async () => {
+    await pair();
+    const [first] = await add();
+    const grant = first.hosts![0].grant, expiration = NOW() + 86400;
+    answer = (p, e) => p.endsWith('/report') ? { status: 200, body: { v: 1, keep: NODE, grants: [
+      { grant, host: HOST, state: 'active', rev: 3, rooms: 1, guests: 2, expiration, open: [] },
+    ] } } : applied(p, e);
+    const [seen] = await openKeep(deps(), NODE);
+    const h = seen.hosts![0];
+    expect(h).toMatchObject({ rev: 3, limits: { rooms: 1, guests: 2 }, expiration, confirmed: true });
+    answer = applied;
+    await changeHosts(deps(), NODE, O, { kind: 'change', grant, limits: h.limits, expiration: NOW() + 180 * 86400 });
+    const edit = JSON.parse(posts('/events').at(-1)!.body!);
+    expect(['rev', 'rooms', 'guests'].map(k => tagOf(edit, k))).toEqual(['4', '1', '2']);
+  });
+
+  it('does not replay a stale edit over changes made while the form was open', async () => {
+    await pair();
+    const [k] = await add();
+    const grant = k.hosts![0].grant, expiration = NOW() + 86400;
+    answer = p => p.endsWith('/report') ? { status: 200, body: { v: 1, keep: NODE, grants: [
+      { grant, host: HOST, state: 'active', rev: 2, rooms: 1, guests: 2, expiration, open: [] },
+    ] } } : { status: 200, body: { v: 1, status: 'refused', reason: 'stale', grant, rev: 2 } };
+    const before = posts('/events').length;
+    const [after] = await changeHosts(deps(), NODE, O, { kind: 'change', grant, limits: k.hosts![0].limits, expiration: NOW() + 90 * 86400 });
+    expect(posts('/events')).toHaveLength(before + 1);
+    expect(after.hosts![0]).toMatchObject({ editSuperseded: true, confirmed: true, rev: 2, expiration, limits: { rooms: 1, guests: 2 } });
+  });
+
+  it('accepts a final stop from another phone and allows a fresh grant', async () => {
+    await pair();
+    const [first] = await add();
+    const grant = first.hosts![0].grant;
+    answer = (p, e) => p.endsWith('/report') ? { status: 200, body: { v: 1, keep: NODE, grants: [
+      { grant, host: HOST, state: 'revoked', rev: 2, open: [] },
+    ] } } : applied(p, e);
+    const [seen] = await openKeep(deps(), NODE);
+    expect(seen.hosts![0]).toMatchObject({ revoked: true, confirmed: true });
+    expect((await add())[0].hosts![1]).toMatchObject({ confirmed: true, revoked: false });
+  });
+
+  it('holds a replacement when the node refuses a stop while the grant is active', async () => {
+    await pair();
+    const [k] = await add();
+    const grant = k.hosts![0].grant;
+    answer = (p, e) => p.endsWith('/report') ? { status: 200, body: { v: 1, keep: NODE, grants: [
+      { grant, host: HOST, state: 'active', rev: 5_000_000, open: [] },
+    ] } } : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), reason: 'stale', rev: 5_000_000 } };
+    await changeHosts(deps(), NODE, O, { kind: 'revoke', grant });
+    const count = posts('/events').length;
+    const [queued] = await add();
+    expect(queued.hosts![1].sentAt).toBe(0);
+    expect(posts('/events')).toHaveLength(count);
+  });
+
+  it.each([Number.MAX_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER])('keeps a terminal stale answer at %s without sending again', async rev => {
+    await pair();
+    const [k] = await add();
+    const grant = k.hosts![0].grant;
+    answer = (p, e) => p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant, reason: 'stale', rev } };
+    const [seen] = await changeHosts(deps(), NODE, O, { kind: 'change', grant, limits: { rooms: 1, guests: 2 }, expiration: NOW() + 86400 });
+    expect(seen.directError).toBeUndefined();
+    expect(seen.hosts![0]).toMatchObject({ refused: 'stale', keepRev: rev });
+    const count = posts('/events').length;
+    await openKeep(deps(), NODE);
+    expect(posts('/events')).toHaveLength(count);
+  });
+
   it('sends a stop the node answered stale again at once, above the node’s number', async () => {
     await pair();
     const [k] = await add();

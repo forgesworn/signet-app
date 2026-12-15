@@ -69,6 +69,8 @@ export interface StoredHost extends Pending {
    * this phone decided is then sent again.
    */
   disagreedAt?: number;
+  /** An edit collided with a newer change. The row now shows what the Keep actually holds. */
+  editSuperseded?: true;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -100,6 +102,7 @@ export function isStoredHost(v: unknown): v is StoredHost {
     && int(h.expiration) && int(h.createdAt) && typeof h.revoked === 'boolean' && (h.report === undefined || isReport(h.report))
     && (h.closing === undefined || (Array.isArray(h.closing) && h.closing.every(c => !!c && typeof c === 'object' && typeof c.room === 'string' && isAsked(c))))
     && (h.roomsSeen === undefined || int(h.roomsSeen)) && (h.fromKeep === undefined || h.fromKeep === true)
+    && (h.editSuperseded === undefined || h.editSuperseded === true)
     && (h.disagreedAt === undefined || int(h.disagreedAt))
     && (h.roomNumbers === undefined || (!!h.roomNumbers && typeof h.roomNumbers === 'object' && !Array.isArray(h.roomNumbers)
       && Object.values(h.roomNumbers).every(n => int(n) && n >= 1)));
@@ -208,7 +211,7 @@ export function addHost(keep: StoredKeep, a: { grant: string; host: string; labe
 export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
   if (!found || !isLiveHost(found, a.now) || !canChangeHost(found)) return null;
-  const { fromKeep: _known, disagreedAt: _old, ...rest } = withoutAnswer(found);
+  const { fromKeep: _known, disagreedAt: _old, editSuperseded: _edit, ...rest } = withoutAnswer(found);
   return replaceHost(keep, { ...rest, limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
 }
 
@@ -216,7 +219,7 @@ export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLim
 export function revokeHost(keep: StoredKeep, grant: string, now: number): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
   if (!found || found.revoked || !canChangeHost(found)) return null;
-  const { disagreedAt: _old, ...rest } = withoutAnswer(found);
+  const { disagreedAt: _old, editSuperseded: _edit, ...rest } = withoutAnswer(found);
   return replaceHost(keep, { ...rest, revoked: true, ...nextRev(found, now) });
 }
 
@@ -280,7 +283,7 @@ export function hostsDue(keep: StoredKeep, now: number, force = false): HostsDue
   const isDue = (p: Asked) => !p.confirmed && !p.refused && (force || now - p.sentAt > KEEP_RESEND_AFTER_S);
   // A new grant for someone waits while a stop of their old one is unconfirmed: the Keep would refuse it as a second
   // live grant for the same person. It goes once the stop is confirmed, in the same pass.
-  const stopping = new Set((keep.hosts ?? []).filter(h => h.revoked && !h.confirmed && !h.refused).map(h => h.host));
+  const stopping = new Set((keep.hosts ?? []).filter(h => h.revoked && !h.confirmed).map(h => h.host));
   return {
     hosts: (keep.hosts ?? []).filter(h => isDue(h) && (h.revoked || (now < h.expiration && !stopping.has(h.host)))),
     closes: (keep.hosts ?? []).filter(h => isLiveHost(h, now))
@@ -303,12 +306,13 @@ export function markHostsSent(keep: StoredKeep, sent: HostsDue, now: number): St
 
 // ---- what the Keep says ------------------------------------------------------
 
-function answered<T extends Pending>(p: T, a: HostAnswer, now: number): T {
+function answered(p: StoredHost, a: HostAnswer, now: number): StoredHost {
   if (p.confirmed || p.refused || a.at < p.composedAt - CLAIM_ACK_SKEW_S || a.rev < p.rev) return p;
   if (a.ok) return a.rev === p.rev ? { ...p, confirmed: true, confirmedAt: now } : p;
   // The Keep is at or above our number (another phone, or a reset here): go one above it, once. A number far beyond
   // ours, or one with nothing left above it, is not taken: the refusal stands.
-  if (a.reason === 'stale' && !p.retried && followable(p.rev, a.rev)) {
+  // Never blindly repeat a stale edit over limits just set on another phone.
+  if (a.reason === 'stale' && (p.revoked || p.rev === 1) && !p.retried && followable(p.rev, a.rev)) {
     return { ...p, rev: a.rev + 1, composedAt: now, sentAt: 0, retried: true };
   }
   return { ...p, refused: a.reason, ...(a.reason === 'stale' ? { keepRev: a.rev } : {}) };
@@ -337,8 +341,8 @@ export function applyHostAnswer(list: readonly StoredKeep[], answer: HostAnswer,
 const UNKNOWN_LIMITS: HostLimits = { rooms: 1, guests: 1 };
 
 /**
- * Apply a report. The newest by its real time wins. It never brings back or ends
- * a grant here: what the owner decided stands, and the report says how the Keep sees it.
+ * Apply a report. A final withdrawal wins everywhere. For a confirmed grant take
+ * newer limits and dates together, without replacing an outstanding local stop.
  * A grant in force at the Keep that this phone doesn't hold is taken in (`fromKeep`), so that it can be seen and stopped.
  */
 export function applyHostReport(list: readonly StoredKeep[], report: HostReport, now: number): StoredKeep[] {
@@ -358,6 +362,21 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
   const at = clampAckTime(report.at, now);
   // One of the same second is taken too: a Keep can be asked twice within it.
   if (found.report && at < found.report.at) return list as StoredKeep[];
+  const current = at >= (found.confirmedAt ?? found.composedAt);
+  const collision = found.refused === 'stale' && !hostStuck(found) && report.rev >= (found.keepRev ?? found.rev);
+  if (report.state === 'revoked' && at >= found.composedAt) {
+    // Revocation is terminal for this grant id, even if the phone queued a higher revision.
+    const { disagreedAt: _old, editSuperseded: _edit, ...rest } = withoutAnswer(found);
+    found = { ...rest, revoked: true, rev: Math.max(found.rev, report.rev), confirmed: true,
+      confirmedAt: found.revoked && found.confirmed ? found.confirmedAt : at };
+  } else if (!found.revoked && current && report.limits && report.expiration !== undefined
+    && (collision || (found.confirmed && (report.rev > found.rev || (found.fromKeep && report.rev === found.rev))))
+    && followable(found.rev, report.rev)) {
+    // Use the same revision for all fields. Editing only the date must not restore old limits.
+    const { fromKeep: _unknown, disagreedAt: _old, editSuperseded: _edit, ...rest } = withoutAnswer(found);
+    found = { ...rest, rev: report.rev, limits: report.limits, expiration: report.expiration,
+      composedAt: at, confirmed: true, confirmedAt: at, sentAt: 0, ...(collision ? { editSuperseded: true as const } : {}) };
+  }
   // Withdrawn here but still in force at the Keep: the two disagree, so the withdrawal goes again, above the Keep's
   // number. Sending it once too often does no harm: the Keep answers that it is already withdrawn.
   if (found.revoked && (report.state === 'active' || report.state === 'grace') && at >= found.composedAt
@@ -368,7 +387,7 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
       ? { ...withoutAnswer(found), ...nextRev({ ...found, rev: above }, now), disagreedAt: at }
       : { ...withoutAnswer(found), confirmed: false, confirmedAt: undefined, refused: 'stale', keepRev: report.rev, disagreedAt: at };
   } else if (!found.revoked && !found.fromKeep && found.confirmed && report.rev < found.rev && report.state !== 'revoked'
-    && at >= (found.confirmedAt ?? found.composedAt) && now < found.expiration && canChangeHost(found)) {
+    && current && now < found.expiration && canChangeHost(found)) {
     // The Keep confirmed this phone's last change and has since gone back to before it (restored from an older copy),
     // so it holds older limits or an older end date than the owner set. They are sent again, above the Keep's number.
     found = { ...withoutAnswer(found), ...nextRev(found, now), disagreedAt: at };

@@ -13,7 +13,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import {
-  HOST_REFUSALS, HOST_REPORT_STATES, ROOM_ID, type HostAnswer, type HostRefusal, type HostReport, type HostReportState, type HostRoomUse,
+  HOST_REFUSALS, HOST_REPORT_STATES, ROOM_ID, validLimits, type HostAnswer, type HostRefusal, type HostReport, type HostReportState, type HostRoomUse,
 } from './keep-host-wire';
 import { KEEP_HOST_MAX_ROOMS, KEEP_MAX_HOSTS } from './keep-wire';
 import { isNativeApp } from './native';
@@ -179,7 +179,7 @@ export async function sendDirect(http: DirectHttp, signer: Signer, origin: strin
   if (differs(a.grant, about.grant) || ('room' in about && differs(a.room, about.room))) throw new KeepDirectError('bad-answer', 200);
   let rev = 0;
   if (!('room' in about)) {
-    if (a.reason === 'stale' && (!Number.isSafeInteger(a.rev) || (a.rev as number) < 0 || (a.rev as number) > Number.MAX_SAFE_INTEGER - 2)) throw new KeepDirectError('bad-answer', 200);
+    if (a.reason === 'stale' && (!Number.isSafeInteger(a.rev) || (a.rev as number) < 1)) throw new KeepDirectError('bad-answer', 200);
     // The reply is about the message just sent, so it carries that message's number; the node's own number matters
     // only when it says ours is behind.
     rev = a.reason === 'stale' ? a.rev as number : Number(one('rev'));
@@ -195,7 +195,7 @@ export async function readDirectReports(http: DirectHttp, signer: Signer, origin
   for (const g of r.grants as Array<Record<string, unknown>>) {
     // One bad entry does not hide the others.
     if (!g || typeof g !== 'object' || typeof g.grant !== 'string' || !HEX32.test(g.grant) || typeof g.host !== 'string' || !HEX64.test(g.host)) continue;
-    if (!Number.isSafeInteger(g.rev) || !(HOST_REPORT_STATES as readonly unknown[]).includes(g.state)) continue;
+    if (!Number.isSafeInteger(g.rev) || (g.rev as number) < 1 || !(HOST_REPORT_STATES as readonly unknown[]).includes(g.state)) continue;
     const open = Array.isArray(g.open) ? g.open as Array<Record<string, unknown>> : [];
     const rooms: HostRoomUse[] = [];
     let ok = open.length <= KEEP_HOST_MAX_ROOMS;
@@ -205,7 +205,8 @@ export async function readDirectReports(http: DirectHttp, signer: Signer, origin
       rooms.push({ id: o.id, guests: o.guests as number });
     }
     const expiration = g.state !== 'revoked' && Number.isSafeInteger(g.expiration) && (g.expiration as number) >= 0 ? g.expiration as number : undefined;
-    if (ok) out.push({ keep, grant: g.grant, host: g.host, rev: g.rev as number, state: g.state as HostReportState, rooms, at: now, ...(expiration !== undefined ? { expiration } : {}) });
+    const limits = { rooms: g.rooms as number, guests: g.guests as number };
+    if (ok) out.push({ keep, grant: g.grant, host: g.host, rev: g.rev as number, state: g.state as HostReportState, rooms, at: now, ...(validLimits(limits) ? { limits } : {}), ...(expiration !== undefined ? { expiration } : {}) });
   }
   return out;
 }

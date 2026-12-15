@@ -119,9 +119,9 @@ describe('host grants on a Keep', () => {
     let keep = revokeHost(apply(withHost(), answer(1)), G, NOW)!;
     keep = addHost(keep, { grant: G2, host: HOST, label: 'Dave', limits, expiration: NOW + 30 * DAY, now: NOW })!;
     expect(hostsDue(keep, NOW, true).hosts.map(h => h.grant)).toEqual([G]);
-    // Confirmed, or refused (it will never be confirmed): the new grant goes.
+    // Only confirmation releases the next grant. A refusal can leave the original active.
     expect(hostsDue(apply(keep, answer(2)), NOW, true).hosts.map(h => h.grant)).toEqual([G2]);
-    expect(hostsDue(apply(keep, answer(2, 'malformed')), NOW, true).hosts.map(h => h.grant)).toEqual([G2]);
+    expect(hostsDue(apply(keep, answer(2, 'malformed')), NOW, true).hosts).toEqual([]);
   });
 
   it('are not given twice to one person, nor past the limit', () => {

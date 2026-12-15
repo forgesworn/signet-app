@@ -53,6 +53,8 @@ export interface HostReport {
   keep: string; grant: string; host: string; rev: number; state: HostReportState; rooms: HostRoomUse[];
   /** The end date the Keep holds, for a grant not withdrawn. Absent when the Keep didn't say. */
   expiration?: number;
+  /** Present together when the node supplied usable limits. */
+  limits?: HostLimits;
   /** The rumor's real time. */
   at: number;
 }
