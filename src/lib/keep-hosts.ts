@@ -28,6 +28,8 @@ interface Pending extends Asked {
   rev: number;
   /** True once a `stale` refusal made us number it above what the Keep had. */
   retried?: boolean;
+  /** The Keep's number for it, from a `stale` refusal that wasn't followed. */
+  keepRev?: number;
 }
 
 /** A room the owner closed. Kept until a report no longer lists it. */
@@ -81,7 +83,7 @@ function isAsked(v: Record<string, unknown>): boolean {
 
 function isPending(v: Record<string, unknown>): boolean {
   return isAsked(v) && int(v.rev) && v.rev >= 1
-    && (v.retried === undefined || typeof v.retried === 'boolean');
+    && (v.retried === undefined || typeof v.retried === 'boolean') && (v.keepRev === undefined || int(v.keepRev));
 }
 
 function isReport(v: unknown): boolean {
@@ -117,6 +119,19 @@ export function canChangeHost(h: StoredHost): boolean {
 }
 
 export const HOST_REV_LIMIT_TEXT = 'This permission has used up the numbers it can count, so it can’t be changed from this phone. Nothing was changed.';
+
+/** The Keep's number is one this phone follows: not too far ahead, and with room above it. */
+const followable = (rev: number, keepRev: number) => keepRev < HOST_MAX_REV && keepRev - rev <= HOST_REV_JUMP;
+
+/**
+ * Nothing this phone sends about the grant can succeed: the Keep said its own number is too far ahead to follow, or
+ * there is no number left above it. Trying again would only be refused the same way.
+ */
+export function hostStuck(h: StoredHost): boolean {
+  return h.refused === 'stale' && (h.keepRev !== undefined ? !followable(h.rev, h.keepRev) : !canChangeHost(h));
+}
+
+export const HOST_STUCK_TEXT = 'The Keep says it has a far newer change to this permission than this phone can follow, so nothing more about it can be sent from here.';
 
 const nextRev = (p: Pending | undefined, now: number): Pending => ({ rev: (p?.rev ?? 0) + 1, composedAt: now, sentAt: 0, confirmed: false, confirmedAt: undefined });
 
@@ -217,7 +232,9 @@ export function forgetHost(keep: StoredKeep, grant: string, now: number): Stored
 
 /** The same message again, numbered afresh, after the Keep refused it. */
 export function retryHost(keep: StoredKeep, grant: string, now: number): StoredKeep {
-  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === grant && !h.confirmed && canChangeHost(h) ? { ...withoutAnswer(h), ...nextRev(h, now) } : h)) };
+  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === grant && !h.confirmed && canChangeHost(h) && !hostStuck(h)
+    // Above the Keep's own number when it gave one, so that the retry isn't refused the same way.
+    ? { ...withoutAnswer(h), ...nextRev({ ...h, rev: Math.max(h.rev, h.keepRev ?? 0) }, now) } : h)) };
 }
 
 /** Close one room the Keep reported. Also asks again after no answer or a refusal. Null when there is no such room to close. */
@@ -238,7 +255,7 @@ export function openRooms(h: StoredHost): Array<HostRoomUse & { closing?: RoomCl
 }
 
 function withoutAnswer<T extends Pending>(p: T): T {
-  const { refused: _refused, retried: _retried, ...rest } = p;
+  const { refused: _refused, retried: _retried, keepRev: _keepRev, ...rest } = p;
   return rest as T;
 }
 
@@ -288,10 +305,10 @@ function answered<T extends Pending>(p: T, a: HostAnswer, now: number): T {
   if (a.ok) return a.rev === p.rev ? { ...p, confirmed: true, confirmedAt: now } : p;
   // The Keep is at or above our number (another phone, or a reset here): go one above it, once. A number far beyond
   // ours, or one with nothing left above it, is not taken: the refusal stands.
-  if (a.reason === 'stale' && !p.retried && a.rev < HOST_MAX_REV && a.rev - p.rev <= HOST_REV_JUMP) {
+  if (a.reason === 'stale' && !p.retried && followable(p.rev, a.rev)) {
     return { ...p, rev: a.rev + 1, composedAt: now, sentAt: 0, retried: true };
   }
-  return { ...p, refused: a.reason };
+  return { ...p, refused: a.reason, ...(a.reason === 'stale' ? { keepRev: a.rev } : {}) };
 }
 
 /** Apply an answer to a grant or close-room message. The same list when nothing changed. */
@@ -346,7 +363,7 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
     // With no number left above the Keep's, it can't be sent: the row says the two disagree and that the Keep said no.
     found = above < HOST_MAX_REV && report.rev - found.rev <= HOST_REV_JUMP
       ? { ...withoutAnswer(found), ...nextRev({ ...found, rev: above }, now), disagreedAt: at }
-      : { ...withoutAnswer(found), confirmed: false, confirmedAt: undefined, refused: 'stale', disagreedAt: at };
+      : { ...withoutAnswer(found), confirmed: false, confirmedAt: undefined, refused: 'stale', keepRev: report.rev, disagreedAt: at };
   } else if (!found.revoked && !found.fromKeep && found.confirmed && report.rev < found.rev && report.state !== 'revoked'
     && at >= (found.confirmedAt ?? found.composedAt) && now < found.expiration && canChangeHost(found)) {
     // The Keep confirmed this phone's last change and has since gone back to before it (restored from an older copy),

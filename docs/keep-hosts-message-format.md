@@ -92,7 +92,9 @@ What My Signet relies on:
    with different contents, is refused `stale` with the node's current `rev`; My Signet then numbers its message one
    above that, once, and sends it again straight away. It doesn't follow a node more than 1,000,000 ahead of it, and never numbers a message above
    2^53 − 2 (the most a saved Keep can hold and a message can carry): a change that would need more is refused on the
-   phone, saying why, and nothing is sent.
+   phone, saying why, and nothing is sent. When the node's number is too far ahead to follow, the row says plainly that
+   nothing more about it can be sent from this phone, and offers no Try again. Any other Try again after `stale` is
+   numbered above the node's number.
 2. `revoked` is final for that `grant`, and closes the host's rooms at once. Hosting again needs a new `grant`.
 3. One live grant for each host.
 4. After `expiration` nothing new is allowed, and the rooms close 7 days later unless the grant is extended first.

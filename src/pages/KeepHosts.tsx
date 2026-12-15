@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CHILD_CANNOT_HOST, type HostChange } from '../lib/keep-service';
 import type { HostLimits } from '../lib/keep-host-wire';
 import {
-  confirmedText, hostEnd, hostNeedsAttention, hostPhase, isLiveHost, isOverHost, openRooms, pendingText, shownHosts, type StoredHost,
+  HOST_STUCK_TEXT, confirmedText, hostEnd, hostStuck, hostNeedsAttention, hostPhase, isLiveHost, isOverHost, openRooms, pendingText, shownHosts, type StoredHost,
 } from '../lib/keep-hosts';
 import type { HostCandidate, KeepChild } from '../lib/keep-personas';
 import type { StoredKeep } from '../lib/keep-store';
@@ -158,7 +158,8 @@ function HostRow({ host, now, busy, onChange }: {
   host: StoredHost; now: number; busy: boolean; onChange: (c: HostChange, name: string) => Promise<boolean>;
 }) {
   const [mode, setMode] = useState<'limits' | 'stop' | null>(null);
-  const waiting = pendingText(host);
+  const stuck = hostStuck(host);
+  const waiting = stuck ? HOST_STUCK_TEXT : pendingText(host);
   const live = isLiveHost(host, now);
   const over = isOverHost(host, now);
   return (
@@ -170,6 +171,7 @@ function HostRow({ host, now, busy, onChange }: {
         <div role={host.confirmed ? undefined : 'alert'} data-testid="host-disagreed" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
           {host.confirmed
             ? 'The Keep still had them hosting after you stopped them here. It has now confirmed they’ve stopped.'
+            : stuck ? 'The Keep still has them hosting, although this phone stopped them, and it can’t be asked again from this phone.'
             : 'The Keep still has them hosting, although this phone stopped them, so it is being asked again.'}
         </div>
       )}
@@ -180,7 +182,7 @@ function HostRow({ host, now, busy, onChange }: {
             : 'The Keep has gone back to older limits or an older end date than you set here, so yours are being sent again.'}
         </div>
       )}
-      {waiting && !over && <div style={muted} data-testid="host-waiting">{waiting}</div>}
+      {waiting && !over && <div style={muted} role={stuck ? 'alert' : undefined} data-testid="host-waiting">{waiting}</div>}
       {!waiting && (live || host.revoked) && <div style={muted} data-testid="host-confirmed">{confirmedText(host, now)}</div>}
       {live && (
         <>
@@ -207,7 +209,7 @@ function HostRow({ host, now, busy, onChange }: {
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
           {live && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => setMode('limits')}>{host.fromKeep ? 'Set new limits' : 'Change limits'}</button>}
           {live && <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: 'var(--danger)' }} onClick={() => setMode('stop')}>Stop hosting</button>}
-          {host.refused && !over && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => { void onChange({ kind: 'retry', grant: host.grant }, host.label); }}>Try again</button>}
+          {host.refused && !over && !stuck && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => { void onChange({ kind: 'retry', grant: host.grant }, host.label); }}>Try again</button>}
           {over && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => { void onChange({ kind: 'forget', grant: host.grant }, host.label); }}>Remove from list</button>}
         </div>
       )}

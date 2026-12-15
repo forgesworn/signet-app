@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { closeRoomMessage, hostGrantMessage, type HostAnswer, type HostRefusal, type HostSpec } from './keep-host-wire';
 import {
-  HOST_MAX_REV, addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostEnd, hostPhase, isOverHost, hostsDue, markHostsSent, openRooms, pendingText, retryHost, revokeHost, shownHosts,
+  HOST_MAX_REV, addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostEnd, hostPhase, hostStuck, isOverHost, hostsDue, markHostsSent, openRooms, pendingText, retryHost, revokeHost, shownHosts,
 } from './keep-hosts';
 import { newPendingKeep, parseStoredKeeps, type StoredKeep } from './keep-store';
 import { KEEP_HOST_GRACE_S, KEEP_MAX_HOSTS } from './keep-wire';
@@ -94,6 +94,24 @@ describe('host grants on a Keep', () => {
     const again = apply(keep, answer(9, 'stale'));
     expect(again.hosts![0].refused).toBe('stale');
     expect(hostsDue(again, NOW + DAY, true).hosts).toHaveLength(0);
+  });
+
+  it('try again above the Keep’s number, and not at all when it is too far ahead to follow', () => {
+    // Refused stale twice: the second number is kept, and Try again goes above it.
+    const twice = apply(apply(withHost(), answer(7, 'stale')), answer(9, 'stale'));
+    expect(twice.hosts![0]).toMatchObject({ rev: 8, refused: 'stale', keepRev: 9 });
+    expect(hostStuck(twice.hosts![0])).toBe(false);
+    expect(retryHost(twice, G, NOW).hosts![0]).toMatchObject({ rev: 10, sentAt: 0 });
+    expect(retryHost(twice, G, NOW).hosts![0].keepRev).toBeUndefined();
+    // Far ahead, or at the top: nothing more can be sent, so Try again does nothing.
+    for (const keepRev of [5_000_000, HOST_MAX_REV]) {
+      const far = apply(withHost(), answer(keepRev, 'stale'));
+      expect(far.hosts![0]).toMatchObject({ rev: 1, refused: 'stale', keepRev });
+      expect(hostStuck(far.hosts![0])).toBe(true);
+      expect(retryHost(far, G, NOW)).toEqual(far);
+    }
+    // Any other refusal can be tried again.
+    expect(hostStuck(apply(withHost(), answer(1, 'too_many')).hosts![0])).toBe(false);
   });
 
   it('are not given twice to one person, nor past the limit', () => {
@@ -211,7 +229,9 @@ describe('host grants on a Keep', () => {
     expect(parseStoredKeeps(JSON.parse(JSON.stringify([taken])))).toEqual([taken]);
     const stopped = apply(revokeHost(withHost(), G, NOW)!, answer(2));
     const [disagree] = applyHostReport([stopped], { ...top, at: NOW + 1 }, NOW + 1);
-    expect(disagree.hosts![0]).toMatchObject({ rev: 2, confirmed: false, refused: 'stale', disagreedAt: NOW + 1 });
+    expect(disagree.hosts![0]).toMatchObject({ rev: 2, confirmed: false, refused: 'stale', keepRev: Number.MAX_SAFE_INTEGER, disagreedAt: NOW + 1 });
+    expect(hostStuck(disagree.hosts![0])).toBe(true);
+    expect(retryHost(disagree, G, NOW + 2)).toEqual(disagree);
     expect(hostsDue(disagree, NOW + 1, true).hosts).toHaveLength(0);
     expect(parseStoredKeeps(JSON.parse(JSON.stringify([disagree])))).toEqual([disagree]);
   });

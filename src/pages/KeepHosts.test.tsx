@@ -507,6 +507,25 @@ describe('Keep sharing', () => {
     expect(hostRow).toHaveTextContent('Up to 1 room, 10 guests in each');
   });
 
+  it('says plainly when the Keep is too far ahead for a change to be sent, and offers no Try again', async () => {
+    // A faulty node: it says it already has this grant at a number far above this phone's.
+    const faulty: DirectHttp = async req => {
+      const body = req.body ? JSON.parse(req.body) : null;
+      if (req.url.endsWith('/hosts/events') && body?.kind === 27670) {
+        return { status: 200, body: { v: 1, status: 'refused', reason: 'stale', grant: tagOf(body, 'grant'), rev: 5_000_000 } };
+      }
+      return http(req);
+    };
+    const h = host({ deps: { ...host().deps, http: faulty } });
+    await open(h);
+    await letDaveHost();
+    const hostRow = await screen.findByTestId('host-row');
+    await waitFor(() => expect(within(hostRow).getByTestId('host-waiting')).toHaveTextContent('far newer change to this permission than this phone can follow'));
+    expect(within(hostRow).getByTestId('host-waiting')).toHaveAttribute('role', 'alert');
+    expect(within(hostRow).queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByTestId('host-row')).not.toHaveTextContent('being asked again');
+  });
+
   it('asks before forgetting a Keep someone can still host on, and not otherwise', async () => {
     await open();
     await letDaveHost();

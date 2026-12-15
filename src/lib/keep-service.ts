@@ -31,7 +31,7 @@ import {
 } from './keep-owners';
 import { closeRoomMessage, hostGrantMessage, validLimits, type HostLimits } from './keep-host-wire';
 import {
-  HOST_REV_LIMIT_TEXT, addHost, applyHostAnswer, applyHostReport, canChangeHost, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost,
+  HOST_REV_LIMIT_TEXT, HOST_STUCK_TEXT, addHost, applyHostAnswer, applyHostReport, canChangeHost, changeHost, closeRoom, forgetHost, hostStuck, hostsDue, markHostsSent, retryHost, revokeHost,
   type StoredHost,
 } from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
@@ -724,6 +724,7 @@ export async function changeHosts(deps: KeepDeps, keepId: string, actor: string,
         if (!next) refuse('That room is already closed.');
         break;
       case 'retry':
+        if (found.hosts?.some(h => h.grant === change.grant && hostStuck(h))) refuse(`${HOST_STUCK_TEXT} Nothing was sent.`);
         if (found.hosts?.some(h => h.grant === change.grant && !canChangeHost(h))) refuse(HOST_REV_LIMIT_TEXT);
         next = retryHost(found, change.grant, now);
         break;
