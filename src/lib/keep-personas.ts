@@ -2,7 +2,7 @@
  * Which persona does what for a Keep: who can sign (only a key this device
  * holds), what to call them, and which contacts they can invite.
  */
-import type { EffectiveContact, SignetIdentity } from '../types';
+import type { DependantIdentity, EffectiveContact, SignetIdentity } from '../types';
 import { contactBelongsToList } from './contacts-v2-membership';
 import { contactIdentityLists } from './contacts-v2-identity-lists';
 import { contactDisplayName, isHexPrefixLabel } from './contacts-v2-name';
@@ -66,14 +66,35 @@ export function accountPersonas(identity: SignetIdentity | null): AccountPersona
   }));
 }
 
-/** What the Keep service needs of this account: keys from the unlocked identity, and the personas an All-my-personas Keep links. */
-export function keepDepsFor(identity: SignetIdentity | null, encryptionKey: string): KeepDeps {
+/**
+ * What the Keep service needs of this account: keys from the unlocked identity, the personas an All-my-personas Keep
+ * links, and the keys of its children (null until they have been read), who may not host rooms.
+ */
+export function keepDepsFor(identity: SignetIdentity | null, encryptionKey: string, dependants: readonly DependantIdentity[] | null = null): KeepDeps {
   return {
     encryptionKey,
     backendFor: persona => localBackendFor(identity, persona),
     eligiblePersonas: () => accountPersonas(identity).filter(p => p.canSign).map(p => p.pubkey),
+    // The real-identity key counts whether or not it has been activated: the lists above leave it out until then.
+    ownPersonas: () => {
+      const real = identity?.naturalPerson?.publicKey?.toLowerCase() ?? '';
+      const listed = accountPersonas(identity).map(p => p.pubkey);
+      return HEX64.test(real) && !listed.includes(real) ? [...listed, real] : listed;
+    },
     personaName: persona => personaNameMap(identity)[persona] || `Persona ${persona.slice(0, 8)}`,
+    childKeys: () => (dependants ? childrenOf(dependants).flatMap(c => c.keys) : null),
   };
+}
+
+export interface KeepChild { name: string; keys: string[] }
+
+/** The children this account looks after, with every key they have. None of them may host rooms on a Keep. */
+export function childrenOf(dependants: readonly DependantIdentity[]): KeepChild[] {
+  return dependants.map(d => ({
+    name: d.displayName || d.persona?.displayName || 'Your child',
+    keys: [...new Set([d.id, d.naturalPerson?.publicKey, d.persona?.publicKey, ...(d.extraPersonas ?? []).map(p => p.publicKey)]
+      .map(k => k?.toLowerCase() ?? '').filter(k => HEX64.test(k)))],
+  }));
 }
 
 export interface InviteCandidate {
@@ -100,6 +121,18 @@ export function inviteCandidates(contacts: readonly EffectiveContact[], owner: s
     out.push({ contactId: c.contactId, name: contactDisplayName(c), tier: c.effectiveTier, persona });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export interface HostCandidate extends InviteCandidate { child: boolean }
+
+/**
+ * Who `owner` can let host rooms: the same people they can invite. A contact is marked as a child when any of
+ * their keys belongs to a child this account looks after, whichever key comes first on the contact.
+ */
+export function hostCandidates(contacts: readonly EffectiveContact[], owner: string, children: readonly KeepChild[]): HostCandidate[] {
+  const childKeys = new Set(children.flatMap(c => c.keys));
+  const keysOf = new Map(contacts.map(c => [c.contactId, (c.identities ?? []).map(i => i.pubkey?.toLowerCase())]));
+  return inviteCandidates(contacts, owner).map(c => ({ ...c, child: !!keysOf.get(c.contactId)?.some(k => childKeys.has(k)) }));
 }
 
 /**

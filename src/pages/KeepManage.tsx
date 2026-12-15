@@ -11,10 +11,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EffectiveContact } from '../types';
 import { parseKeepPairLink, type KeepPairLink } from '../lib/keep-link';
 import {
-  NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeOwners, claimKeep, createInvite,
-  forgetKeep, keepShareLink, loadStoredKeeps, openKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
+  NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeHosts, changeOwners, claimKeep, createInvite,
+  KeepMoveError, PairedNotSavedError, forgetKeep, keepShareLink, loadStoredKeeps, openKeep, pairDirectKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
   setReturnPasses, watchAcks,
-  type KeepDeps, type OwnerChange,
+  type HostChange, type KeepDeps, type OwnerChange,
 } from '../lib/keep-service';
 import {
   KEEPS_UNREADABLE_TEXT, KeepsUnreadableError, inviteStatusLabel, isExpired, passStatusLabel, refusalText, returnPassesLabel,
@@ -22,7 +22,10 @@ import {
 } from '../lib/keep-store';
 import { canUnlink, gamesOn, gamesState, isActiveOwner, isLinked, playInvite, scopeLabel, updateFailedText } from '../lib/keep-owners';
 import { KEEP_MAX_OWNER_PERSONAS } from '../lib/keep-wire';
-import { inviteCandidates, passPlayerName } from '../lib/keep-personas';
+import { hostCandidates, inviteCandidates, passPlayerName, type KeepChild } from '../lib/keep-personas';
+import { KeepHosts } from './KeepHosts';
+import { KeepDirectError, directErrorText, parseNodePairLink } from '../lib/keep-direct';
+import { isOverHost } from '../lib/keep-hosts';
 import { shareInviteLink } from '../lib/keep-share';
 import { relayHostLabel } from '../lib/relay-url';
 import { forgetGameChoice, gamesOffered, keepGameName, loadGameChoice, pickGame, saveGameChoice } from '../lib/keep-games';
@@ -59,7 +62,21 @@ export interface KeepHost {
   confirmClaim: (keepName: string, personaName: string) => Promise<boolean>;
   /** The same check before an owner persona is linked to a Keep or unlinked from it. True when confirmed. */
   confirmOwnerChange: (keepName: string, personaName: string, linking: boolean) => Promise<boolean>;
+  /** Letting other people host rooms. Absent where that is not offered (see `KEEP_HOSTS_SHOWN`). */
+  hosting?: {
+    /** The children this account looks after; null until they have been read. */
+    children: KeepChild[] | null;
+    /** The same check before someone may host, or their limits change. True when confirmed. */
+    confirm: (keepName: string, hostName: string) => Promise<boolean>;
+    /**
+     * False on the web. A Keep's room node answers browsers only from the origins it lists, which by default is none,
+     * so Keep sharing is offered in the app only and the web says so.
+     */
+    inApp: boolean;
+  };
 }
+
+export const KEEP_SHARING_APP_ONLY = directErrorText('app-only');
 
 export const NOT_AVAILABLE = 'Not available for this persona yet.';
 
@@ -149,6 +166,7 @@ export function useStoredKeeps(host: KeepHost | undefined) {
 }
 
 function statusLine(keep: StoredKeep): string {
+  if (keep.direct !== undefined) return 'Paired for Keep sharing';
   return keep.status === 'paired' ? 'Connected' : 'Waiting for the Keep';
 }
 
@@ -188,8 +206,39 @@ export function AddKeep({ host, known, onDone, onCancel }: {
   const persona = host.activePersona;
   const canSign = !!persona && host.canSign(persona.pubkey);
 
+  // A link naming a new address for a Keep paired before: the owner chooses whether it moved (see `KeepMoveError`).
+  const [moving, setMoving] = useState<{ from: string; to: string; serviceKey: string; code: string } | null>(null);
+  const bare = (origin: string) => origin.slice('https://'.length);
+
+  // With Keep sharing on, the pairing link a Keep's room node prints is taken too: this persona becomes the node's owner.
+  const pairWithNode = async (origin: string, code: string, move?: NonNullable<typeof moving>) => {
+    if (!persona || !canSign) { setError(NOT_AVAILABLE); return; }
+    setBusy(true);
+    setError('');
+    try {
+      if (!move && !await host.confirmClaim(bare(origin), persona.name)) { setError('Not confirmed. Nothing was sent.'); return; }
+      setMoving(null);
+      onDone((await pairDirectKeep(host.deps, origin, persona.pubkey, code, { move })).keep);
+    } catch (e) {
+      if (e instanceof KeepMoveError && e.kind === 'ask') { setMoving({ from: e.from, to: e.to, serviceKey: e.serviceKey, code }); return; }
+      setError(e instanceof KeepMoveError
+        ? `This link gives your Keep a new address, ${bare(e.to)}, but it still answers at ${bare(e.from)}, so it hasn’t moved. Nothing was sent.`
+        : e instanceof KeepDirectError ? directErrorText(e.code)
+        : e instanceof PairedNotSavedError
+          ? `The Keep now counts ${persona.name} as its owner, but this phone couldn’t save it. Run pair on the Keep again and paste the new link to finish.`
+        : e instanceof PersonaNotAvailableError ? NOT_AVAILABLE
+        : e instanceof KeepsUnreadableError ? KEEPS_UNREADABLE_TEXT : 'Something went wrong. Nothing was changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const next = () => {
     const parsed = parseKeepPairLink(text);
+    const node = !parsed && host.hosting ? parseNodePairLink(text, Math.floor(Date.now() / 1000)) : null;
+    if (node && !host.hosting?.inApp) { setError(`${KEEP_SHARING_APP_ONLY} Nothing was sent.`); return; }
+    if (node === 'expired') { setError(directErrorText('pairing-expired')); return; }
+    if (node) { void pairWithNode(node.origin, node.code); return; }
     if (!parsed) { setError('That is not a Keep link. Copy it again from the Keep’s own screen.'); return; }
     setError('');
     setScope(known?.find(k => k.keep === parsed.keep)?.scope ?? 'all');
@@ -217,6 +266,30 @@ export function AddKeep({ host, known, onDone, onCancel }: {
       setBusy(false);
     }
   };
+
+  if (moving) {
+    return (
+      <div className="fade-in" role="main">
+        <div className="card" style={{ padding: 16 }} data-testid="keep-move">
+          <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', overflowWrap: 'anywhere' }}>Has your Keep moved?</h3>
+          <p style={{ fontSize: '0.9rem', margin: '0 0 8px', overflowWrap: 'anywhere' }}>
+            Your Keep is at <strong>{bare(moving.from)}</strong>. This link says it is now at <strong>{bare(moving.to)}</strong>.
+          </p>
+          <p style={{ ...muted, margin: '0 0 12px' }}>
+            {bare(moving.from)} isn’t answering as your Keep right now. Only move it if you moved the Keep yourself.
+            Before sending the pairing code, My Signet will check that the new address holds your Keep’s key.
+          </p>
+          {error && <p role="alert" style={{ fontSize: '0.9rem', color: 'var(--danger, #b00020)' }}>{error}</p>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }}
+              onClick={() => { setMoving(null); setError(`Nothing was changed. Your Keep stays at ${bare(moving.from)}.`); }}>Keep {bare(moving.from)}</button>
+            <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
+              onClick={() => { void pairWithNode(moving.to, moving.code, moving); }}>{busy ? 'Sending…' : `Move it to ${bare(moving.to)}`}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (link) {
     return (
@@ -266,6 +339,13 @@ export function AddKeep({ host, known, onDone, onCancel }: {
         <p style={{ fontSize: '0.9rem', margin: '0 0 8px', color: 'var(--text-secondary)' }}>
           Open the Keep’s own screen on the device it runs on, copy its link and paste it here.
         </p>
+        {host.hosting && (
+          <p style={{ ...muted, margin: '0 0 8px' }} data-testid="add-keep-sharing">
+            {host.hosting.inApp
+              ? 'To let other people host rooms on it, run pair on the Keep itself and paste the link it shows. It works once, for six minutes, and makes this persona the Keep’s owner for good.'
+              : KEEP_SHARING_APP_ONLY}
+          </p>
+        )}
         <textarea
           className="input"
           aria-label="Keep link"
@@ -280,7 +360,7 @@ export function AddKeep({ host, known, onDone, onCancel }: {
         />
         {error && <p role="alert" style={{ fontSize: '0.9rem', color: 'var(--danger, #b00020)', margin: '0 0 8px' }}>{error}</p>}
         <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn btn-primary" disabled={!text.trim()} onClick={next} style={{ width: 'auto' }}>Continue</button>
+          <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={next} style={{ width: 'auto' }}>{busy ? 'Checking…' : 'Continue'}</button>
           <button className="btn btn-secondary" onClick={onCancel} style={{ width: 'auto' }}>Cancel</button>
         </div>
       </div>
@@ -441,6 +521,13 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
   const actorIsOwner = !!actor && isActiveOwner(keep, actor.pubkey);
   const canAct = actorIsOwner && host.canSign(actor.pubkey);
   const canSign = host.canSign(keep.claimedBy);
+  // Forgetting a Keep someone can still host on asks first: it doesn't stop them. A stop the Keep hasn't confirmed
+  // counts, as the Remove from list button does: forgetting would mean it is never sent.
+  const stillHosting = (keep.hosts ?? []).filter(h => !isOverHost(h, now));
+  const stopsUnconfirmed = stillHosting.some(h => h.revoked);
+  const [askingForget, setAskingForget] = useState(false);
+  // The room node can only be reached from the app (see `hosting.inApp`).
+  const sharingHere = host.hosting?.inApp === true;
 
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000);
@@ -475,6 +562,21 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
     setKeeps(await changeOwners(host.deps, keep.keep, actor.pubkey, c));
     if (done) setMessage(done);
   });
+
+  const changeHost = async (c: HostChange, hostName: string): Promise<boolean> => {
+    let saved = false;
+    await run(async () => {
+      if (!actor || !host.hosting) return;
+      // Giving someone room on the Keep asks for the PIN. Stopping someone or closing a room is never held up by it.
+      if ((c.kind === 'add' || c.kind === 'change') && !await host.hosting.confirm(keep.name, hostName)) {
+        setMessage('Not confirmed. Nothing was sent.');
+        return;
+      }
+      setKeeps(await changeHosts(host.deps, keep.keep, actor.pubkey, c));
+      saved = true;
+    });
+    return saved;
+  };
 
   const shareOutcome = (outcome: string) => {
     if (outcome === 'copied') setMessage('Link copied.');
@@ -551,6 +653,51 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
             </button>
           </div>
         </div>
+      ) : keep.direct !== undefined && actorIsOwner && canAct ? (
+        <>
+          <div className="card" style={{ padding: 16, marginBottom: 16 }} data-testid="direct-keep">
+            <p data-testid="direct-paired" style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>
+              {actor!.name} is this Keep’s owner. The Keep recorded that when you paired, and its owner can’t be changed from here.
+            </p>
+            {sharingHere && (
+              <p data-testid="direct-sees" style={{ ...muted, margin: '0 0 8px' }}>
+                This screen shows who you let host and how many rooms and guests they have. It never shows who the guests are or what is said.
+                The Keep itself has to handle the keys and network addresses of the devices that connect to it.
+              </p>
+            )}
+            {sharingHere && keep.directError && <p role="alert" style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>{directErrorText(keep.directError)}</p>}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {sharingHere && <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
+                onClick={() => { void run(async () => { setKeeps(await changeHosts(host.deps, keep.keep, actor!.pubkey, { kind: 'refresh' })); }); }}>Check the Keep now</button>}
+              <button className="btn btn-ghost" disabled={busy} style={{ width: 'auto' }}
+                onClick={() => {
+                  if (stillHosting.length > 0 && !askingForget) { setAskingForget(true); return; }
+                  void run(async () => { setKeeps(await forgetKeep(host.deps, keep.keep)); onGone(); });
+                }}>{askingForget ? 'Forget it anyway' : 'Forget this Keep'}</button>
+              {askingForget && <button className="btn btn-ghost" disabled={busy} style={{ width: 'auto' }} onClick={() => setAskingForget(false)}>Cancel</button>}
+            </div>
+            {askingForget ? (
+              <p role="alert" data-testid="forget-hosting" style={{ fontSize: '0.85rem', margin: '8px 0 0' }}>
+                {stillHosting.length === 1 ? '1 person can' : `${stillHosting.length} people can`} still host rooms here. Forgetting the Keep on this
+                phone doesn’t stop that. Stop them first, or pair again later to see them here.
+                {stopsUnconfirmed && ' The Keep hasn’t yet confirmed a stop you sent, and forgetting it now means the stop is never sent.'}
+              </p>
+            ) : <p style={{ ...muted, margin: '8px 0 0' }}>Forgetting it here changes nothing on the Keep. Stop each host first.</p>}
+          </div>
+          {host.hosting && !host.hosting.inApp && (
+            <section aria-labelledby="keep-hosts" data-testid="keep-sharing-app-only">
+              <h3 id="keep-hosts" className="section-title" style={{ margin: '0 0 8px' }}>Keep sharing</h3>
+              <div className="card" style={{ padding: 16 }}><p style={{ ...muted, margin: 0 }}>{KEEP_SHARING_APP_ONLY}</p></div>
+            </section>
+          )}
+          {host.hosting?.inApp && (
+            <KeepHosts
+              keep={keep} now={now} busy={busy} linkedChildren={host.hosting.children} onChange={changeHost}
+              nameOf={persona => passPlayerName(host.contacts, actor!.pubkey, persona)}
+              candidates={host.contacts ? hostCandidates(host.contacts, actor!.pubkey, host.hosting.children ?? []) : null}
+            />
+          )}
+        </>
       ) : !actorIsOwner ? (
         <div className="card" style={{ padding: 16 }} data-testid="not-linked">
           <p style={{ fontSize: '0.9rem', margin: 0, color: 'var(--text-secondary)' }}>

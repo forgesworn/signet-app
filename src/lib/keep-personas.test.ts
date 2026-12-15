@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getPublicKey } from 'nostr-tools/pure';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import type { EffectiveContact, SignetIdentity } from '../types';
+import { applyRemotePersonasPatch } from './apply-remote-personas';
 import { accountPersonas, holdsKeyFor, inviteCandidates, keepDepsFor, localBackendFor, personaNameMap, shouldPromptUnlockForMyKeep } from './keep-personas';
 
 const sk = (n: number) => '0'.repeat(63) + n.toString(16);
@@ -71,8 +72,25 @@ describe('accountPersonas (what an All-my-personas Keep links)', () => {
       { pubkey: pk(3), name: 'Work', canSign: false },
     ]);
     expect(keepDepsFor(id, 'k').eligiblePersonas!()).toEqual([pk(2)]);
+    // Still one's own, so it can't be given room to host on a Keep.
+    // The real-identity key too, though it isn't activated yet and so isn't listed as a persona.
+    expect(keepDepsFor(id, 'k').ownPersonas!()).toEqual([pk(2), pk(3), pk(1)]);
+    expect(keepDepsFor(identity({ naturalPersonActive: true }), 'k').ownPersonas!()).toEqual([pk(2), pk(1)]);
+    expect(keepDepsFor(null, 'k').ownPersonas!()).toEqual([]);
     expect(keepDepsFor(id, 'k').backendFor(pk(3))).toBeNull();
     expect(keepDepsFor(id, 'k').personaName!(pk(2))).toBe('Anon');
+  });
+});
+
+describe('a persona made on another device', () => {
+  it('can’t be given room to host once the personas sync has brought it here, without its key or hidden', () => {
+    const here = identity();
+    const made = { publicKey: pk(5), privateKey: '', displayName: 'Made elsewhere', derivationName: 'persona-2', hidden: true };
+    // Before the sync brings it, this phone has no way to know it.
+    expect(keepDepsFor(here, 'k').ownPersonas!()).not.toContain(pk(5));
+    const synced = applyRemotePersonasPatch(here, { extraPersonas: [made] as never, tombstones: [] });
+    expect(keepDepsFor(synced, 'k').ownPersonas!()).toContain(pk(5));
+    expect(keepDepsFor(synced, 'k').eligiblePersonas!()).not.toContain(pk(5));
   });
 });
 
