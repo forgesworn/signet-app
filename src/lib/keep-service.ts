@@ -48,6 +48,11 @@ export interface KeepDeps {
    * `all` Keep links these, new ones too. Absent: nothing is linked by itself.
    */
   eligiblePersonas?: () => string[];
+  /**
+   * Every persona of this account, whether or not this phone holds its key (one held by a remote signer counts). None
+   * of them may be given room to host. Absent: only `eligiblePersonas` are known.
+   */
+  ownPersonas?: () => string[];
   /** The name the person gave a persona, for the label of its games invite. */
   personaName?: (persona: string) => string;
   /** Every key of every child this account looks after; none may host rooms. Null or absent: not known, so nobody new may. */
@@ -670,7 +675,9 @@ export async function changeHosts(deps: KeepDeps, keepId: string, actor: string,
     const found = findKeep(list, keepId);
     if (!found || found.status !== 'paired' || found.direct === undefined) return refuse('This Keep is not paired with its room node.');
     if (!isActiveOwner(found, actor)) throw new NotAnOwnerError();
-    if (key !== undefined && (isLinked(found, key) || deps.eligiblePersonas?.().includes(key))) refuse('That is one of your own personas.');
+    if (key !== undefined && (isLinked(found, key) || deps.eligiblePersonas?.().includes(key) || deps.ownPersonas?.().includes(key))) {
+      refuse('That is one of your own personas.');
+    }
     let next: StoredKeep | null;
     switch (change.kind) {
       case 'add':

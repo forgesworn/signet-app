@@ -71,6 +71,8 @@ describe('accountPersonas (what an All-my-personas Keep links)', () => {
       { pubkey: pk(3), name: 'Work', canSign: false },
     ]);
     expect(keepDepsFor(id, 'k').eligiblePersonas!()).toEqual([pk(2)]);
+    // Still one's own, so it can't be given room to host on a Keep.
+    expect(keepDepsFor(id, 'k').ownPersonas!()).toEqual([pk(2), pk(3)]);
     expect(keepDepsFor(id, 'k').backendFor(pk(3))).toBeNull();
     expect(keepDepsFor(id, 'k').personaName!(pk(2))).toBe('Anon');
   });

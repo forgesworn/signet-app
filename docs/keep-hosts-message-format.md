@@ -160,3 +160,6 @@ device key is made for one room, so it does not link a guest across rooms.
 - **One owner key.** The persona that paired the room node, from whichever app, is the only one that can manage Keep
   sharing. My Signet stops a different persona before anything is sent.
 - **Pairing is by pasting the link.** Add a Keep has no scanner.
+- **Own personas.** A host can't be one of the account's own personas, including one whose key is held by a remote
+  signer. A persona this phone doesn't know about at all (one added on another device and not yet here) can't be told
+  apart from anyone else.

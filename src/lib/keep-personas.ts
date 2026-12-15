@@ -75,6 +75,7 @@ export function keepDepsFor(identity: SignetIdentity | null, encryptionKey: stri
     encryptionKey,
     backendFor: persona => localBackendFor(identity, persona),
     eligiblePersonas: () => accountPersonas(identity).filter(p => p.canSign).map(p => p.pubkey),
+    ownPersonas: () => accountPersonas(identity).map(p => p.pubkey),
     personaName: persona => personaNameMap(identity)[persona] || `Persona ${persona.slice(0, 8)}`,
     childKeys: () => (dependants ? childrenOf(dependants).flatMap(c => c.keys) : null),
   };

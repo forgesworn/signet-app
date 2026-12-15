@@ -272,6 +272,16 @@ describe('a Keep paired with its room node', () => {
     expect(still.directError).toBe('unreachable');
   });
 
+  it('refuses one of the account’s own personas as a host, also one whose key is held elsewhere', async () => {
+    await pair();
+    const REMOTE = 'ef'.repeat(32);
+    const add = (d: KeepDeps) => changeHosts(d, NODE, O, { kind: 'add', host: REMOTE, label: 'Me', limits: { rooms: 1, guests: 2 }, expiration: NOW() + 86400 });
+    await expect(add({ ...deps(), ownPersonas: () => [O, REMOTE] })).rejects.toThrow('one of your own personas');
+    expect(posts('/events')).toHaveLength(0);
+    // Without the list, a persona this phone can't sign for isn't known to be one's own.
+    await expect(add(deps())).resolves.toBeDefined();
+  });
+
   it('takes a refusal, and ignores an answer about something else', async () => {
     await pair();
     answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });
