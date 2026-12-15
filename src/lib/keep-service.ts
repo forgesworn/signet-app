@@ -286,22 +286,31 @@ async function settleDirect(
     sent++;
     await change(list => applyHostAnswer(list, answer, nowOf(deps)));
   };
+  // What this pass numbered afresh goes at once, not at the next opening: a message the node answered `stale` (sent
+  // again above the node's number), or a withdrawal the report shows is still in force. Withdrawals first. A few rounds
+  // at most: each can be renumbered only once.
+  const followUp = async () => {
+    for (let round = 0; round < 3 && !offline; round++) {
+      let due: StoredHost[] = [];
+      await attempt(async () => {
+        await change((list, k) => {
+          const d = { hosts: hostsDue(k, nowOf(deps), true).hosts.filter(h => h.sentAt === 0).sort((x, y) => Number(y.revoked) - Number(x.revoked)), closes: [] };
+          due = d.hosts;
+          return due.length ? withKeep(list, markHostsSent(k, d, nowOf(deps))) : list;
+        });
+      });
+      if (due.length === 0) return;
+      for (const h of due) await attempt(() => sendOne(hostGrantMessage(backend, { ...h, keep: keep.keep }, nowOf(deps))));
+    }
+  };
   for (const build of messages) await attempt(() => sendOne(build(backend, nowOf(deps))));
+  await followUp();
   if (report) {
-    // A withdrawal the report shows is still in force is sent again at once, not at the next opening.
-    let again: StoredHost[] = [];
     await attempt(async () => {
       const reports = await readDirectReports(http, backend, keep.direct, keep.keep, nowOf(deps));
-      await change(list => {
-        const next = reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list);
-        const k = findKeep(next, keep.keep);
-        if (!k) return next;
-        const due = { hosts: hostsDue(k, nowOf(deps)).hosts.filter(h => h.revoked && h.sentAt === 0 && h.disagreedAt !== undefined), closes: [] };
-        again = due.hosts;
-        return due.hosts.length ? withKeep(next, markHostsSent(k, due, nowOf(deps))) : next;
-      });
+      await change(list => reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list));
     });
-    for (const h of again) await attempt(() => sendOne(hostGrantMessage(backend, { ...h, keep: keep.keep }, nowOf(deps))));
+    await followUp();
   }
   await change((list, k) => {
     if (k.directError === error) return list;

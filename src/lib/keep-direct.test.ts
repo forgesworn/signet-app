@@ -318,6 +318,19 @@ describe('a Keep paired with its room node', () => {
     await expect(add(deps())).resolves.toBeDefined();
   });
 
+  it('sends a stop the node answered stale again at once, above the node’s number', async () => {
+    await pair();
+    const [k] = await add();
+    const grant = k.hosts![0].grant;
+    // Another phone changed the grant: the node is at 6, so the stop at 2 is stale.
+    answer = (p, e) => (p.endsWith('/report') || tagOf(e, 'rev') !== '2' ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 6, reason: 'stale' } });
+    const before = posts('/events').length;
+    const [after] = await changeHosts(deps(), NODE, O, { kind: 'revoke', grant });
+    expect(after.hosts![0]).toMatchObject({ revoked: true, rev: 7, confirmed: true });
+    const stops = posts('/events').slice(before).map(r => JSON.parse(r.body!));
+    expect(stops.map(e => [tagOf(e, 'rev'), tagOf(e, 'state')])).toEqual([['2', 'revoked'], ['7', 'revoked']]);
+  });
+
   it('takes a refusal, and ignores an answer about something else', async () => {
     await pair();
     answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });
@@ -329,10 +342,9 @@ describe('a Keep paired with its room node', () => {
     expect((await add())[0].hosts![0].refused).toBe('malformed');
     row = null;
     await pair();
-    // The node is ahead: go one above its number, once, in the same visit or the next.
+    // The node is ahead: go one above its number, once, in the same pass.
     answer = (p, e) => (p.endsWith('/report') || tagOf(e, 'rev') !== '1' ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 6, reason: 'stale' } });
-    expect((await add())[0].hosts![0]).toMatchObject({ rev: 7, confirmed: false, retried: true });
-    expect((await openKeep(deps(), NODE))[0].hosts![0]).toMatchObject({ rev: 7, confirmed: true });
+    expect((await add())[0].hosts![0]).toMatchObject({ rev: 7, confirmed: true, retried: true });
     row = null;
     await pair();
     answer = () => ({ status: 200, body: { v: 1, status: 'applied', grant: '99'.repeat(16), rev: 1 } });

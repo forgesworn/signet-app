@@ -90,7 +90,7 @@ What My Signet relies on:
 
 1. The highest `rev` for a `grant` wins. An exact repeat is answered `applied` again. A lower `rev`, or the same `rev`
    with different contents, is refused `stale` with the node's current `rev`; My Signet then numbers its message one
-   above that, once. It doesn't follow a node more than 1,000,000 ahead of it, and never numbers a message above
+   above that, once, and sends it again straight away. It doesn't follow a node more than 1,000,000 ahead of it, and never numbers a message above
    2^53 − 2 (the most a saved Keep can hold and a message can carry): a change that would need more is refused on the
    phone, saying why, and nothing is sent.
 2. `revoked` is final for that `grant`, and closes the host's rooms at once. Hosting again needs a new `grant`.
