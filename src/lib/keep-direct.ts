@@ -13,7 +13,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import {
-  HOST_REFUSALS, HOST_REPORT_STATES, type HostAnswer, type HostRefusal, type HostReport, type HostReportState, type HostRoomUse,
+  HOST_REFUSALS, HOST_REPORT_STATES, ROOM_ID, type HostAnswer, type HostRefusal, type HostReport, type HostReportState, type HostRoomUse,
 } from './keep-host-wire';
 import { KEEP_HOST_MAX_ROOMS, KEEP_MAX_HOSTS } from './keep-wire';
 import { isNativeApp } from './native';
@@ -189,7 +189,7 @@ export async function readDirectReports(http: DirectHttp, signer: Signer, origin
     const rooms: HostRoomUse[] = [];
     let ok = open.length <= KEEP_HOST_MAX_ROOMS;
     for (const o of open) {
-      if (!o || typeof o.id !== 'string' || o.id.length < 1 || o.id.length > 64 || rooms.some(x => x.id === o.id)
+      if (!o || typeof o.id !== 'string' || !ROOM_ID.test(o.id) || rooms.some(x => x.id === o.id)
         || !Number.isSafeInteger(o.guests) || (o.guests as number) < 0) { ok = false; break; }
       rooms.push({ id: o.id, guests: o.guests as number });
     }

@@ -91,7 +91,9 @@ export function hostGrantMessage(signer: Signer, spec: HostSpec, now: number): U
 }
 
 /** A room label the Keep made: 1 to 64 characters. */
-const validRoomId = (id: string) => id.length > 0 && id.length <= 64;
+/** The node makes each room's id as 32 hex. Nothing else is read from a report or sent. */
+export const ROOM_ID = /^[0-9a-f]{32}$/;
+const validRoomId = (id: string) => ROOM_ID.test(id);
 
 /** Close one room, named by the label the Keep gave it in a report. It stays closed; the host may open another. */
 export function closeRoomMessage(signer: Signer, keep: string, grant: string, room: string, now: number): UnsignedEvent {

@@ -15,7 +15,7 @@ vi.mock('./relay-service', () => ({ fetchEventsWithReach: (...a: unknown[]) => r
 const published = vi.fn();
 vi.mock('./relay-publish', async () => ({ ...await vi.importActual<object>('./relay-publish'), publishWrappedToRelays: (...a: unknown[]) => { published(...a); return []; } }));
 
-import { parseKeepAddress, parseNodePairLink, type DirectHttp, type DirectResponse } from './keep-direct';
+import { parseKeepAddress, parseNodePairLink, readDirectReports, type DirectHttp, type DirectResponse } from './keep-direct';
 import { changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
 import { LocalSigningBackend } from './signing-backend';
 
@@ -192,6 +192,14 @@ describe('a Keep paired with its room node', () => {
     };
     const [keep] = await add();
     expect(keep.hosts![0].report!.rooms).toEqual([{ id: ROOM, guests: 1 }]);
+    // A room id that isn't 32 hex, as the node makes them, is not read.
+    for (const id of ['room-1', 'AB'.repeat(16), ROOM + '77']) {
+      expect(await readDirectReports(http, new LocalSigningBackend(OWNER_HEX), ORIGIN, NODE, NOW()).then(r => r.length)).toBe(1);
+      const saved = open;
+      open = [{ id, guests: 1 }];
+      expect(await readDirectReports(http, new LocalSigningBackend(OWNER_HEX), ORIGIN, NODE, NOW())).toEqual([]);
+      open = saved;
+    }
     const [closed] = await changeHosts(deps(), NODE, O, { kind: 'close-room', grant, room: ROOM });
     expect(posts('/hosts/events').map(r => JSON.parse(r.body!).kind)).toEqual([27670, 27675]);
     // The node's next report no longer lists it.

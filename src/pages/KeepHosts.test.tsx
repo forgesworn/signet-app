@@ -39,6 +39,8 @@ const FRIEND = getPublicKey(hexToBytes('0'.repeat(63) + '3'));
 const CHILD = 'cc'.repeat(32);
 const CHILD_OTHER = 'cd'.repeat(32);
 const CODE = 'c'.repeat(43);
+/** Room ids, as the node makes them. */
+const RA = 'a1'.repeat(16), RB = 'b2'.repeat(16);
 
 /** A stand-in for the Keep's room node: it applies what its owner signs and reports the rooms it is told it has. */
 type Sent = { kind: number; pubkey: string; tags: string[][] };
@@ -281,7 +283,7 @@ describe('Keep sharing', () => {
 
   it('shows what the Keep reports as counts, naming nobody', async () => {
     row = [pairedKeep()];
-    rooms = [{ id: 'a', guests: 3 }, { id: 'b', guests: 1 }];
+    rooms = [{ id: RA, guests: 3 }, { id: RB, guests: 1 }];
     const now = Math.floor(Date.now() / 1000);
     await changeHosts(host().deps, K, O, { kind: 'add', host: FRIEND, label: 'Dave', limits, expiration: now + 5 * 86400 });
     await open();
@@ -295,7 +297,7 @@ describe('Keep sharing', () => {
   it('closes one room after asking, without the PIN, and takes it off the list when the Keep confirms', async () => {
     const h = host();
     row = [pairedKeep()];
-    rooms = [{ id: 'a', guests: 3 }, { id: 'b', guests: 1 }];
+    rooms = [{ id: RA, guests: 3 }, { id: RB, guests: 1 }];
     const now = Math.floor(Date.now() / 1000);
     await changeHosts(h.deps, K, O, { kind: 'add', host: FRIEND, label: 'Dave', limits, expiration: now + 30 * 86400 });
     const grant = (row as Array<{ hosts: Array<{ grant: string }> }>)[0].hosts[0].grant;
@@ -303,7 +305,7 @@ describe('Keep sharing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close this room: Room 1' }));
     expect(ofKind(27675)).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Close Room 1' }));
-    await waitFor(() => expect(ofKind(27675).map(r => r.tags)).toEqual([[['keep', K], ['grant', grant], ['room', 'a']]]));
+    await waitFor(() => expect(ofKind(27675).map(r => r.tags)).toEqual([[['keep', K], ['grant', grant], ['room', RA]]]));
     expect(h.hosting!.confirm).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getAllByTestId('host-room')).toHaveLength(1));
     expect(screen.getByTestId('host-room')).toHaveTextContent('Room 2: 1 guest');
@@ -338,7 +340,7 @@ describe('Keep sharing', () => {
     Element.prototype.scrollIntoView = function (this: Element) { shown.push(this.textContent ?? ''); };
     try {
       row = [pairedKeep()];
-      rooms = [{ id: 'a', guests: 3 }];
+      rooms = [{ id: RA, guests: 3 }];
       await changeHosts(host().deps, K, O, { kind: 'add', host: FRIEND, label: 'Dave', limits, expiration: Math.floor(Date.now() / 1000) + 30 * 86400 });
       await open();
       expect(shown).toEqual([]);
@@ -377,7 +379,7 @@ describe('Keep sharing', () => {
     // Granted from another phone, or before this one was reinstalled: the Keep has it, this phone has nothing.
     const grant = '5a'.repeat(16);
     sent = [{ kind: 27670, pubkey: O, tags: [['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '3'], ['state', 'active']] }];
-    rooms = [{ id: 'a', guests: 2 }];
+    rooms = [{ id: RA, guests: 2 }];
     await open();
     const hostRow = await screen.findByTestId('host-row');
     expect(hostRow).toHaveTextContent('Dave');

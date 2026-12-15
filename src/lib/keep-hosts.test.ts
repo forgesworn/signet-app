@@ -182,7 +182,10 @@ describe('host grants on a Keep', () => {
     const closed = () => closeRoom(applyHostReport([withHost()], report, NOW)[0], G, 'a', NOW)!;
 
     it('names the room by its id and has no revision', () => {
-      expect(closeRoomMessage(signer, K, G, 'a', NOW)).toMatchObject({ kind: 27675, content: '', tags: [['keep', K], ['grant', G], ['room', 'a']] });
+      const id = 'a1'.repeat(16);
+      expect(closeRoomMessage(signer, K, G, id, NOW)).toMatchObject({ kind: 27675, content: '', tags: [['keep', K], ['grant', G], ['room', id]] });
+      // The node makes room ids as 32 hex; nothing else is sent.
+      for (const bad of ['a', 'A1'.repeat(16), 'a1'.repeat(17), '']) expect(() => closeRoomMessage(signer, K, G, bad, NOW)).toThrow();
       expect(() => closeRoomMessage(signer, K, G, '', NOW)).toThrow();
       expect(() => closeRoomMessage(signer, K, G, 'x'.repeat(65), NOW)).toThrow();
     });

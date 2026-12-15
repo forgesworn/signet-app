@@ -113,7 +113,8 @@ Closing a room or withdrawing a grant ends access. It does not delete messages a
     {"v":1,"keep":<service key>,"grants":[{"grant":…,"host":…,"rev":…,"state":…,"open":[{"id":…,"guests":…}]}]}
 
 `state` is `active`, `grace` (run out, rooms still open), `ended` or `revoked`. Each open room has an opaque `id` made
-by the node, which is not the room's name, and a count of guests. Nobody is named, and one person with two devices
+by the node as 32 lowercase hex, which is not the room's name, and a count of guests. An entry with any other room id
+is not read, and no other id is sent in a 27675. Nobody is named, and one person with two devices
 counts twice. My Signet reads the report after each change and whenever the Keep's page opens, and shows rooms as
 "Room 1", "Room 2" in the order it first saw them.
 
