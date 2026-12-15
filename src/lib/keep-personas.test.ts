@@ -72,7 +72,10 @@ describe('accountPersonas (what an All-my-personas Keep links)', () => {
     ]);
     expect(keepDepsFor(id, 'k').eligiblePersonas!()).toEqual([pk(2)]);
     // Still one's own, so it can't be given room to host on a Keep.
-    expect(keepDepsFor(id, 'k').ownPersonas!()).toEqual([pk(2), pk(3)]);
+    // The real-identity key too, though it isn't activated yet and so isn't listed as a persona.
+    expect(keepDepsFor(id, 'k').ownPersonas!()).toEqual([pk(2), pk(3), pk(1)]);
+    expect(keepDepsFor(identity({ naturalPersonActive: true }), 'k').ownPersonas!()).toEqual([pk(2), pk(1)]);
+    expect(keepDepsFor(null, 'k').ownPersonas!()).toEqual([]);
     expect(keepDepsFor(id, 'k').backendFor(pk(3))).toBeNull();
     expect(keepDepsFor(id, 'k').personaName!(pk(2))).toBe('Anon');
   });

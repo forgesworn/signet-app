@@ -75,7 +75,12 @@ export function keepDepsFor(identity: SignetIdentity | null, encryptionKey: stri
     encryptionKey,
     backendFor: persona => localBackendFor(identity, persona),
     eligiblePersonas: () => accountPersonas(identity).filter(p => p.canSign).map(p => p.pubkey),
-    ownPersonas: () => accountPersonas(identity).map(p => p.pubkey),
+    // The real-identity key counts whether or not it has been activated: the lists above leave it out until then.
+    ownPersonas: () => {
+      const real = identity?.naturalPerson?.publicKey?.toLowerCase() ?? '';
+      const listed = accountPersonas(identity).map(p => p.pubkey);
+      return HEX64.test(real) && !listed.includes(real) ? [...listed, real] : listed;
+    },
     personaName: persona => personaNameMap(identity)[persona] || `Persona ${persona.slice(0, 8)}`,
     childKeys: () => (dependants ? childrenOf(dependants).flatMap(c => c.keys) : null),
   };
