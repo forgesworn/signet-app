@@ -27,7 +27,8 @@ Pasted under Add a Keep, My Signet:
 
 The node records the signer as its owner and never changes it. A different key gets 409 `node-already-paired`; a spent
 or old code gets 403 `pairing-expired`. The same persona may pair again with a fresh code, for example on a new phone.
-The code is never stored. The Keep is then saved under the node's `serviceKey`, with its address.
+The code is never stored. The Keep is then saved under the node's `serviceKey`, with its address. Pairing again takes
+the address in the new link, so a node that has moved is followed; its hosts are kept.
 
 A claim can reach the node while its answer is lost on the way back. The phone then shows that it couldn't reach the
 Keep, and the same link gets `pairing-expired` on the next try. So on `pairing-expired` My Signet asks the node's report

@@ -192,9 +192,12 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
   await updateStoredKeeps(deps.encryptionKey, list => {
     const found = findKeep(list, serviceKey);
     if (found) {
+      // The node may have moved to a new address: the link it printed is where it is now. A name that was only the
+      // old address follows it.
       const { directError: _gone, ...kept } = found;
-      out = kept;
-      return found.directError === undefined ? list : withKeep(list, kept);
+      const moved = found.direct !== origin;
+      out = { ...kept, direct: origin, ...(moved && found.direct !== undefined && found.name === found.direct.slice('https://'.length) ? { name: origin.slice('https://'.length) } : {}) };
+      return found.directError === undefined && !moved ? list : withKeep(list, out);
     }
     const { code: _code, ...rest } = newPendingKeep({ keep: serviceKey, name: origin.slice('https://'.length), relays: [], claimedBy: persona, code: '0'.repeat(32), now: nowOf(deps) });
     out = { ...rest, status: 'paired', links: { [persona]: { sections: [], addedRev: 0, active: true } }, direct: origin };

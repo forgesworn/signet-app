@@ -115,6 +115,21 @@ describe('a Keep paired with its room node', () => {
     expect(keep.directError).toBeUndefined();
   });
 
+  it('takes the new address when the node has moved and is paired again, keeping its hosts', async () => {
+    await pair();
+    await add();
+    const MOVED = 'https://2.keep.example.org';
+    const moved: DirectHttp = async req => (req.method === 'GET' ? { status: 200, body: { origin: MOVED, serviceKey: NODE, hosts: true } } : http(req));
+    const keep = await pairDirectKeep({ ...deps(), http: moved }, MOVED, O, CODE);
+    expect(keep).toMatchObject({ keep: NODE, direct: MOVED, name: '2.keep.example.org' });
+    expect(keep.hosts).toHaveLength(1);
+    expect((row as Array<{ direct: string }>)[0].direct).toBe(MOVED);
+    expect(posts('/claim').at(-1)!.url).toBe(MOVED + '/node/v1/claim');
+    // A name the owner gave it stays.
+    (row as Array<{ name: string }>)[0].name = 'Kitchen Keep';
+    expect(await pairDirectKeep(deps(), ORIGIN, O, CODE)).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
+  });
+
   it('refuses a node that answers for another address or cannot share rooms, before anything is claimed', async () => {
     const other: DirectHttp = async () => ({ status: 200, body: { origin: 'https://evil.example.org', serviceKey: NODE, hosts: true } });
     await expect(pairDirectKeep({ ...deps(), http: other }, ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'bad-answer' });
