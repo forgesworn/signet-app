@@ -35,8 +35,9 @@ import {
   type StoredHost,
 } from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
-import { KeepDirectError, answersAs, claimDirect, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
+import { KeepDirectError, answersAs, claimDirect, directErrorText, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
+import { isNativeApp } from './native';
 import { KEEP_GUEST_PASS_S, KEEP_HOST_MAX_LIFETIME_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
 
 export interface KeepDeps {
@@ -57,7 +58,7 @@ export interface KeepDeps {
   personaName?: (persona: string) => string;
   /** Every key of every child this account looks after; none may host rooms. Null or absent: not known, so nobody new may. */
   childKeys?: () => string[] | null;
-  /** How a Keep's room node is reached. Defaults to HTTPS. */
+  /** How a Keep's room node is reached. Defaults to native HTTPS inside the app, and to nothing on the web. */
   http?: DirectHttp;
   /** Defaults to publishing to each relay and reporting which accepted. */
   publish?: (wrap: NostrEvent, relays: readonly string[]) => Promise<boolean[]>;
@@ -113,6 +114,15 @@ export class OwnerChangeRefusedError extends Error {
 export const KEEP_REPLY_LIMIT = 200;
 
 const nowOf = (deps: KeepDeps) => (deps.now ?? (() => Math.floor(Date.now() / 1000)))();
+
+/**
+ * How a Keep's room node is reached, or null when it can't be: Keep sharing is for the app only, because a node answers
+ * a browser only from the origins it lists, which by default is none. So nothing is sent to a node from the web, even
+ * for a Keep paired there by an older build.
+ */
+function directTransport(deps: KeepDeps): DirectHttp | null {
+  return deps.http ?? (isNativeApp() ? directHttp : null);
+}
 
 // ---- storage ---------------------------------------------------------------
 
@@ -197,7 +207,8 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
   const backend = deps.backendFor(persona);
   if (!backend) throw new PersonaNotAvailableError();
   assertCurrent(deps);
-  const http = deps.http ?? directHttp;
+  const http = directTransport(deps);
+  if (!http) throw new KeepDirectError('app-only');
   const { serviceKey } = await readKeepInfo(http, origin);
   assertCurrent(deps);
   const known = findKeep(await loadStoredKeeps(deps.encryptionKey), serviceKey);
@@ -257,7 +268,8 @@ async function settleDirect(
 ): Promise<number> {
   const backend = deps.backendFor(signer);
   if (!backend) throw new PersonaNotAvailableError();
-  const http = deps.http ?? directHttp;
+  const http = directTransport(deps);
+  if (!http) return 0;
   const change = (work: (list: StoredKeep[], k: StoredKeep) => StoredKeep[]) => updateStoredKeeps(deps.encryptionKey, list => {
     const k = findKeep(list, keep.keep);
     return k ? work(list, k) : list;
@@ -544,8 +556,8 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
       updated = markOwnersSent(updated, stamped, at);
       const signer = pickSigner(k, canSign);
       if (k.direct !== undefined) {
-        // Only the Keep sharing messages go to a room node, and each is answered in its reply.
-        if (!signer) continue;
+        // Only the Keep sharing messages go to a room node, and each is answered in its reply. Not from the web.
+        if (!signer || !directTransport(deps)) continue;
         // Opening the Keep's page tries again at once whatever got no answer.
         const due = hostsDue(k, at, k.keep === opts.openKeep);
         // Withdrawals first: they are the ones that cannot wait.
@@ -701,6 +713,7 @@ export async function changeHosts(deps: KeepDeps, keepId: string, actor: string,
   await updateStoredKeeps(deps.encryptionKey, list => {
     const found = findKeep(list, keepId);
     if (!found || found.status !== 'paired' || found.direct === undefined) return refuse('This Keep is not paired with its room node.');
+    if (!directTransport(deps)) return refuse(`${directErrorText('app-only')} Nothing was changed.`);
     if (!isActiveOwner(found, actor)) throw new NotAnOwnerError();
     if (key !== undefined && (isLinked(found, key) || deps.eligiblePersonas?.().includes(key) || deps.ownPersonas?.().includes(key))) {
       refuse('That is one of your own personas.');

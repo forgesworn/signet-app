@@ -76,7 +76,7 @@ export interface KeepHost {
   };
 }
 
-export const KEEP_SHARING_APP_ONLY = 'Letting someone host rooms on your Keep needs the My Signet app. It can’t be done from the web.';
+export const KEEP_SHARING_APP_ONLY = directErrorText('app-only');
 
 export const NOT_AVAILABLE = 'Not available for this persona yet.';
 

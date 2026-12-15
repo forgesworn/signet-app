@@ -224,6 +224,7 @@ const ERRORS: Record<string, string> = {
   'request-limit': 'The Keep is busy. Try again in a moment.',
   'node-busy': 'The Keep is busy. Try again in a moment.',
   'bad-answer': 'The Keep gave an answer this app couldn’t read.',
+  'app-only': 'Letting someone host rooms on your Keep needs the My Signet app. It can’t be done from the web.',
 };
 
 export function directErrorText(code: string): string {

@@ -353,6 +353,24 @@ describe('a Keep paired with its room node', () => {
     expect(after.hosts!.map(h => [h.grant, h.confirmed])).toEqual([[old, true], [fresh.grant, true]]);
   });
 
+  it('sends nothing to a room node from the web, even for a Keep paired there before', async () => {
+    await pair();
+    await add();
+    // A withdrawal saved here and not yet sent, as an older web build could leave it.
+    const [k] = await loadStoredKeeps('key');
+    row = [{ ...k, hosts: [{ ...k.hosts![0], confirmed: false, sentAt: 0 }] }];
+    const before = JSON.stringify(row);
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    const web = (): KeepDeps => { const { http: _http, ...d } = deps(); return d; };
+    await expect(pairDirectKeep(web(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'app-only' });
+    await openKeep(web(), NODE);
+    await expect(changeHosts(web(), NODE, O, { kind: 'refresh' })).rejects.toThrow('needs the My Signet app');
+    await expect(changeHosts(web(), NODE, O, { kind: 'revoke', grant: k.hosts![0].grant })).rejects.toThrow('Nothing was changed.');
+    expect(fetched).not.toHaveBeenCalled();
+    expect(JSON.stringify(row)).toBe(before);
+    fetched.mockRestore();
+  });
+
   it('takes a refusal, and ignores an answer about something else', async () => {
     await pair();
     answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });
