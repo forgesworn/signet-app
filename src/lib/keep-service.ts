@@ -35,7 +35,7 @@ import {
   type StoredHost,
 } from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
-import { KeepDirectError, answersAs, claimDirect, directErrorText, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
+import { KeepDirectError, answersAs, claimDirect, directErrorText, directHttp, readDirectReports, readKeepInfo, requireMoveProof, sendDirect, type DirectHttp } from './keep-direct';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
 import { isNativeApp } from './native';
 import { KEEP_GUEST_PASS_S, KEEP_HOST_MAX_LIFETIME_S, KEEP_PERSONAL_INVITE_S, KEEP_SECTION_GAMES } from './keep-wire';
@@ -86,14 +86,11 @@ export class PairedNotSavedError extends Error {
 }
 
 /**
- * A pairing link names a new address for a Keep this persona already paired with. A node's info isn't signed and its
- * key is public (every grant carries it), so any server can answer with it: one that did would get every later change
- * while the real Keep heard nothing. Nothing has been sent. `old-answers`: the Keep still answers at the old address with
- * the same key, so it hasn't moved and nothing changes. `ask`: it doesn't answer there; the owner decides, and only
- * pairing again with `move` set to the new address moves it.
+ * A link names a new address for a saved Keep. Keep the existing address while it answers.
+ * Otherwise ask the owner and require proof from the saved service key before claiming.
  */
 export class KeepMoveError extends Error {
-  constructor(readonly kind: 'old-answers' | 'ask', readonly from: string, readonly to: string) { super('The link names a new address for this Keep'); }
+  constructor(readonly kind: 'old-answers' | 'ask', readonly from: string, readonly to: string, readonly serviceKey: string) { super('The link names a new address for this Keep'); }
 }
 
 export class PersonaNotAvailableError extends Error {
@@ -203,7 +200,7 @@ async function send(
  * then is the record saved. Pairing again with the same persona is allowed (a new phone, or after Forget).
  * Throws `KeepDirectError` when the node can't be read or refuses the claim.
  */
-export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: string, code: string, opts: { move?: string } = {}): Promise<StoredKeep> {
+export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: string, code: string, opts: { move?: Pick<KeepMoveError, 'from' | 'to' | 'serviceKey'> } = {}): Promise<StoredKeep> {
   const backend = deps.backendFor(persona);
   if (!backend) throw new PersonaNotAvailableError();
   assertCurrent(deps);
@@ -214,12 +211,20 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
   const known = findKeep(await loadStoredKeeps(deps.encryptionKey), serviceKey);
   // The node keeps one owner for good, so a second persona must never claim it by accident.
   if (known && (known.direct === undefined || known.claimedBy !== persona)) throw new KeepDirectError('other-persona');
+  const { move } = opts;
+  if (move && (move.serviceKey !== serviceKey || move.from !== known?.direct || move.to !== origin || move.from === origin)) {
+    throw new KeepDirectError('move-changed');
+  }
   // A new address is taken only when the owner chose it, and never while the Keep still answers at the old one.
   if (known?.direct !== undefined && known.direct !== origin) {
     const stillThere = await answersAs(http, known.direct, serviceKey);
     assertCurrent(deps);
-    if (stillThere || opts.move !== origin) throw new KeepMoveError(stillThere ? 'old-answers' : 'ask', known.direct, origin);
+    if (stillThere || !move) throw new KeepMoveError(stillThere ? 'old-answers' : 'ask', known.direct, origin, serviceKey);
+    await requireMoveProof(http, origin, serviceKey);
+    const current = findKeep(await loadStoredKeeps(deps.encryptionKey), serviceKey);
+    if (current?.direct !== move.from || current.claimedBy !== persona) throw new KeepDirectError('move-changed');
   }
+  assertCurrent(deps);
   try {
     await claimDirect(http, backend, origin, code, nowOf(deps));
   } catch (e) {
@@ -232,21 +237,23 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
   // From here the node counts this persona as its owner, whatever happens on this phone.
   try {
     assertCurrent(deps);
-    return await saveDirectKeep(deps, serviceKey, origin, persona, opts.move === origin);
+    return await saveDirectKeep(deps, serviceKey, origin, persona, move?.from);
   } catch (e) {
     throw new PairedNotSavedError(e);
   }
 }
 
-async function saveDirectKeep(deps: KeepDeps, serviceKey: string, origin: string, persona: string, move: boolean): Promise<StoredKeep> {
+async function saveDirectKeep(deps: KeepDeps, serviceKey: string, origin: string, persona: string, from?: string): Promise<StoredKeep> {
   let out: StoredKeep | undefined;
   await updateStoredKeeps(deps.encryptionKey, list => {
     const found = findKeep(list, serviceKey);
+    if (from !== undefined && found?.direct !== from) throw new KeepDirectError('move-changed');
     if (found) {
+      if (found.claimedBy !== persona || !found.direct) throw new KeepDirectError('other-persona');
       // The owner chose to follow the Keep to a new address (see `KeepMoveError`). A name that was only the old address
       // follows it. Without that choice the address stays.
       const { directError: _gone, ...kept } = found;
-      if (found.direct !== origin && !move) origin = found.direct!;
+      if (found.direct !== origin && from === undefined) origin = found.direct;
       const moved = found.direct !== origin;
       out = { ...kept, direct: origin, ...(moved && found.direct !== undefined && found.name === found.direct.slice('https://'.length) ? { name: origin.slice('https://'.length) } : {}) };
       return found.directError === undefined && !moved ? list : withKeep(list, out);
@@ -272,7 +279,7 @@ async function settleDirect(
   if (!http) return 0;
   const change = (work: (list: StoredKeep[], k: StoredKeep) => StoredKeep[]) => updateStoredKeeps(deps.encryptionKey, list => {
     const k = findKeep(list, keep.keep);
-    return k ? work(list, k) : list;
+    return k && k.direct === keep.direct && k.claimedBy === keep.claimedBy ? work(list, k) : list;
   });
   let sent = 0;
   let error: string | undefined;

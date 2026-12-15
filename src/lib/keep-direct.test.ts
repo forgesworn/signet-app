@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getPublicKey, verifyEvent } from 'nostr-tools/pure';
+import { schnorr } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
@@ -21,7 +22,12 @@ import { LocalSigningBackend } from './signing-backend';
 
 const OWNER_HEX = '0'.repeat(63) + '2';
 const O = getPublicKey(hexToBytes(OWNER_HEX));
-const NODE = 'ab'.repeat(32);
+const NODE_SK = hexToBytes('0'.repeat(63) + '4');
+const NODE = getPublicKey(NODE_SK);
+const signedMove = (origin: string, nonce: string, key = NODE_SK) => {
+  const digest = sha256(new TextEncoder().encode(JSON.stringify(['kithmoot-node-move-v1', origin, nonce])));
+  return { status: 200, body: { v: 1, sig: bytesToHex(schnorr.sign(digest, key)) } };
+};
 const HOST = 'cd'.repeat(32);
 const ORIGIN = 'https://1.keep.example.org';
 const ROOM = '77'.repeat(16);
@@ -36,6 +42,12 @@ const http: DirectHttp = async req => {
   requests.push(req);
   const path = req.url.slice(ORIGIN.length);
   if (req.method === 'GET') return { status: 200, body: { origin: ORIGIN, serviceKey: NODE, hosts: true } };
+  if (path === '/node/v1/move-proof') {
+    expect(req.headers.Authorization).toBeUndefined();
+    const challenge = JSON.parse(req.body!);
+    expect(challenge).toEqual({ nonce: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    return signedMove(new URL(req.url).origin, challenge.nonce);
+  }
   const proof = JSON.parse(atob(req.headers.Authorization.replace(/^Nostr /, '')));
   const tag = (n: string) => proof.tags.find((t: string[]) => t[0] === n)?.[1];
   expect(Object.keys(proof).sort()).toEqual(['content', 'created_at', 'id', 'kind', 'pubkey', 'sig', 'tags']);
@@ -116,6 +128,7 @@ describe('a Keep paired with its room node', () => {
   });
 
   const MOVED = 'https://2.keep.example.org';
+  const move = { from: ORIGIN, to: MOVED, serviceKey: NODE };
   /** The node's key answering at a new address; the old one answers as `old` says. */
   const movedTo = (old: 'same' | 'other' | 'none'): DirectHttp => async req => {
     if (req.method === 'GET' && req.url.startsWith(MOVED)) return { status: 200, body: { origin: MOVED, serviceKey: NODE, hosts: true } };
@@ -137,7 +150,7 @@ describe('a Keep paired with its room node', () => {
     expect(JSON.stringify(row)).toBe(before);
     expect(posts('/claim')).toHaveLength(claimsBefore);
     // Even when asked to move.
-    await expect(pairDirectKeep({ ...deps(), http: movedTo('same') }, MOVED, O, CODE, { move: MOVED })).rejects.toMatchObject({ kind: 'old-answers' });
+    await expect(pairDirectKeep({ ...deps(), http: movedTo('same') }, MOVED, O, CODE, { move })).rejects.toMatchObject({ kind: 'old-answers' });
     expect(JSON.stringify(row)).toBe(before);
     expect(posts('/claim')).toHaveLength(claimsBefore);
   });
@@ -154,8 +167,8 @@ describe('a Keep paired with its room node', () => {
       expect(posts('/claim')).toHaveLength(claimsBefore);
     }
     // A move chosen for some other address is not this one.
-    await expect(pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: 'https://3.keep.example.org' })).rejects.toMatchObject({ kind: 'ask' });
-    const keep = await pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: MOVED });
+    await expect(pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: { ...move, to: 'https://3.keep.example.org' } })).rejects.toMatchObject({ code: 'move-changed' });
+    const keep = await pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move });
     expect(keep).toMatchObject({ keep: NODE, direct: MOVED, name: '2.keep.example.org' });
     expect(keep.hosts).toHaveLength(1);
     expect((row as Array<{ direct: string }>)[0].direct).toBe(MOVED);
@@ -163,7 +176,41 @@ describe('a Keep paired with its room node', () => {
     // A name the owner gave it stays when it moves back.
     (row as Array<{ name: string }>)[0].name = 'Kitchen Keep';
     const back: DirectHttp = async req => (req.method === 'GET' && req.url.startsWith(MOVED) ? Promise.reject(new Error('offline')) : http(req));
-    expect(await pairDirectKeep({ ...deps(), http: back }, ORIGIN, O, CODE, { move: ORIGIN })).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
+    expect(await pairDirectKeep({ ...deps(), http: back }, ORIGIN, O, CODE, { move: { ...move, from: MOVED, to: ORIGIN } })).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
+  });
+
+  it('keeps the saved address and sends no claim without a fresh proof for this address and key', async () => {
+    await pair();
+    const before = JSON.stringify(row);
+    const seen = new Set<string>();
+    for (const mode of ['missing', 'malformed', 'wrong key', 'wrong origin', 'old nonce']) {
+      const server: DirectHttp = async req => {
+        if (!req.url.endsWith('/move-proof')) return movedTo('none')(req);
+        const { nonce } = JSON.parse(req.body!);
+        expect(seen.has(nonce)).toBe(false);
+        seen.add(nonce);
+        if (mode === 'missing') return { status: 404, body: {} };
+        if (mode === 'malformed') return { status: 200, body: { v: 1, sig: 'x' } };
+        if (mode === 'wrong key') return signedMove(MOVED, nonce, hexToBytes(OWNER_HEX));
+        if (mode === 'wrong origin') return signedMove(ORIGIN, nonce);
+        return signedMove(MOVED, [...seen][0]);
+      };
+      await expect(pairDirectKeep({ ...deps(), http: server }, MOVED, O, CODE, { move })).rejects.toMatchObject({ code: 'move-proof' });
+      expect(posts('/claim')).toHaveLength(1);
+      expect(JSON.stringify(row)).toBe(before);
+    }
+    expect(seen.size).toBe(5);
+  });
+
+  it('doesn’t treat a changed key or saved address as a confirmed move', async () => {
+    await pair();
+    const changed: DirectHttp = async req => req.method === 'GET'
+      ? { status: 200, body: { origin: MOVED, hosts: true, serviceKey: HOST } } : http(req);
+    await expect(pairDirectKeep({ ...deps(), http: changed }, MOVED, O, CODE, { move })).rejects.toMatchObject({ code: 'move-changed' });
+    const old = { ...move, from: 'https://3.keep.example.org' };
+    await expect(pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: old })).rejects.toMatchObject({ code: 'move-changed' });
+    expect(posts('/move-proof')).toHaveLength(0);
+    expect(posts('/claim')).toHaveLength(1);
   });
 
   it('says the node took the persona as owner when the claim went through but the Keep couldn’t be saved', async () => {

@@ -1,16 +1,17 @@
 /**
  * Talking to a Keep's room node over HTTPS: pairing with it through the link
  * the node itself prints, sending it the owner-signed Keep sharing messages
- * (see `keep-host-wire.ts`) and reading how the grants stand. Every request
+ * (see `keep-host-wire.ts`) and reading how the grants stand. Each owner request
  * carries a one-use proof signed by the owner's persona. Used only for a Keep
  * record that has `direct` set.
  *
- * Answers are not signed: they are trusted because they came over TLS from the
- * address in the pairing link.
+ * Ordinary answers come over TLS. Moving an existing Keep also requires
+ * a fresh signature from the saved service key for the new origin.
  */
 import { CapacitorHttp } from '@capacitor/core';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import {
   HOST_REFUSALS, HOST_REPORT_STATES, ROOM_ID, validLimits, type HostAnswer, type HostRefusal, type HostReport, type HostReportState, type HostRoomUse,
@@ -90,7 +91,7 @@ const parseBody = (data: unknown): unknown => {
 /** Inside the app the request goes through native HTTP, so the node needs no browser allowance for it. */
 export const directHttp: DirectHttp = async ({ url, method, headers, body }) => {
   if (isNativeApp()) {
-    const res = await CapacitorHttp.request({ url, method, headers, ...(body !== undefined ? { data: body } : {}), connectTimeout: TIMEOUT_MS, readTimeout: TIMEOUT_MS });
+    const res = await CapacitorHttp.request({ url, method, headers, disableRedirects: true, ...(body !== undefined ? { data: body } : {}), connectTimeout: TIMEOUT_MS, readTimeout: TIMEOUT_MS });
     return { status: res.status, body: parseBody(res.data) };
   }
   const res = await fetch(url, {
@@ -126,6 +127,21 @@ export async function answersAs(http: DirectHttp, origin: string, serviceKey: st
     const info = await call(http, { url: origin + DIRECT_INFO_PATH, method: 'GET', headers: { Accept: 'application/json' } });
     return info.origin === origin && info.serviceKey === serviceKey;
   } catch { return false; }
+}
+
+/** Before moving a saved Keep, ask the new address for proof, without sending a persona or code. */
+export async function requireMoveProof(http: DirectHttp, origin: string, serviceKey: string): Promise<void> {
+  const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  try {
+    const reply = await call(http, {
+      url: origin + '/node/v1/move-proof', method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ nonce }),
+    });
+    const message = JSON.stringify(['kithmoot-node-move-v1', origin, nonce]);
+    if (reply.v === 1 && typeof reply.sig === 'string' && /^[0-9a-f]{128}$/.test(reply.sig)
+      && schnorr.verify(hexToBytes(reply.sig), sha256(new TextEncoder().encode(message)), hexToBytes(serviceKey))) return;
+  } catch { /* A missing endpoint or unreadable proof leaves the old address in place. */ }
+  throw new KeepDirectError('move-proof');
 }
 
 type Signer = { activePublicKeyHex: string; signEvent: (e: UnsignedEvent) => Promise<NostrEvent> };
@@ -224,6 +240,8 @@ const ERRORS: Record<string, string> = {
   'authentication-required': 'The Keep didn’t accept the request. Check this phone’s clock is right.',
   'request-limit': 'The Keep is busy. Try again in a moment.',
   'node-busy': 'The Keep is busy. Try again in a moment.',
+  'move-proof': 'The new address couldn’t prove it belongs to your Keep. Check the address and make sure the Keep is up to date. The old address is unchanged.',
+  'move-changed': 'The Keep or its address changed while you were confirming the move. Check the link and start again.',
   'bad-answer': 'The Keep gave an answer this app couldn’t read.',
   'app-only': 'Letting someone host rooms on your Keep needs the My Signet app. It can’t be done from the web.',
 };

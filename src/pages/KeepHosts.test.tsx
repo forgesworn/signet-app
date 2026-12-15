@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { getPublicKey, verifyEvent } from 'nostr-tools/pure';
-import { hexToBytes } from '@noble/hashes/utils.js';
+import { schnorr } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import type { NostrEvent } from 'signet-protocol';
 import type { EffectiveContact } from '../types';
 
@@ -31,7 +33,8 @@ import type { DirectHttp } from '../lib/keep-direct';
 import { LocalSigningBackend } from '../lib/signing-backend';
 import { type KeepHost } from './KeepManage';
 
-const K = 'ab'.repeat(32);
+const NODE_SK = hexToBytes('0'.repeat(63) + '4');
+const K = getPublicKey(NODE_SK);
 const ORIGIN = 'https://1.keep.example.org';
 const OWNER_HEX = '0'.repeat(63) + '2';
 const O = getPublicKey(hexToBytes(OWNER_HEX));
@@ -143,6 +146,11 @@ describe('Pairing with a Keep’s room node', () => {
     let oldAnswers = false;
     const moved: DirectHttp = async req => {
       if (req.method === 'GET' && req.url.startsWith(MOVED)) return { status: 200, body: { origin: MOVED, serviceKey: K, hosts: true } };
+      if (req.url === MOVED + '/node/v1/move-proof') {
+        const { nonce } = JSON.parse(req.body!);
+        const message = JSON.stringify(['kithmoot-node-move-v1', MOVED, nonce]);
+        return { status: 200, body: { v: 1, sig: bytesToHex(schnorr.sign(sha256(new TextEncoder().encode(message)), NODE_SK)) } };
+      }
       if (req.method === 'GET' && !oldAnswers) throw new Error('offline');
       return http(req.url.startsWith(MOVED) ? { ...req, url: ORIGIN + req.url.slice(MOVED.length) } : req);
     };
@@ -152,7 +160,7 @@ describe('Pairing with a Keep’s room node', () => {
     await paste(h, movedLink);
     const question = await screen.findByTestId('keep-move');
     expect(question).toHaveTextContent('Your Keep is at 1.keep.example.org. This link says it is now at 2.keep.example.org.');
-    expect(question).toHaveTextContent('any server can say it is your Keep');
+    expect(question).toHaveTextContent('check that the new address holds your Keep’s key');
     expect(claims).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Keep 1.keep.example.org' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was changed. Your Keep stays at 1.keep.example.org.');
