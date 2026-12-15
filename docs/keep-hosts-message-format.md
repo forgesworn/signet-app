@@ -112,8 +112,13 @@ Closing a room or withdrawing a grant ends access. It does not delete messages a
 
 `state` is `active`, `grace` (run out, rooms still open), `ended` or `revoked`. Each open room has an opaque `id` made
 by the node, which is not the room's name, and a count of guests. Nobody is named, and one person with two devices
-counts twice. My Signet reads the report after each change and when the Keep's page opens, and shows rooms as "Room 1",
-"Room 2" in the order it first saw them.
+counts twice. My Signet reads the report after each change and whenever the Keep's page opens, and shows rooms as
+"Room 1", "Room 2" in the order it first saw them.
+
+A grant the report lists as `active` or `grace` that this phone doesn't hold (made on another phone, or before a
+reinstall or Forget this Keep) is taken in and shown, so that it can be seen and stopped. Its limits and end date are
+not in the report, so the screen says they aren't known here; setting new limits makes it an ordinary grant, and a
+withdrawal is numbered above the `rev` the report gave. Forget this Keep asks first while anyone can still host.
 
 A change the node didn't answer is tried again when the Keep's page opens, or when the owner chooses "Check the Keep
 now"; otherwise at most every 10 minutes.

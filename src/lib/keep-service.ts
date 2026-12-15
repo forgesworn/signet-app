@@ -474,7 +474,9 @@ export async function resendOutstanding(deps: KeepDeps, opts: { openKeep?: strin
           ...[...due.hosts].sort((x, y) => Number(y.revoked) - Number(x.revoked)).map(h => (s: DecryptingSigningBackend, now: number) => hostGrantMessage(s, { ...h, keep: k.keep }, now)),
           ...due.closes.map(c => (s: DecryptingSigningBackend, now: number) => closeRoomMessage(s, k.keep, c.grant, c.close.room, now)),
         ];
-        const report = (k.hosts?.length ?? 0) > 0 && (messages.length > 0 || k.keep === opts.openKeep);
+        // Opening the page always asks, even with nobody held here: a grant made from another phone, or before a
+        // reinstall or Forget, is still in force at the Keep and must be seen to be stopped.
+        const report = messages.length > 0 || k.keep === opts.openKeep;
         if (messages.length === 0 && !report) continue;
         const stampedKeep = markHostsSent(k, due, at);
         direct.push({ keep: { ...stampedKeep, direct: k.direct }, signer, messages, report });

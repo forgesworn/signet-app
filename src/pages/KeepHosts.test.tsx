@@ -351,6 +351,44 @@ describe('Keep sharing', () => {
     }
   });
 
+  it('shows a host the Keep has but this phone doesn’t, and stops them', async () => {
+    // Granted from another phone, or before this one was reinstalled: the Keep has it, this phone has nothing.
+    const grant = '5a'.repeat(16);
+    sent = [{ kind: 27670, pubkey: O, tags: [['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '3'], ['state', 'active']] }];
+    rooms = [{ id: 'a', guests: 2 }];
+    await open();
+    const hostRow = await screen.findByTestId('host-row');
+    expect(hostRow).toHaveTextContent('Dave');
+    expect(hostRow).toHaveTextContent('aren’t known here');
+    expect(hostRow).toHaveTextContent('Room 1: 2 guests');
+    expect(hostRow).not.toHaveTextContent('Up to');
+    expect(screen.queryByText('Nobody else hosts here.')).toBeNull();
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    await waitFor(() => expect(sent.at(-1)!.tags).toEqual([['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '4'], ['state', 'revoked']]));
+    await waitFor(() => expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting'));
+  });
+
+  it('asks before forgetting a Keep someone can still host on, and not otherwise', async () => {
+    await open();
+    await letDaveHost();
+    await within(await screen.findByTestId('host-row')).findByTestId('host-confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    expect(screen.getByTestId('forget-hosting')).toHaveTextContent('1 person can still host rooms here');
+    expect((row as unknown[]).length).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('forget-hosting')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Forget it anyway' }));
+    await waitFor(() => expect((row as unknown[]).length).toBe(0));
+    cleanup();
+    row = null;
+    sent = [];
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    await waitFor(() => expect((row as unknown[]).length).toBe(0));
+  });
+
   it('offers no way to block a key or set space for files yet', async () => {
     await open();
     expect(screen.queryByText(/Blocked keys/)).toBeNull();

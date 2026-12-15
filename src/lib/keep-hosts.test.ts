@@ -112,6 +112,27 @@ describe('host grants on a Keep', () => {
     expect(applyHostReport([keep], { ...report, host: OWNER, at: NOW + 1 }, NOW)[0]).toBe(keep);
   });
 
+  it('take in a grant in force at the Keep that this phone doesn’t hold, so it can be seen and stopped', () => {
+    const report = { keep: K, grant: G, host: HOST, rev: 4, state: 'active' as const, rooms: [{ id: 'a', guests: 2 }], at: NOW };
+    const [keep] = applyHostReport([base()], report, NOW);
+    const h = keep.hosts![0];
+    expect(h).toMatchObject({ grant: G, host: HOST, rev: 4, confirmed: true, fromKeep: true, label: '' });
+    expect(hostPhase(h, NOW + 400 * DAY)).toBe('active');
+    expect(openRooms(h).map(r => r.number)).toEqual([1]);
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([keep])))).toEqual([keep]);
+    // Nothing is sent for it until the owner acts, and a withdrawal goes above the Keep's number.
+    expect(hostsDue(keep, NOW, true).hosts).toHaveLength(0);
+    const stopped = revokeHost(keep, G, NOW)!;
+    expect(hostsDue(stopped, NOW).hosts.map(x => [x.rev, x.revoked])).toEqual([[5, true]]);
+    // New limits make it an ordinary grant.
+    expect(changeHost(keep, G, { limits, expiration: NOW + DAY, now: NOW })!.hosts![0]).not.toHaveProperty('fromKeep');
+    // One the Keep has ended or withdrawn is not taken in, and one taken in follows the Keep until it is over.
+    for (const state of ['ended', 'revoked'] as const) expect(applyHostReport([base()], { ...report, state }, NOW)[0].hosts).toBeUndefined();
+    const over = applyHostReport([keep], { ...report, state: 'ended', rooms: [], at: NOW + 1 }, NOW + 1)[0];
+    expect(hostPhase(over.hosts![0], NOW + 1)).toBe('ended');
+    expect(forgetHost(over, G, NOW + 1).hosts).toHaveLength(0);
+  });
+
   describe('closing one room', () => {
     const report = { keep: K, grant: G, host: HOST, rev: 1, state: 'active' as const, rooms: [{ id: 'a', guests: 3 }, { id: 'b', guests: 1 }], at: NOW };
     const closed = () => closeRoom(applyHostReport([withHost()], report, NOW)[0], G, 'a', NOW)!;

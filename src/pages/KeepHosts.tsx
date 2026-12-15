@@ -89,6 +89,11 @@ function LimitsForm({ name, start, currentEnd, busy, action, onSubmit, onCancel 
 function endText(h: StoredHost, now: number): string {
   const phase = hostPhase(h, now);
   if (phase === 'revoked') return 'Stopped hosting';
+  if (h.fromKeep) {
+    if (phase === 'grace') return 'The Keep says this has run out. Their rooms close soon unless you set new limits.';
+    if (phase === 'ended') return 'The Keep says this is over.';
+    return 'The Keep says they can host. This was set up on another phone, or before this one paired, so its limits and end date aren’t known here.';
+  }
   if (phase === 'grace') return `Ended ${day(h.expiration)}. Their rooms close on ${day(h.expiration + KEEP_HOST_GRACE_S)} unless you extend it.`;
   if (phase === 'ended') return `Ended ${day(h.expiration)}`;
   return hostNeedsAttention(h, now) ? `Ends soon, on ${day(h.expiration)}` : `Until ${day(h.expiration)}`;
@@ -162,12 +167,12 @@ function HostRow({ host, now, busy, onChange }: {
       {!waiting && (live || host.revoked) && <div style={muted} data-testid="host-confirmed">{confirmedText(host, now)}</div>}
       {live && (
         <>
-          <div style={muted}>Up to {count(host.limits.rooms, 'room')}, {count(host.limits.guests, 'guest')} in each</div>
+          {!host.fromKeep && <div style={muted}>Up to {count(host.limits.rooms, 'room')}, {count(host.limits.guests, 'guest')} in each</div>}
           <Usage host={host} now={now} busy={busy} onClose={room => { void onChange({ kind: 'close-room', grant: host.grant, room }, host.label); }} />
         </>
       )}
       {mode === 'limits' && live ? (
-        <LimitsForm name={host.label} start={host.limits} currentEnd={host.expiration > now ? host.expiration : undefined} busy={busy} action="Save"
+        <LimitsForm name={host.label} start={host.fromKeep ? DEFAULTS : host.limits} currentEnd={!host.fromKeep && host.expiration > now ? host.expiration : undefined} busy={busy} action="Save"
           onCancel={() => setMode(null)}
           onSubmit={(limits, expiration) => { void onChange({ kind: 'change', grant: host.grant, limits, expiration }, host.label).then(ok => { if (ok) setMode(null); }); }} />
       ) : mode === 'stop' && live ? (
@@ -183,7 +188,7 @@ function HostRow({ host, now, busy, onChange }: {
         </div>
       ) : (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-          {live && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => setMode('limits')}>Change limits</button>}
+          {live && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => setMode('limits')}>{host.fromKeep ? 'Set new limits' : 'Change limits'}</button>}
           {live && <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: 'var(--danger)' }} onClick={() => setMode('stop')}>Stop hosting</button>}
           {host.refused && !over && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => { void onChange({ kind: 'retry', grant: host.grant }, host.label); }}>Try again</button>}
           {over && <button className="btn btn-ghost" disabled={busy} style={smallBtn} onClick={() => { void onChange({ kind: 'forget', grant: host.grant }, host.label); }}>Remove from list</button>}
@@ -193,8 +198,10 @@ function HostRow({ host, now, busy, onChange }: {
   );
 }
 
-export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChange }: {
+export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChange, nameOf = shortNpub }: {
   keep: StoredKeep; now: number; busy: boolean;
+  /** What to call a host this phone has no name for (one taken in from the Keep's report). */
+  nameOf?: (persona: string) => string;
   /** Who can be chosen; null when the contacts are not available in this view. */
   candidates: HostCandidate[] | null;
   /** The children this account looks after; null until they have been read, when nobody can be chosen. */
@@ -212,7 +219,7 @@ export function KeepHosts({ keep, now, busy, candidates, linkedChildren, onChang
   const ready = candidates !== null && linkedChildren !== null;
   const pickerOpen = picking && !chosen;
   useEffect(() => { if (pickerOpen) picker.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [pickerOpen, ready]);
-  const hosts = shownHosts(keep, now);
+  const hosts = shownHosts(keep, now).map(h => (h.label ? h : { ...h, label: nameOf(h.host) }));
   const hosting = new Set(hosts.filter(h => isLiveHost(h, now)).map(h => h.host));
   const adults = (candidates ?? []).filter(c => !c.child);
   // Children are listed too, so a parent looking for one sees why not, whether or not they are a contact.

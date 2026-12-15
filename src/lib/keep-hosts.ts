@@ -53,6 +53,13 @@ export interface StoredHost extends Pending {
   roomNumbers?: Record<string, number>;
   /** How many rooms of this grant have been numbered so far. */
   roomsSeen?: number;
+  /**
+   * Taken in from the Keep's report: the grant is in force at the Keep but this phone never held it (another phone,
+   * a reinstall, or Forget this Keep). Its limits and end date are not known here, so `limits` and `expiration` are
+   * placeholders that are never shown or sent, and where it stands comes from the report. Setting new limits makes
+   * it an ordinary grant.
+   */
+  fromKeep?: true;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -83,7 +90,7 @@ export function isStoredHost(v: unknown): v is StoredHost {
     && typeof h.label === 'string' && !!h.limits && typeof h.limits === 'object' && validLimits(h.limits as HostLimits)
     && int(h.expiration) && int(h.createdAt) && typeof h.revoked === 'boolean' && (h.report === undefined || isReport(h.report))
     && (h.closing === undefined || (Array.isArray(h.closing) && h.closing.every(c => !!c && typeof c === 'object' && typeof c.room === 'string' && isAsked(c))))
-    && (h.roomsSeen === undefined || int(h.roomsSeen))
+    && (h.roomsSeen === undefined || int(h.roomsSeen)) && (h.fromKeep === undefined || h.fromKeep === true)
     && (h.roomNumbers === undefined || (!!h.roomNumbers && typeof h.roomNumbers === 'object' && !Array.isArray(h.roomNumbers)
       && Object.values(h.roomNumbers).every(n => int(n) && n >= 1)));
 }
@@ -97,6 +104,7 @@ export type HostPhase = 'active' | 'grace' | 'ended' | 'revoked';
 
 export function hostPhase(h: StoredHost, now: number): HostPhase {
   if (h.revoked) return 'revoked';
+  if (h.fromKeep) return h.report?.state === 'grace' ? 'grace' : h.report?.state === 'active' ? 'active' : 'ended';
   if (now < h.expiration) return 'active';
   return now < h.expiration + KEEP_HOST_GRACE_S ? 'grace' : 'ended';
 }
@@ -110,7 +118,7 @@ export function isLiveHost(h: StoredHost, now: number): boolean {
 /** Ends soon enough to warn about, or is in its grace period. */
 export function hostNeedsAttention(h: StoredHost, now: number): boolean {
   const phase = hostPhase(h, now);
-  return phase === 'grace' || (phase === 'active' && h.expiration - now < KEEP_HOST_WARN_S);
+  return phase === 'grace' || (phase === 'active' && !h.fromKeep && h.expiration - now < KEEP_HOST_WARN_S);
 }
 
 /** The rows to show: every grant still held here. A withdrawn one stays, saying so, until the owner removes it. */
@@ -135,7 +143,8 @@ export function addHost(keep: StoredKeep, a: { grant: string; host: string; labe
 export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
   if (!found || !isLiveHost(found, a.now)) return null;
-  return replaceHost(keep, { ...withoutAnswer(found), limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
+  const { fromKeep: _known, ...rest } = withoutAnswer(found);
+  return replaceHost(keep, { ...rest, limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
 }
 
 /** The host may not host any more. Final for this grant. Null when there is nothing to withdraw. */
@@ -250,14 +259,28 @@ export function applyHostAnswer(list: readonly StoredKeep[], answer: HostAnswer,
   return next === found ? list as StoredKeep[] : withKeep(list, replaceHost(keep, next));
 }
 
+/** Placeholders for a grant taken in from a report, never shown or sent (see `fromKeep`). */
+const UNKNOWN_LIMITS: HostLimits = { rooms: 1, guests: 1 };
+
 /**
  * Apply a report. The newest by its real time wins. It never brings back or ends
  * a grant here: what the owner decided stands, and the report says how the Keep sees it.
+ * A grant in force at the Keep that this phone doesn't hold is taken in (`fromKeep`), so that it can be seen and stopped.
  */
 export function applyHostReport(list: readonly StoredKeep[], report: HostReport, now: number): StoredKeep[] {
   const keep = findKeep(list, report.keep);
-  const found = keep?.hosts?.find(h => h.grant === report.grant);
-  if (!keep || !found || found.host !== report.host) return list as StoredKeep[];
+  if (!keep) return list as StoredKeep[];
+  const held = keep.hosts?.find(h => h.grant === report.grant);
+  if (!held && (report.state === 'active' || report.state === 'grace')) {
+    const at = clampAckTime(report.at, now);
+    const taken: StoredHost = {
+      grant: report.grant, host: report.host, label: '', limits: UNKNOWN_LIMITS, expiration: 0, createdAt: at, revoked: false,
+      rev: Math.max(1, report.rev), composedAt: at, sentAt: 0, confirmed: true, confirmedAt: at, fromKeep: true,
+    };
+    return applyHostReport(withKeep(list, { ...keep, hosts: [...(keep.hosts ?? []), taken] }), report, now);
+  }
+  const found = held;
+  if (!found || found.host !== report.host) return list as StoredKeep[];
   const at = clampAckTime(report.at, now);
   // One of the same second is taken too: a Keep can be asked twice within it.
   if (found.report && at < found.report.at) return list as StoredKeep[];

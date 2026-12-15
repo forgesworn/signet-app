@@ -25,6 +25,7 @@ import { KEEP_MAX_OWNER_PERSONAS } from '../lib/keep-wire';
 import { hostCandidates, inviteCandidates, passPlayerName, type KeepChild } from '../lib/keep-personas';
 import { KeepHosts } from './KeepHosts';
 import { KeepDirectError, directErrorText, parseNodePairLink } from '../lib/keep-direct';
+import { isLiveHost } from '../lib/keep-hosts';
 import { shareInviteLink } from '../lib/keep-share';
 import { relayHostLabel } from '../lib/relay-url';
 import { forgetGameChoice, gamesOffered, keepGameName, loadGameChoice, pickGame, saveGameChoice } from '../lib/keep-games';
@@ -477,6 +478,9 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
   const actorIsOwner = !!actor && isActiveOwner(keep, actor.pubkey);
   const canAct = actorIsOwner && host.canSign(actor.pubkey);
   const canSign = host.canSign(keep.claimedBy);
+  // Forgetting a Keep someone can still host on asks first: it doesn't stop them.
+  const stillHosting = (keep.hosts ?? []).filter(h => isLiveHost(h, now));
+  const [askingForget, setAskingForget] = useState(false);
 
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000);
@@ -617,13 +621,23 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
               <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
                 onClick={() => { void run(async () => { setKeeps(await changeHosts(host.deps, keep.keep, actor!.pubkey, { kind: 'refresh' })); }); }}>Check the Keep now</button>
               <button className="btn btn-ghost" disabled={busy} style={{ width: 'auto' }}
-                onClick={() => { void run(async () => { setKeeps(await forgetKeep(host.deps, keep.keep)); onGone(); }); }}>Forget this Keep</button>
+                onClick={() => {
+                  if (stillHosting.length > 0 && !askingForget) { setAskingForget(true); return; }
+                  void run(async () => { setKeeps(await forgetKeep(host.deps, keep.keep)); onGone(); });
+                }}>{askingForget ? 'Forget it anyway' : 'Forget this Keep'}</button>
+              {askingForget && <button className="btn btn-ghost" disabled={busy} style={{ width: 'auto' }} onClick={() => setAskingForget(false)}>Cancel</button>}
             </div>
-            <p style={{ ...muted, margin: '8px 0 0' }}>Forgetting it here changes nothing on the Keep. Stop each host first.</p>
+            {askingForget ? (
+              <p role="alert" data-testid="forget-hosting" style={{ fontSize: '0.85rem', margin: '8px 0 0' }}>
+                {stillHosting.length === 1 ? '1 person can' : `${stillHosting.length} people can`} still host rooms here. Forgetting the Keep on this
+                phone doesn’t stop that. Stop them first, or pair again later to see them here.
+              </p>
+            ) : <p style={{ ...muted, margin: '8px 0 0' }}>Forgetting it here changes nothing on the Keep. Stop each host first.</p>}
           </div>
           {host.hosting && (
             <KeepHosts
               keep={keep} now={now} busy={busy} linkedChildren={host.hosting.children} onChange={changeHost}
+              nameOf={persona => passPlayerName(host.contacts, actor!.pubkey, persona)}
               candidates={host.contacts ? hostCandidates(host.contacts, actor!.pubkey, host.hosting.children ?? []) : null}
             />
           )}
