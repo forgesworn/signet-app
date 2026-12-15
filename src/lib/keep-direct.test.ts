@@ -331,6 +331,28 @@ describe('a Keep paired with its room node', () => {
     expect(stops.map(e => [tagOf(e, 'rev'), tagOf(e, 'state')])).toEqual([['2', 'revoked'], ['7', 'revoked']]);
   });
 
+  it('sends a new grant for someone only after the stop of their old one, in order', async () => {
+    await pair();
+    const [k] = await add();
+    const old = k.hosts![0].grant;
+    // The node is busy for the stop.
+    answer = (p, e) => (p.endsWith('/events') && tagOf(e, 'state') === 'revoked' ? { status: 503, body: { error: 'node-busy' } } : applied(p, e));
+    await changeHosts(deps(), NODE, O, { kind: 'revoke', grant: old });
+    const before = posts('/events').length;
+    const [held] = await add();
+    const fresh = held.hosts!.find(h => h.grant !== old)!;
+    // Nothing about the new grant went while the stop is unconfirmed.
+    expect(posts('/events').slice(before).map(r => tagOf(JSON.parse(r.body!), 'grant'))).not.toContain(fresh.grant);
+    expect(fresh).toMatchObject({ confirmed: false, sentAt: 0 });
+    // The node is back: the stop goes first, then the new grant, in the same pass.
+    answer = applied;
+    const sentBefore = posts('/events').length;
+    const [after] = await openKeep(deps(), NODE);
+    expect(posts('/events').slice(sentBefore).map(r => { const e = JSON.parse(r.body!); return [tagOf(e, 'grant'), tagOf(e, 'state')]; }))
+      .toEqual([[old, 'revoked'], [fresh.grant, 'active']]);
+    expect(after.hosts!.map(h => [h.grant, h.confirmed])).toEqual([[old, true], [fresh.grant, true]]);
+  });
+
   it('takes a refusal, and ignores an answer about something else', async () => {
     await pair();
     answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });

@@ -96,7 +96,8 @@ What My Signet relies on:
    nothing more about it can be sent from this phone, and offers no Try again. Any other Try again after `stale` is
    numbered above the node's number.
 2. `revoked` is final for that `grant`, and closes the host's rooms at once. Hosting again needs a new `grant`.
-3. One live grant for each host.
+3. One live grant for each host. So a new grant for someone isn't sent while the stop of their old one is unconfirmed
+   (the node would refuse it as `conflict`); it goes once the stop is confirmed, in the same pass.
 4. After `expiration` nothing new is allowed, and the rooms close 7 days later unless the grant is extended first.
 5. Lowering a limit closes nothing by itself.
 

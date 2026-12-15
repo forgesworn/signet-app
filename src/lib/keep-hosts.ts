@@ -273,13 +273,16 @@ export interface HostsDue {
 /**
  * What the Keep has not answered yet. One that was tried and got no answer waits `KEEP_RESEND_AFTER_S` before the next
  * try, unless `now` is forced (the Keep's page was opened, or the owner asked). A grant that ran out is not sent; a
- * withdrawal always is, and it closes every room itself.
+ * withdrawal always is, and it closes every room itself. A new grant waits for the stop of the same person's old one.
  */
 export function hostsDue(keep: StoredKeep, now: number, force = false): HostsDue {
   if (keep.status !== 'paired') return { hosts: [], closes: [] };
   const isDue = (p: Asked) => !p.confirmed && !p.refused && (force || now - p.sentAt > KEEP_RESEND_AFTER_S);
+  // A new grant for someone waits while a stop of their old one is unconfirmed: the Keep would refuse it as a second
+  // live grant for the same person. It goes once the stop is confirmed, in the same pass.
+  const stopping = new Set((keep.hosts ?? []).filter(h => h.revoked && !h.confirmed && !h.refused).map(h => h.host));
   return {
-    hosts: (keep.hosts ?? []).filter(h => isDue(h) && (h.revoked || now < h.expiration)),
+    hosts: (keep.hosts ?? []).filter(h => isDue(h) && (h.revoked || (now < h.expiration && !stopping.has(h.host)))),
     closes: (keep.hosts ?? []).filter(h => isLiveHost(h, now))
       .flatMap(h => (h.closing ?? []).filter(c => isDue(c)).map(close => ({ grant: h.grant, close }))),
   };

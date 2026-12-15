@@ -114,6 +114,16 @@ describe('host grants on a Keep', () => {
     expect(hostStuck(apply(withHost(), answer(1, 'too_many')).hosts![0])).toBe(false);
   });
 
+  it('hold a new grant for someone back until the stop of their old one is confirmed', () => {
+    const G2 = '22'.repeat(16);
+    let keep = revokeHost(apply(withHost(), answer(1)), G, NOW)!;
+    keep = addHost(keep, { grant: G2, host: HOST, label: 'Dave', limits, expiration: NOW + 30 * DAY, now: NOW })!;
+    expect(hostsDue(keep, NOW, true).hosts.map(h => h.grant)).toEqual([G]);
+    // Confirmed, or refused (it will never be confirmed): the new grant goes.
+    expect(hostsDue(apply(keep, answer(2)), NOW, true).hosts.map(h => h.grant)).toEqual([G2]);
+    expect(hostsDue(apply(keep, answer(2, 'malformed')), NOW, true).hosts.map(h => h.grant)).toEqual([G2]);
+  });
+
   it('are not given twice to one person, nor past the limit', () => {
     let keep = withHost();
     const add = (k: StoredKeep, n: number, host: string) => addHost(k, { grant: String(n).padStart(32, '0'), host, label: 'x', limits, expiration: NOW + DAY, now: NOW });
