@@ -68,8 +68,15 @@ export interface KeepHost {
     children: KeepChild[] | null;
     /** The same check before someone may host, or their limits change. True when confirmed. */
     confirm: (keepName: string, hostName: string) => Promise<boolean>;
+    /**
+     * False on the web. A Keep's room node answers browsers only from the origins it lists, which by default is none,
+     * so Keep sharing is offered in the app only and the web says so.
+     */
+    inApp: boolean;
   };
 }
+
+export const KEEP_SHARING_APP_ONLY = 'Letting someone host rooms on your Keep needs the My Signet app. It can’t be done from the web.';
 
 export const NOT_AVAILABLE = 'Not available for this persona yet.';
 
@@ -219,6 +226,7 @@ export function AddKeep({ host, known, onDone, onCancel }: {
   const next = () => {
     const parsed = parseKeepPairLink(text);
     const node = !parsed && host.hosting ? parseNodePairLink(text, Math.floor(Date.now() / 1000)) : null;
+    if (node && !host.hosting?.inApp) { setError(`${KEEP_SHARING_APP_ONLY} Nothing was sent.`); return; }
     if (node === 'expired') { setError(directErrorText('pairing-expired')); return; }
     if (node) { void pairWithNode(node.origin, node.code); return; }
     if (!parsed) { setError('That is not a Keep link. Copy it again from the Keep’s own screen.'); return; }
@@ -298,9 +306,10 @@ export function AddKeep({ host, known, onDone, onCancel }: {
           Open the Keep’s own screen on the device it runs on, copy its link and paste it here.
         </p>
         {host.hosting && (
-          <p style={{ ...muted, margin: '0 0 8px' }}>
-            To let other people host rooms on it, run pair on the Keep itself and paste the link it shows. It works once, for six minutes, and
-            makes this persona the Keep’s owner for good.
+          <p style={{ ...muted, margin: '0 0 8px' }} data-testid="add-keep-sharing">
+            {host.hosting.inApp
+              ? 'To let other people host rooms on it, run pair on the Keep itself and paste the link it shows. It works once, for six minutes, and makes this persona the Keep’s owner for good.'
+              : KEEP_SHARING_APP_ONLY}
           </p>
         )}
         <textarea
@@ -481,6 +490,8 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
   // Forgetting a Keep someone can still host on asks first: it doesn't stop them.
   const stillHosting = (keep.hosts ?? []).filter(h => isLiveHost(h, now));
   const [askingForget, setAskingForget] = useState(false);
+  // The room node can only be reached from the app (see `hosting.inApp`).
+  const sharingHere = host.hosting?.inApp === true;
 
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000);
@@ -612,14 +623,16 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
             <p data-testid="direct-paired" style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>
               {actor!.name} is this Keep’s owner. The Keep recorded that when you paired, and its owner can’t be changed from here.
             </p>
-            <p data-testid="direct-sees" style={{ ...muted, margin: '0 0 8px' }}>
-              This screen shows who you let host and how many rooms and guests they have. It never shows who the guests are or what is said.
-              The Keep itself has to handle the keys and network addresses of the devices that connect to it.
-            </p>
-            {keep.directError && <p role="alert" style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>{directErrorText(keep.directError)}</p>}
+            {sharingHere && (
+              <p data-testid="direct-sees" style={{ ...muted, margin: '0 0 8px' }}>
+                This screen shows who you let host and how many rooms and guests they have. It never shows who the guests are or what is said.
+                The Keep itself has to handle the keys and network addresses of the devices that connect to it.
+              </p>
+            )}
+            {sharingHere && keep.directError && <p role="alert" style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>{directErrorText(keep.directError)}</p>}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
-                onClick={() => { void run(async () => { setKeeps(await changeHosts(host.deps, keep.keep, actor!.pubkey, { kind: 'refresh' })); }); }}>Check the Keep now</button>
+              {sharingHere && <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
+                onClick={() => { void run(async () => { setKeeps(await changeHosts(host.deps, keep.keep, actor!.pubkey, { kind: 'refresh' })); }); }}>Check the Keep now</button>}
               <button className="btn btn-ghost" disabled={busy} style={{ width: 'auto' }}
                 onClick={() => {
                   if (stillHosting.length > 0 && !askingForget) { setAskingForget(true); return; }
@@ -634,7 +647,13 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
               </p>
             ) : <p style={{ ...muted, margin: '8px 0 0' }}>Forgetting it here changes nothing on the Keep. Stop each host first.</p>}
           </div>
-          {host.hosting && (
+          {host.hosting && !host.hosting.inApp && (
+            <section aria-labelledby="keep-hosts" data-testid="keep-sharing-app-only">
+              <h3 id="keep-hosts" className="section-title" style={{ margin: '0 0 8px' }}>Keep sharing</h3>
+              <div className="card" style={{ padding: 16 }}><p style={{ ...muted, margin: 0 }}>{KEEP_SHARING_APP_ONLY}</p></div>
+            </section>
+          )}
+          {host.hosting?.inApp && (
             <KeepHosts
               keep={keep} now={now} busy={busy} linkedChildren={host.hosting.children} onChange={changeHost}
               nameOf={persona => passPlayerName(host.contacts, actor!.pubkey, persona)}

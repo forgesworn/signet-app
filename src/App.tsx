@@ -13118,6 +13118,7 @@ function AppContent() {
           children: dependantsLoadedWithKey ? childrenOf(dependants) : null,
           confirm: async (keepName, personaName) =>
             (await requestFreshAuth({ purpose: 'manage-keep', keepName, personaName, action: 'host' })) !== null,
+          inApp: isNativeApp(),
         } : undefined,
         canSign: persona => holdsKeyFor(identity, persona),
         personas: accountPersonas(identity),

@@ -148,6 +148,10 @@ device key is made for one room, so it does not link a guest across rooms.
 
 ## Known gaps
 
+- **App only.** The room node answers a browser only from the origins it lists, and lists none by default, so the web
+  build can't reach it. Keep sharing is offered in the app only: on the web, Add a Keep refuses a node's link before
+  asking for the PIN or sending anything, and a Keep's page says letting someone host needs the app.
+
 - **One box, two entries.** A Keep paired the older way (for invites and games, over relays) and the same box paired
   with its room node are separate entries in My Signet, under different keys.
 - **One owner key.** The persona that paired the room node, from whichever app, is the only one that can manage Keep

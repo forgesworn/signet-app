@@ -91,7 +91,7 @@ function host(over: Partial<KeepHost> = {}): KeepHost {
     contacts: [contact('1', 'Dave', 'kin', FRIEND), contact('2', 'Kenny', 'ken', 'ee'.repeat(32))],
     confirmClaim: vi.fn(async () => true),
     confirmOwnerChange: vi.fn(async () => true),
-    hosting: { children: [{ name: 'Robin', keys: [CHILD, CHILD_OTHER] }], confirm: vi.fn(async () => true) },
+    hosting: { children: [{ name: 'Robin', keys: [CHILD, CHILD_OTHER] }], confirm: vi.fn(async () => true), inApp: true },
     ...over,
   };
 }
@@ -164,6 +164,28 @@ describe('Pairing with a Keep’s room node', () => {
   });
 });
 
+describe('Keep sharing on the web', () => {
+  const web = () => host({ hosting: { children: [], confirm: vi.fn(async () => true), inApp: false } });
+
+  it('says it needs the app, and doesn’t ask for the PIN or send anything for a node’s link', async () => {
+    const h = web();
+    await paste(h, pairLink());
+    expect(await screen.findByRole('alert')).toHaveTextContent('needs the My Signet app. It can’t be done from the web. Nothing was sent.');
+    expect(screen.getByTestId('add-keep-sharing')).toHaveTextContent('needs the My Signet app');
+    expect(h.confirmClaim).not.toHaveBeenCalled();
+    expect(claims).toHaveLength(0);
+    expect(row).toBeNull();
+  });
+
+  it('shows a Keep already paired for sharing with the note and no controls', async () => {
+    await open(web());
+    expect(screen.getByTestId('keep-sharing-app-only')).toHaveTextContent('needs the My Signet app');
+    expect(screen.queryByRole('button', { name: 'Let someone host' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check the Keep now' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Forget this Keep' })).toBeInTheDocument();
+  });
+});
+
 describe('Keep sharing', () => {
   it('is not there unless the app offers it', async () => {
     await open(host({ hosting: undefined }));
@@ -203,7 +225,7 @@ describe('Keep sharing', () => {
   });
 
   it('sends and saves nothing when the PIN check is declined', async () => {
-    await open(host({ hosting: { children: [], confirm: vi.fn(async () => false) } }));
+    await open(host({ hosting: { children: [], confirm: vi.fn(async () => false), inApp: true } }));
     await letDaveHost();
     await screen.findByText(/Nothing was sent/);
     expect(sent).toHaveLength(0);
@@ -233,7 +255,7 @@ describe('Keep sharing', () => {
   });
 
   it('offers nobody until the children have been read', async () => {
-    await open(host({ hosting: { children: null, confirm: vi.fn(async () => true) } }));
+    await open(host({ hosting: { children: null, confirm: vi.fn(async () => true), inApp: true } }));
     fireEvent.click(screen.getByRole('button', { name: 'Let someone host' }));
     expect(screen.queryByTestId('host-option')).toBeNull();
   });
