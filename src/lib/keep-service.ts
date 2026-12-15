@@ -30,7 +30,10 @@ import {
   retryGames, setSection, unlinkPersona, type ReconcileContext,
 } from './keep-owners';
 import { closeRoomMessage, hostGrantMessage, validLimits, type HostLimits } from './keep-host-wire';
-import { addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost, type StoredHost } from './keep-hosts';
+import {
+  HOST_REV_LIMIT_TEXT, addHost, applyHostAnswer, applyHostReport, canChangeHost, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost,
+  type StoredHost,
+} from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
 import { KeepDirectError, claimDirect, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
@@ -647,14 +650,20 @@ export async function changeHosts(deps: KeepDeps, keepId: string, actor: string,
         break;
       case 'change':
         next = changeHost(found, change.grant, { limits: change.limits, expiration: change.expiration, now });
-        if (!next) refuse('That permission is already over.');
+        if (!next) refuse(found.hosts?.some(h => h.grant === change.grant && !canChangeHost(h)) ? HOST_REV_LIMIT_TEXT : 'That permission is already over.');
         break;
-      case 'revoke': next = revokeHost(found, change.grant, now); break;
+      case 'revoke':
+        next = revokeHost(found, change.grant, now);
+        if (!next && found.hosts?.some(h => h.grant === change.grant && !h.revoked)) refuse(HOST_REV_LIMIT_TEXT);
+        break;
       case 'close-room':
         next = closeRoom(found, change.grant, change.room, now);
         if (!next) refuse('That room is already closed.');
         break;
-      case 'retry': next = retryHost(found, change.grant, now); break;
+      case 'retry':
+        if (found.hosts?.some(h => h.grant === change.grant && !canChangeHost(h))) refuse(HOST_REV_LIMIT_TEXT);
+        next = retryHost(found, change.grant, now);
+        break;
       case 'forget': next = forgetHost(found, change.grant, now); break;
       case 'refresh': next = null; break;
     }

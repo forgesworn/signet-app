@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { closeRoomMessage, hostGrantMessage, type HostAnswer, type HostRefusal, type HostSpec } from './keep-host-wire';
 import {
-  addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostPhase, hostsDue, markHostsSent, openRooms, pendingText, revokeHost, shownHosts,
+  HOST_MAX_REV, addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostPhase, hostsDue, markHostsSent, openRooms, pendingText, retryHost, revokeHost, shownHosts,
 } from './keep-hosts';
 import { newPendingKeep, parseStoredKeeps, type StoredKeep } from './keep-store';
 import { KEEP_HOST_GRACE_S, KEEP_MAX_HOSTS } from './keep-wire';
@@ -148,6 +148,33 @@ describe('host grants on a Keep', () => {
     expect(applyHostReport([again], { ...report, rev: 7, state: 'revoked', at: NOW + 62 }, NOW + 62)[0].hosts![0]).toMatchObject({ confirmed: true, rev: 7 });
     // A report from before the withdrawal was made doesn't count.
     expect(applyHostReport([stopped], { ...report, at: NOW - 10 }, NOW)[0].hosts![0].confirmed).toBe(true);
+  });
+
+  it('never number a grant past what can be stored or sent', () => {
+    // A Keep claiming to be far ahead is not followed: the refusal stands, and nothing unstorable is made.
+    const far = apply(withHost(), answer(Number.MAX_SAFE_INTEGER - 2, 'stale'));
+    expect(far.hosts![0]).toMatchObject({ rev: 1, refused: 'stale' });
+    expect(apply(withHost(), answer(1_000_002, 'stale')).hosts![0]).toMatchObject({ rev: 1, refused: 'stale' });
+    expect(apply(withHost(), answer(1_000_001, 'stale')).hosts![0]).toMatchObject({ rev: 1_000_002, retried: true });
+    // A grant at the last number can't be withdrawn, changed or retried from here, and the list still reads back.
+    const last = { ...withHost(), hosts: [{ ...withHost().hosts![0], rev: HOST_MAX_REV, confirmed: true }] };
+    expect(revokeHost(last, G, NOW)).toBeNull();
+    expect(changeHost(last, G, { limits, expiration: NOW + DAY, now: NOW })).toBeNull();
+    expect(retryHost({ ...last, hosts: [{ ...last.hosts[0], confirmed: false }] }, G, NOW).hosts![0].rev).toBe(HOST_MAX_REV);
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([last])))).toEqual([last]);
+    // One below it can be withdrawn once.
+    const below = { ...last, hosts: [{ ...last.hosts[0], rev: HOST_MAX_REV - 1 }] };
+    expect(revokeHost(below, G, NOW)!.hosts![0].rev).toBe(HOST_MAX_REV);
+    // A report with the Keep at the top number: taken in and shown, and a withdrawal it disagrees with is not renumbered.
+    const top = { keep: K, grant: G, host: HOST, rev: Number.MAX_SAFE_INTEGER, state: 'active' as const, rooms: [], at: NOW };
+    const [taken] = applyHostReport([base()], top, NOW);
+    expect(revokeHost(taken, G, NOW)).toBeNull();
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([taken])))).toEqual([taken]);
+    const stopped = apply(revokeHost(withHost(), G, NOW)!, answer(2));
+    const [disagree] = applyHostReport([stopped], { ...top, at: NOW + 1 }, NOW + 1);
+    expect(disagree.hosts![0]).toMatchObject({ rev: 2, confirmed: false, refused: 'stale', disagreedAt: NOW + 1 });
+    expect(hostsDue(disagree, NOW + 1, true).hosts).toHaveLength(0);
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([disagree])))).toEqual([disagree]);
   });
 
   describe('closing one room', () => {

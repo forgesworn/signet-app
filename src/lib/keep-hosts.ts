@@ -101,6 +101,21 @@ export function isStoredHost(v: unknown): v is StoredHost {
       && Object.values(h.roomNumbers).every(n => int(n) && n >= 1)));
 }
 
+/**
+ * The highest number a grant message can carry (see `hostGrantMessage`). Saved Keeps hold it as a safe integer, and one
+ * that is not makes every saved Keep unreadable, so a change that would go past it is refused instead.
+ */
+export const HOST_MAX_REV = Number.MAX_SAFE_INTEGER - 1;
+/** How far ahead of this phone a Keep is believed to be. Further than this, its number is not taken. */
+const HOST_REV_JUMP = 1_000_000;
+
+/** True when the grant can take one more change. */
+export function canChangeHost(h: StoredHost): boolean {
+  return h.rev < HOST_MAX_REV;
+}
+
+export const HOST_REV_LIMIT_TEXT = 'This permission has used up the numbers it can count, so it can’t be changed from this phone. Nothing was changed.';
+
 const nextRev = (p: Pending | undefined, now: number): Pending => ({ rev: (p?.rev ?? 0) + 1, composedAt: now, sentAt: 0, confirmed: false, confirmedAt: undefined });
 
 // ---- where a grant stands --------------------------------------------------
@@ -148,7 +163,7 @@ export function addHost(keep: StoredKeep, a: { grant: string; host: string; labe
 /** New limits or a new end date for a live grant. Null when it is over. */
 export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
-  if (!found || !isLiveHost(found, a.now)) return null;
+  if (!found || !isLiveHost(found, a.now) || !canChangeHost(found)) return null;
   const { fromKeep: _known, ...rest } = withoutAnswer(found);
   return replaceHost(keep, { ...rest, limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
 }
@@ -156,7 +171,7 @@ export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLim
 /** The host may not host any more. Final for this grant. Null when there is nothing to withdraw. */
 export function revokeHost(keep: StoredKeep, grant: string, now: number): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
-  if (!found || found.revoked) return null;
+  if (!found || found.revoked || !canChangeHost(found)) return null;
   return replaceHost(keep, { ...withoutAnswer(found), revoked: true, ...nextRev(found, now) });
 }
 
@@ -172,7 +187,7 @@ export function forgetHost(keep: StoredKeep, grant: string, now: number): Stored
 
 /** The same message again, numbered afresh, after the Keep refused it. */
 export function retryHost(keep: StoredKeep, grant: string, now: number): StoredKeep {
-  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === grant && !h.confirmed ? { ...withoutAnswer(h), ...nextRev(h, now) } : h)) };
+  return { ...keep, hosts: (keep.hosts ?? []).map(h => (h.grant === grant && !h.confirmed && canChangeHost(h) ? { ...withoutAnswer(h), ...nextRev(h, now) } : h)) };
 }
 
 /** Close one room the Keep reported. Also asks again after no answer or a refusal. Null when there is no such room to close. */
@@ -241,8 +256,11 @@ export function markHostsSent(keep: StoredKeep, sent: HostsDue, now: number): St
 function answered<T extends Pending>(p: T, a: HostAnswer, now: number): T {
   if (p.confirmed || p.refused || a.at < p.composedAt - CLAIM_ACK_SKEW_S || a.rev < p.rev) return p;
   if (a.ok) return a.rev === p.rev ? { ...p, confirmed: true, confirmedAt: now } : p;
-  // The Keep is at or above our number (another phone, or a reset here): go one above it, once.
-  if (a.reason === 'stale' && !p.retried) return { ...p, rev: a.rev + 1, composedAt: now, sentAt: 0, retried: true };
+  // The Keep is at or above our number (another phone, or a reset here): go one above it, once. A number far beyond
+  // ours, or one with nothing left above it, is not taken: the refusal stands.
+  if (a.reason === 'stale' && !p.retried && a.rev < HOST_MAX_REV && a.rev - p.rev <= HOST_REV_JUMP) {
+    return { ...p, rev: a.rev + 1, composedAt: now, sentAt: 0, retried: true };
+  }
   return { ...p, refused: a.reason };
 }
 
@@ -294,7 +312,11 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
   // number. Sending it once too often does no harm: the Keep answers that it is already withdrawn.
   if (found.revoked && (report.state === 'active' || report.state === 'grace') && at >= found.composedAt
     && (found.confirmed || found.refused !== undefined || report.rev >= found.rev)) {
-    found = { ...withoutAnswer(found), ...nextRev({ ...found, rev: Math.max(found.rev, report.rev) }, now), disagreedAt: at };
+    const above = Math.max(found.rev, report.rev);
+    // With no number left above the Keep's, it can't be sent: the row says the two disagree and that the Keep said no.
+    found = above < HOST_MAX_REV && report.rev - found.rev <= HOST_REV_JUMP
+      ? { ...withoutAnswer(found), ...nextRev({ ...found, rev: above }, now), disagreedAt: at }
+      : { ...withoutAnswer(found), confirmed: false, confirmedAt: undefined, refused: 'stale', disagreedAt: at };
   }
   // A room that has left the report is closed, whoever closed it.
   const { closing, roomNumbers: _numbers, ...rest } = found;

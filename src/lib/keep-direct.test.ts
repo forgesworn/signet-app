@@ -16,7 +16,7 @@ const published = vi.fn();
 vi.mock('./relay-publish', async () => ({ ...await vi.importActual<object>('./relay-publish'), publishWrappedToRelays: (...a: unknown[]) => { published(...a); return []; } }));
 
 import { parseKeepAddress, parseNodePairLink, type DirectHttp, type DirectResponse } from './keep-direct';
-import { changeHosts, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
+import { changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
 import { LocalSigningBackend } from './signing-backend';
 
 const OWNER_HEX = '0'.repeat(63) + '2';
@@ -153,6 +153,19 @@ describe('a Keep paired with its room node', () => {
     answer = () => ({ status: 200, body: { paired: false } });
     await expect(pairDirectKeep(deps(), ORIGIN, O, CODE)).rejects.toMatchObject({ code: 'bad-answer' });
     expect(row).toBeNull();
+  });
+
+  it('refuses, saying why, a withdrawal past the last number it can count, and the saved Keeps still load', async () => {
+    await pair();
+    await add();
+    const stored = (row as Array<{ hosts: Array<{ rev: number }> }>);
+    stored[0].hosts[0].rev = Number.MAX_SAFE_INTEGER - 1;
+    const grant = (row as Array<{ hosts: Array<{ grant: string }> }>)[0].hosts[0].grant;
+    const before = posts('/events').length;
+    await expect(changeHosts(deps(), NODE, O, { kind: 'revoke', grant })).rejects.toThrow('used up the numbers it can count');
+    expect(posts('/events')).toHaveLength(before);
+    const keeps = await loadStoredKeeps('key');
+    expect(keeps[0].hosts![0]).toMatchObject({ rev: Number.MAX_SAFE_INTEGER - 1, revoked: false });
   });
 
   it('posts a signed grant with a one-use proof, takes the answer from the reply, and never uses relays', async () => {
