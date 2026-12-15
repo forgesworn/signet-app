@@ -16,7 +16,7 @@ const published = vi.fn();
 vi.mock('./relay-publish', async () => ({ ...await vi.importActual<object>('./relay-publish'), publishWrappedToRelays: (...a: unknown[]) => { published(...a); return []; } }));
 
 import { parseKeepAddress, parseNodePairLink, readDirectReports, type DirectHttp, type DirectResponse } from './keep-direct';
-import { PairedNotSavedError, changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
+import { KeepMoveError, PairedNotSavedError, changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
 import { LocalSigningBackend } from './signing-backend';
 
 const OWNER_HEX = '0'.repeat(63) + '2';
@@ -115,19 +115,55 @@ describe('a Keep paired with its room node', () => {
     expect(keep.directError).toBeUndefined();
   });
 
-  it('takes the new address when the node has moved and is paired again, keeping its hosts', async () => {
+  const MOVED = 'https://2.keep.example.org';
+  /** The node's key answering at a new address; the old one answers as `old` says. */
+  const movedTo = (old: 'same' | 'other' | 'none'): DirectHttp => async req => {
+    if (req.method === 'GET' && req.url.startsWith(MOVED)) return { status: 200, body: { origin: MOVED, serviceKey: NODE, hosts: true } };
+    if (req.method === 'GET') {
+      if (old === 'none') throw new Error('offline');
+      return { status: 200, body: { origin: ORIGIN, serviceKey: old === 'same' ? NODE : 'ef'.repeat(32), hosts: true } };
+    }
+    return http(req);
+  };
+
+  it('doesn’t move a Keep to a new address while it still answers at the old one, and sends nothing', async () => {
     await pair();
     await add();
-    const MOVED = 'https://2.keep.example.org';
-    const moved: DirectHttp = async req => (req.method === 'GET' ? { status: 200, body: { origin: MOVED, serviceKey: NODE, hosts: true } } : http(req));
-    const keep = await pairDirectKeep({ ...deps(), http: moved }, MOVED, O, CODE);
+    const before = JSON.stringify(row);
+    const claimsBefore = posts('/claim').length;
+    const err = await pairDirectKeep({ ...deps(), http: movedTo('same') }, MOVED, O, CODE).catch(e => e);
+    expect(err).toBeInstanceOf(KeepMoveError);
+    expect(err).toMatchObject({ kind: 'old-answers', from: ORIGIN, to: MOVED });
+    expect(JSON.stringify(row)).toBe(before);
+    expect(posts('/claim')).toHaveLength(claimsBefore);
+    // Even when asked to move.
+    await expect(pairDirectKeep({ ...deps(), http: movedTo('same') }, MOVED, O, CODE, { move: MOVED })).rejects.toMatchObject({ kind: 'old-answers' });
+    expect(JSON.stringify(row)).toBe(before);
+    expect(posts('/claim')).toHaveLength(claimsBefore);
+  });
+
+  it('asks before moving a Keep whose old address doesn’t answer as it, and moves only when told to, keeping its hosts', async () => {
+    await pair();
+    await add();
+    const before = JSON.stringify(row);
+    const claimsBefore = posts('/claim').length;
+    for (const old of ['none', 'other'] as const) {
+      const err = await pairDirectKeep({ ...deps(), http: movedTo(old) }, MOVED, O, CODE).catch(e => e);
+      expect(err).toMatchObject({ kind: 'ask', from: ORIGIN, to: MOVED });
+      expect(JSON.stringify(row)).toBe(before);
+      expect(posts('/claim')).toHaveLength(claimsBefore);
+    }
+    // A move chosen for some other address is not this one.
+    await expect(pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: 'https://3.keep.example.org' })).rejects.toMatchObject({ kind: 'ask' });
+    const keep = await pairDirectKeep({ ...deps(), http: movedTo('none') }, MOVED, O, CODE, { move: MOVED });
     expect(keep).toMatchObject({ keep: NODE, direct: MOVED, name: '2.keep.example.org' });
     expect(keep.hosts).toHaveLength(1);
     expect((row as Array<{ direct: string }>)[0].direct).toBe(MOVED);
     expect(posts('/claim').at(-1)!.url).toBe(MOVED + '/node/v1/claim');
-    // A name the owner gave it stays.
+    // A name the owner gave it stays when it moves back.
     (row as Array<{ name: string }>)[0].name = 'Kitchen Keep';
-    expect(await pairDirectKeep(deps(), ORIGIN, O, CODE)).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
+    const back: DirectHttp = async req => (req.method === 'GET' && req.url.startsWith(MOVED) ? Promise.reject(new Error('offline')) : http(req));
+    expect(await pairDirectKeep({ ...deps(), http: back }, ORIGIN, O, CODE, { move: ORIGIN })).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
   });
 
   it('says the node took the persona as owner when the claim went through but the Keep couldn’t be saved', async () => {

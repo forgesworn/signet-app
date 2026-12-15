@@ -117,6 +117,17 @@ export async function readKeepInfo(http: DirectHttp, origin: string): Promise<{ 
   return { serviceKey: info.serviceKey };
 }
 
+/**
+ * True when the address answers as the node with this key, whether or not it offers hosting. Anything else, including
+ * no answer, is false.
+ */
+export async function answersAs(http: DirectHttp, origin: string, serviceKey: string): Promise<boolean> {
+  try {
+    const info = await call(http, { url: origin + DIRECT_INFO_PATH, method: 'GET', headers: { Accept: 'application/json' } });
+    return info.origin === origin && info.serviceKey === serviceKey;
+  } catch { return false; }
+}
+
 type Signer = { activePublicKeyHex: string; signEvent: (e: UnsignedEvent) => Promise<NostrEvent> };
 
 /** Exactly the seven fields, whatever else the signer returned. */

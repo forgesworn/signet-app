@@ -12,7 +12,7 @@ import type { EffectiveContact } from '../types';
 import { parseKeepPairLink, type KeepPairLink } from '../lib/keep-link';
 import {
   NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeHosts, changeOwners, claimKeep, createInvite,
-  PairedNotSavedError, forgetKeep, keepShareLink, loadStoredKeeps, openKeep, pairDirectKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
+  KeepMoveError, PairedNotSavedError, forgetKeep, keepShareLink, loadStoredKeeps, openKeep, pairDirectKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
   setReturnPasses, watchAcks,
   type HostChange, type KeepDeps, type OwnerChange,
 } from '../lib/keep-service';
@@ -206,16 +206,24 @@ export function AddKeep({ host, known, onDone, onCancel }: {
   const persona = host.activePersona;
   const canSign = !!persona && host.canSign(persona.pubkey);
 
+  // A link naming a new address for a Keep paired before: the owner chooses whether it moved (see `KeepMoveError`).
+  const [moving, setMoving] = useState<{ from: string; to: string; code: string } | null>(null);
+  const bare = (origin: string) => origin.slice('https://'.length);
+
   // With Keep sharing on, the pairing link a Keep's room node prints is taken too: this persona becomes the node's owner.
-  const pairWithNode = async (origin: string, code: string) => {
+  const pairWithNode = async (origin: string, code: string, move = false) => {
     if (!persona || !canSign) { setError(NOT_AVAILABLE); return; }
     setBusy(true);
     setError('');
     try {
-      if (!await host.confirmClaim(origin.slice('https://'.length), persona.name)) { setError('Not confirmed. Nothing was sent.'); return; }
-      onDone((await pairDirectKeep(host.deps, origin, persona.pubkey, code)).keep);
+      if (!move && !await host.confirmClaim(bare(origin), persona.name)) { setError('Not confirmed. Nothing was sent.'); return; }
+      setMoving(null);
+      onDone((await pairDirectKeep(host.deps, origin, persona.pubkey, code, move ? { move: origin } : {})).keep);
     } catch (e) {
-      setError(e instanceof KeepDirectError ? directErrorText(e.code)
+      if (e instanceof KeepMoveError && e.kind === 'ask') { setMoving({ from: e.from, to: e.to, code }); return; }
+      setError(e instanceof KeepMoveError
+        ? `This link gives your Keep a new address, ${bare(e.to)}, but it still answers at ${bare(e.from)}, so it hasn’t moved. Nothing was sent.`
+        : e instanceof KeepDirectError ? directErrorText(e.code)
         : e instanceof PairedNotSavedError
           ? `The Keep now counts ${persona.name} as its owner, but this phone couldn’t save it. Run pair on the Keep again and paste the new link to finish.`
         : e instanceof PersonaNotAvailableError ? NOT_AVAILABLE
@@ -258,6 +266,30 @@ export function AddKeep({ host, known, onDone, onCancel }: {
       setBusy(false);
     }
   };
+
+  if (moving) {
+    return (
+      <div className="fade-in" role="main">
+        <div className="card" style={{ padding: 16 }} data-testid="keep-move">
+          <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', overflowWrap: 'anywhere' }}>Has your Keep moved?</h3>
+          <p style={{ fontSize: '0.9rem', margin: '0 0 8px', overflowWrap: 'anywhere' }}>
+            Your Keep is at <strong>{bare(moving.from)}</strong>. This link says it is now at <strong>{bare(moving.to)}</strong>.
+          </p>
+          <p style={{ ...muted, margin: '0 0 12px' }}>
+            {bare(moving.from)} isn’t answering as your Keep right now. Only move it if you moved the Keep yourself: any server can say it is
+            your Keep, and the changes you make would then go there instead of to your Keep.
+          </p>
+          {error && <p role="alert" style={{ fontSize: '0.9rem', color: 'var(--danger, #b00020)' }}>{error}</p>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" disabled={busy} style={{ width: 'auto' }}
+              onClick={() => { setMoving(null); setError(`Nothing was changed. Your Keep stays at ${bare(moving.from)}.`); }}>Keep {bare(moving.from)}</button>
+            <button className="btn btn-secondary" disabled={busy} style={{ width: 'auto' }}
+              onClick={() => { void pairWithNode(moving.to, moving.code, true); }}>{busy ? 'Sending…' : `Move it to ${bare(moving.to)}`}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (link) {
     return (

@@ -137,6 +137,44 @@ const paste = async (h: KeepHost, text: string) => {
 };
 
 describe('Pairing with a Keep’s room node', () => {
+  it('asks before following a Keep to a new address its old one doesn’t answer at, keeping the old by default', async () => {
+    const MOVED = 'https://2.keep.example.org';
+    let oldAnswers = false;
+    const moved: DirectHttp = async req => {
+      if (req.method === 'GET' && req.url.startsWith(MOVED)) return { status: 200, body: { origin: MOVED, serviceKey: K, hosts: true } };
+      if (req.method === 'GET' && !oldAnswers) throw new Error('offline');
+      return http(req.url.startsWith(MOVED) ? { ...req, url: ORIGIN + req.url.slice(MOVED.length) } : req);
+    };
+    row = [pairedKeep()];
+    const movedLink = `https://kithmoot.app/j/#kithmoot-node=${b64({ v: 1, node: MOVED, code: CODE, expiresAt: Math.floor(Date.now() / 1000) + 300 })}`;
+    const h = host({ deps: { ...host().deps, http: moved } });
+    await paste(h, movedLink);
+    const question = await screen.findByTestId('keep-move');
+    expect(question).toHaveTextContent('Your Keep is at 1.keep.example.org. This link says it is now at 2.keep.example.org.');
+    expect(question).toHaveTextContent('any server can say it is your Keep');
+    expect(claims).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep 1.keep.example.org' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was changed. Your Keep stays at 1.keep.example.org.');
+    expect((row as Array<{ direct: string }>)[0].direct).toBe(ORIGIN);
+    expect(claims).toHaveLength(0);
+    // Asked again, the owner moves it.
+    fireEvent.change(screen.getByLabelText('Keep link'), { target: { value: movedLink } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Move it to 2.keep.example.org' }));
+    await screen.findByTestId('direct-keep');
+    expect((row as Array<{ direct: string }>)[0].direct).toBe(MOVED);
+    expect(claims).toEqual([{ by: O, code: CODE }]);
+    cleanup();
+    // While the old address still answers as the Keep, it hasn't moved, and nothing is asked or sent.
+    row = [pairedKeep()];
+    claims = [];
+    oldAnswers = true;
+    await paste(h, movedLink);
+    expect(await screen.findByRole('alert')).toHaveTextContent('but it still answers at 1.keep.example.org, so it hasn’t moved. Nothing was sent.');
+    expect(screen.queryByTestId('keep-move')).toBeNull();
+    expect(claims).toHaveLength(0);
+  });
+
   it('takes the node’s own link, asks first, claims it as this persona and opens the Keep', async () => {
     const h = host();
     await paste(h, pairLink());
