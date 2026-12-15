@@ -247,6 +247,31 @@ describe('a Keep paired with its room node', () => {
     expect(again.directError).toBeUndefined();
   });
 
+  it('sends the rest of a batch when the node answers one badly, and stops only when it can’t be reached', async () => {
+    await pair();
+    const HOST2 = 'ce'.repeat(32);
+    const busyFor = (who: string): typeof answer => (path, e) => (path.endsWith('/events') && tagOf(e, 'p') === who ? { status: 503, body: { error: 'node-busy' } } : applied(path, e));
+    // Both grants are left unanswered first.
+    answer = (path, e) => (path.endsWith('/events') ? { status: 503, body: { error: 'node-busy' } } : applied(path, e));
+    await add();
+    await changeHosts(deps(), NODE, O, { kind: 'add', host: HOST2, label: 'Erin', limits: { rooms: 1, guests: 2 }, expiration: NOW() + 86400 });
+    // Opening the page tries both again: the first is answered badly, the second still goes, and the report is read.
+    answer = busyFor(HOST);
+    const reportsBefore = posts('/report').length;
+    const eventsBefore = posts('/events').length;
+    const [keep] = await openKeep(deps(), NODE);
+    expect(posts('/events').slice(eventsBefore).map(r => tagOf(JSON.parse(r.body!), 'p'))).toEqual([HOST, HOST2]);
+    expect(keep.hosts!.map(h => [h.host, h.confirmed])).toEqual([[HOST, false], [HOST2, true]]);
+    expect(keep.directError).toBe('node-busy');
+    expect(posts('/report').length).toBe(reportsBefore + 1);
+    // A node that can't be reached stops the batch at the first try.
+    const offline: DirectHttp = async req => { requests.push(req); throw new Error('offline'); };
+    const tried = requests.length;
+    const [still] = await openKeep({ ...deps(), http: offline }, NODE);
+    expect(requests.length - tried).toBe(1);
+    expect(still.directError).toBe('unreachable');
+  });
+
   it('takes a refusal, and ignores an answer about something else', async () => {
     await pair();
     answer = (p, e) => (p.endsWith('/report') ? applied(p, e) : { status: 200, body: { v: 1, status: 'refused', grant: tagOf(e, 'grant'), rev: 0, reason: 'too_many' } });

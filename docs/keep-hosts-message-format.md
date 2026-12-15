@@ -130,7 +130,8 @@ report's `rev`, and the screen says the Keep still had them hosting. Sending it 
 answers that it is already withdrawn.
 
 A change the node didn't answer is tried again when the Keep's page opens, or when the owner chooses "Check the Keep
-now"; otherwise at most every 10 minutes.
+now"; otherwise at most every 10 minutes. Each message and the report stand alone: one the node refuses or answers
+badly doesn't hold back the rest. Only a node that can't be reached stops the rest of that try.
 
 ## What the owner sees, and what the Keep holds
 

@@ -241,18 +241,34 @@ async function settleDirect(
   });
   let sent = 0;
   let error: string | undefined;
-  try {
-    for (const build of messages) {
-      assertCurrent(deps);
-      const answer = await sendDirect(http, backend, keep.direct, keep.keep, build(backend, nowOf(deps)), nowOf(deps));
-      sent++;
-      await change(list => applyHostAnswer(list, answer, nowOf(deps)));
+  let offline = false;
+  // Each message, and the report, stands alone: one the node refuses or answers badly doesn't hold back the rest. Only
+  // a node that can't be reached at all, or the app locking, stops the batch.
+  const attempt = async (work: () => Promise<void>) => {
+    if (offline) return;
+    assertCurrent(deps);
+    try {
+      await work();
+    } catch (e) {
+      if (!(e instanceof KeepDirectError)) {
+        if (e instanceof KeepSessionEndedError || e instanceof KeepsUnreadableError) throw e;
+        return; // a message that can't be built stays unanswered, and says so on its row
+      }
+      error ??= e.code;
+      if (e.code === 'unreachable') offline = true;
     }
-    if (report) {
-      assertCurrent(deps);
+  };
+  const sendOne = async (message: ReturnType<typeof claimRumor>) => {
+    const answer = await sendDirect(http, backend, keep.direct, keep.keep, message, nowOf(deps));
+    sent++;
+    await change(list => applyHostAnswer(list, answer, nowOf(deps)));
+  };
+  for (const build of messages) await attempt(() => sendOne(build(backend, nowOf(deps))));
+  if (report) {
+    // A withdrawal the report shows is still in force is sent again at once, not at the next opening.
+    let again: StoredHost[] = [];
+    await attempt(async () => {
       const reports = await readDirectReports(http, backend, keep.direct, keep.keep, nowOf(deps));
-      // A withdrawal the report shows is still in force is sent again at once, not at the next opening.
-      let again: StoredHost[] = [];
       await change(list => {
         const next = reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list);
         const k = findKeep(next, keep.keep);
@@ -261,16 +277,8 @@ async function settleDirect(
         again = due.hosts;
         return due.hosts.length ? withKeep(next, markHostsSent(k, due, nowOf(deps))) : next;
       });
-      for (const h of again) {
-        assertCurrent(deps);
-        const answer = await sendDirect(http, backend, keep.direct, keep.keep, hostGrantMessage(backend, { ...h, keep: keep.keep }, nowOf(deps)), nowOf(deps));
-        sent++;
-        await change(list => applyHostAnswer(list, answer, nowOf(deps)));
-      }
-    }
-  } catch (e) {
-    if (!(e instanceof KeepDirectError)) throw e;
-    error = e.code;
+    });
+    for (const h of again) await attempt(() => sendOne(hostGrantMessage(backend, { ...h, keep: keep.keep }, nowOf(deps))));
   }
   await change((list, k) => {
     if (k.directError === error) return list;
