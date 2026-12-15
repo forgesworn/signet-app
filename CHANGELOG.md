@@ -3,6 +3,11 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.35.3
+
+- In builds with Keep sharing enabled, changing an end date keeps the limits set on your other phone.  A new grant waits for the Keep to confirm the old one has stopped.
+- Moving a saved Keep now checks its key at the new address before sending the pairing code.  Keep sharing remains hidden by default.
+
 ## 0.35.2
 
 - Fix: if two rule changes reached a child's phone close together, the phone could go back to the older rules after it was locked, and keep them while offline. It now keeps the newest
