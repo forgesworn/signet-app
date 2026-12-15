@@ -44,7 +44,8 @@ export interface StoredHost extends Pending {
   expiration: number;
   createdAt: number;
   revoked: boolean;
-  report?: { state: HostReportState; rooms: HostRoomUse[]; at: number };
+  /** The Keep's last report. `expiration` is the end date the Keep holds, when it said. */
+  report?: { state: HostReportState; rooms: HostRoomUse[]; at: number; expiration?: number };
   closing?: RoomClose[];
   /**
    * The number each open room is shown under, by the Keep's label for it. Given in the order rooms were first seen here
@@ -61,8 +62,9 @@ export interface StoredHost extends Pending {
    */
   fromKeep?: true;
   /**
-   * When a report showed the grant still in force after it was withdrawn here (a restore, or the Keep rolled back).
-   * The withdrawal is then sent again.
+   * When a report showed the Keep disagreeing with what this phone decided, after a restore or a roll-back: a grant
+   * withdrawn here still in force, or one whose newer limits or end date the Keep had confirmed and then lost. What
+   * this phone decided is then sent again.
    */
   disagreedAt?: number;
 }
@@ -85,7 +87,7 @@ function isPending(v: Record<string, unknown>): boolean {
 function isReport(v: unknown): boolean {
   const r = v as StoredHost['report'];
   return !!r && typeof r === 'object' && HOST_REPORT_STATES.includes(r.state) && int(r.at) && Array.isArray(r.rooms)
-    && r.rooms.every(x => !!x && typeof x.id === 'string' && int(x.guests));
+    && r.rooms.every(x => !!x && typeof x.id === 'string' && int(x.guests)) && (r.expiration === undefined || int(r.expiration));
 }
 
 export function isStoredHost(v: unknown): v is StoredHost {
@@ -123,11 +125,38 @@ const nextRev = (p: Pending | undefined, now: number): Pending => ({ rev: (p?.re
 /** `grace`: it ran out, and the Keep keeps its rooms open a little longer. `ended`: that is over too. */
 export type HostPhase = 'active' | 'grace' | 'ended' | 'revoked';
 
+const phaseAt = (expiration: number, now: number): HostPhase => (now < expiration ? 'active' : now < expiration + KEEP_HOST_GRACE_S ? 'grace' : 'ended');
+const LIVENESS: Record<HostPhase, number> = { revoked: 0, ended: 0, grace: 1, active: 2 };
+
+/**
+ * Where the Keep's last report puts a grant it has in force: by the end date it holds, or, when it gave none, by the
+ * state it gave (for a grant made here, only from a report made after this phone's own end date). Undefined otherwise.
+ */
+function keepPhase(h: StoredHost, now: number): HostPhase | undefined {
+  const r = h.report;
+  if (!r || (r.state !== 'active' && r.state !== 'grace')) return undefined;
+  if (r.expiration !== undefined) return phaseAt(r.expiration, now);
+  return h.fromKeep || r.at >= h.expiration ? r.state : undefined;
+}
+
+/**
+ * A grant made here goes by this phone's end date, unless the Keep's report has it in force for longer (another phone
+ * extended it): then the Keep wins, so that it can still be stopped, and Forget counts it.
+ */
 export function hostPhase(h: StoredHost, now: number): HostPhase {
   if (h.revoked) return 'revoked';
-  if (h.fromKeep) return h.report?.state === 'grace' ? 'grace' : h.report?.state === 'active' ? 'active' : 'ended';
-  if (now < h.expiration) return 'active';
-  return now < h.expiration + KEEP_HOST_GRACE_S ? 'grace' : 'ended';
+  const atKeep = keepPhase(h, now);
+  if (h.fromKeep) return atKeep ?? 'ended';
+  const own = phaseAt(h.expiration, now);
+  return atKeep && LIVENESS[atKeep] > LIVENESS[own] ? atKeep : own;
+}
+
+/** The end date to show: this phone's, or the Keep's when that is later. Undefined for a grant taken in with none. */
+export function hostEnd(h: StoredHost): number | undefined {
+  const r = h.report;
+  const atKeep = r && (r.state === 'active' || r.state === 'grace') ? r.expiration : undefined;
+  if (h.fromKeep) return atKeep;
+  return atKeep !== undefined && atKeep > h.expiration ? atKeep : h.expiration;
 }
 
 /** The grant is one the owner can still change or withdraw. */
@@ -139,7 +168,7 @@ export function isLiveHost(h: StoredHost, now: number): boolean {
 /** Ends soon enough to warn about, or is in its grace period. */
 export function hostNeedsAttention(h: StoredHost, now: number): boolean {
   const phase = hostPhase(h, now);
-  return phase === 'grace' || (phase === 'active' && !h.fromKeep && h.expiration - now < KEEP_HOST_WARN_S);
+  return phase === 'grace' || (phase === 'active' && !h.fromKeep && (hostEnd(h) ?? h.expiration) - now < KEEP_HOST_WARN_S);
 }
 
 /** The rows to show: every grant still held here. A withdrawn one stays, saying so, until the owner removes it. */
@@ -164,7 +193,7 @@ export function addHost(keep: StoredKeep, a: { grant: string; host: string; labe
 export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLimits; expiration: number; now: number }): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
   if (!found || !isLiveHost(found, a.now) || !canChangeHost(found)) return null;
-  const { fromKeep: _known, ...rest } = withoutAnswer(found);
+  const { fromKeep: _known, disagreedAt: _old, ...rest } = withoutAnswer(found);
   return replaceHost(keep, { ...rest, limits: a.limits, expiration: a.expiration, ...nextRev(found, a.now) });
 }
 
@@ -172,7 +201,8 @@ export function changeHost(keep: StoredKeep, grant: string, a: { limits: HostLim
 export function revokeHost(keep: StoredKeep, grant: string, now: number): StoredKeep | null {
   const found = keep.hosts?.find(h => h.grant === grant);
   if (!found || found.revoked || !canChangeHost(found)) return null;
-  return replaceHost(keep, { ...withoutAnswer(found), revoked: true, ...nextRev(found, now) });
+  const { disagreedAt: _old, ...rest } = withoutAnswer(found);
+  return replaceHost(keep, { ...rest, revoked: true, ...nextRev(found, now) });
 }
 
 /** A grant that is over for good: it ran out, or it was withdrawn and the Keep has confirmed that. */
@@ -317,6 +347,11 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
     found = above < HOST_MAX_REV && report.rev - found.rev <= HOST_REV_JUMP
       ? { ...withoutAnswer(found), ...nextRev({ ...found, rev: above }, now), disagreedAt: at }
       : { ...withoutAnswer(found), confirmed: false, confirmedAt: undefined, refused: 'stale', disagreedAt: at };
+  } else if (!found.revoked && !found.fromKeep && found.confirmed && report.rev < found.rev && report.state !== 'revoked'
+    && at >= (found.confirmedAt ?? found.composedAt) && now < found.expiration && canChangeHost(found)) {
+    // The Keep confirmed this phone's last change and has since gone back to before it (restored from an older copy),
+    // so it holds older limits or an older end date than the owner set. They are sent again, above the Keep's number.
+    found = { ...withoutAnswer(found), ...nextRev(found, now), disagreedAt: at };
   }
   // A room that has left the report is closed, whoever closed it.
   const { closing, roomNumbers: _numbers, ...rest } = found;
@@ -326,7 +361,8 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
   const numbers: Record<string, number> = {};
   for (const r of report.rooms) numbers[r.id] = found.roomNumbers?.[r.id] ?? ++seen;
   return withKeep(list, replaceHost(keep, {
-    ...rest, report: { state: report.state, rooms: report.rooms, at }, ...(still?.length ? { closing: still } : {}),
+    ...rest, report: { state: report.state, rooms: report.rooms, at, ...(report.expiration !== undefined ? { expiration: report.expiration } : {}) },
+    ...(still?.length ? { closing: still } : {}),
     ...(report.rooms.length ? { roomNumbers: numbers } : {}), ...(seen ? { roomsSeen: seen } : {}),
   }));
 }

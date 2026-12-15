@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { closeRoomMessage, hostGrantMessage, type HostAnswer, type HostRefusal, type HostSpec } from './keep-host-wire';
 import {
-  HOST_MAX_REV, addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostPhase, hostsDue, markHostsSent, openRooms, pendingText, retryHost, revokeHost, shownHosts,
+  HOST_MAX_REV, addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostEnd, hostPhase, isOverHost, hostsDue, markHostsSent, openRooms, pendingText, retryHost, revokeHost, shownHosts,
 } from './keep-hosts';
 import { newPendingKeep, parseStoredKeeps, type StoredKeep } from './keep-store';
 import { KEEP_HOST_GRACE_S, KEEP_MAX_HOSTS } from './keep-wire';
@@ -148,6 +148,45 @@ describe('host grants on a Keep', () => {
     expect(applyHostReport([again], { ...report, rev: 7, state: 'revoked', at: NOW + 62 }, NOW + 62)[0].hosts![0]).toMatchObject({ confirmed: true, rev: 7 });
     // A report from before the withdrawal was made doesn't count.
     expect(applyHostReport([stopped], { ...report, at: NOW - 10 }, NOW)[0].hosts![0].confirmed).toBe(true);
+  });
+
+  it('go by the Keep when it has them in force for longer than this phone set, so they can still be stopped', () => {
+    const later = NOW + 60 * DAY, after = NOW + 40 * DAY;
+    const report = (over: object) => ({ keep: K, grant: G, host: HOST, rev: 2, state: 'active' as const, rooms: [], at: NOW, ...over });
+    // Another phone extended it: the Keep holds a later end date.
+    let h = applyHostReport([withHost()], report({ expiration: later }), NOW)[0].hosts![0];
+    expect(hostPhase(h, after)).toBe('active');
+    expect(hostEnd(h)).toBe(later);
+    expect(isOverHost(h, after)).toBe(false);
+    expect(hostPhase(h, later)).toBe('grace');
+    expect(hostPhase(h, later + KEEP_HOST_GRACE_S)).toBe('ended');
+    // An end date earlier than this phone's changes nothing.
+    h = applyHostReport([withHost()], report({ expiration: NOW + DAY }), NOW)[0].hosts![0];
+    expect([hostPhase(h, NOW + 2 * DAY), hostEnd(h)]).toEqual(['active', NOW + 30 * DAY]);
+    // A Keep that gives no date counts only with a report made after this phone's date.
+    h = applyHostReport([withHost()], report({}), NOW)[0].hosts![0];
+    expect(hostPhase(h, after)).toBe('ended');
+    h = applyHostReport([withHost()], report({ at: NOW + 31 * DAY }), NOW + 31 * DAY)[0].hosts![0];
+    expect(hostPhase(h, after)).toBe('active');
+    const keep = applyHostReport([withHost()], report({ expiration: later }), NOW)[0];
+    expect(changeHost(keep, G, { limits, expiration: after + DAY, now: after })).not.toBeNull();
+  });
+
+  it('send this phone’s last change again when the Keep confirmed it and then went back to before it', () => {
+    let keep = apply(withHost(), answer(1));
+    keep = changeHost(keep, G, { limits: { rooms: 1, guests: 5 }, expiration: NOW + 20 * DAY, now: NOW })!;
+    keep = applyHostAnswer([keep], answer(2), NOW + 5)[0];
+    expect(keep.hosts![0]).toMatchObject({ rev: 2, confirmed: true });
+    const report = (rev: number, at: number) => ({ keep: K, grant: G, host: HOST, rev, state: 'active' as const, rooms: [], at });
+    // The Keep agrees, or the report is older than the confirmation: nothing to send.
+    expect(applyHostReport([keep], report(2, NOW + 10), NOW + 10)[0].hosts![0]).toMatchObject({ rev: 2, confirmed: true });
+    expect(applyHostReport([keep], report(1, NOW + 1), NOW + 10)[0].hosts![0]).toMatchObject({ rev: 2, confirmed: true });
+    // Restored to before the change: the phone's limits go again, above both numbers.
+    const h = applyHostReport([keep], report(1, NOW + 10), NOW + 10)[0].hosts![0];
+    expect(h).toMatchObject({ rev: 3, confirmed: false, sentAt: 0, disagreedAt: NOW + 10, limits: { rooms: 1, guests: 5 }, expiration: NOW + 20 * DAY });
+    expect(hostsDue({ ...keep, hosts: [h] }, NOW + 10).hosts).toHaveLength(1);
+    // A new change ends the disagreement.
+    expect(changeHost({ ...keep, hosts: [h] }, G, { limits, expiration: NOW + 20 * DAY, now: NOW + 11 })!.hosts![0].disagreedAt).toBeUndefined();
   });
 
   it('never number a grant past what can be stored or sent', () => {

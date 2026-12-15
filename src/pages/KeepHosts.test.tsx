@@ -63,6 +63,7 @@ const http: DirectHttp = async req => {
     for (const e of sent.filter(x => x.kind === 27670)) grants.set(tagOf(e, 'grant')!, e);
     return { status: 200, body: { v: 1, keep: K, blocks: [], grants: [...grants].map(([grant, e]) => ({
       grant, host: tagOf(e, 'p'), rev: Number(tagOf(e, 'rev')), state: tagOf(e, 'state'), open: tagOf(e, 'state') === 'active' ? rooms : [],
+      ...(tagOf(e, 'state') === 'active' ? { expiration: Number(tagOf(e, 'expiration')) } : {}),
     })) } };
   }
   expect(verifyEvent(body)).toBe(true);
@@ -459,6 +460,51 @@ describe('Keep sharing', () => {
     await waitFor(() => expect(sent.at(-1)!.tags).toEqual([['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '6'], ['state', 'revoked']]));
     await waitFor(() => expect(screen.getByTestId('host-disagreed')).toHaveTextContent('still had them hosting after you stopped them'));
     expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting');
+  });
+
+  it('lets a host be stopped whose end date passed here when the Keep has a later one from another phone', async () => {
+    await open();
+    await letDaveHost();
+    await within(await screen.findByTestId('host-row')).findByTestId('host-confirmed');
+    const DAY = 86400, NOW = Math.floor(Date.now() / 1000);
+    // This phone's date passed long ago; another phone extended the grant at the Keep.
+    const stored = row as Array<{ hosts: Array<{ expiration: number; composedAt: number; createdAt: number; confirmedAt: number }> }>;
+    Object.assign(stored[0].hosts[0], { expiration: NOW - 10 * DAY, composedAt: NOW - 40 * DAY, createdAt: NOW - 40 * DAY, confirmedAt: NOW - 40 * DAY });
+    const grant = tagOf(ofKind(27670)[0], 'grant')!;
+    sent.push({ kind: 27670, pubkey: O, tags: [['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '2'], ['state', 'active'], ['rooms', '2'], ['guests', '10'], ['storage', '0'], ['expiration', String(NOW + 20 * DAY)]] });
+    cleanup();
+    await open();
+    const hostRow = await screen.findByTestId('host-row');
+    await waitFor(() => expect(hostRow).toHaveTextContent('The Keep has this later date from another phone.'));
+    expect(hostRow).not.toHaveTextContent('Ended');
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    expect(screen.getByTestId('forget-hosting')).toHaveTextContent('1 person can still host rooms here');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    // This stand-in takes any higher number; the real node answers stale and the stop goes again above its number.
+    await waitFor(() => expect(sent.at(-1)!.tags).toEqual([['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '2'], ['state', 'revoked']]));
+    await waitFor(() => expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting'));
+  });
+
+  it('sends new limits again when the Keep went back to before them, and says so', async () => {
+    await open();
+    await letDaveHost();
+    let hostRow = await screen.findByTestId('host-row');
+    await within(hostRow).findByTestId('host-confirmed');
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Change limits' }));
+    fireEvent.change(within(hostRow).getByLabelText('Rooms open at once'), { target: { value: '1' } });
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(tagOf(sent.at(-1)!, 'rev')).toBe('2'));
+    await waitFor(() => expect(screen.getByTestId('host-confirmed')).toHaveTextContent('The Keep has this'));
+    // The Keep is restored from a copy made before the change.
+    sent = sent.filter(e => tagOf(e, 'rev') !== '2');
+    cleanup();
+    await open();
+    hostRow = await screen.findByTestId('host-row');
+    await waitFor(() => expect(sent.at(-1)!.tags).toEqual(expect.arrayContaining([['rev', '3'], ['state', 'active'], ['rooms', '1']])));
+    await waitFor(() => expect(screen.getByTestId('host-disagreed')).toHaveTextContent('The Keep had gone back to older limits or an older end date than you set. It now has yours again.'));
+    expect(hostRow).toHaveTextContent('Up to 1 room, 10 guests in each');
   });
 
   it('asks before forgetting a Keep someone can still host on, and not otherwise', async () => {

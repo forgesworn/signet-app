@@ -204,7 +204,8 @@ export async function readDirectReports(http: DirectHttp, signer: Signer, origin
         || !Number.isSafeInteger(o.guests) || (o.guests as number) < 0) { ok = false; break; }
       rooms.push({ id: o.id, guests: o.guests as number });
     }
-    if (ok) out.push({ keep, grant: g.grant, host: g.host, rev: g.rev as number, state: g.state as HostReportState, rooms, at: now });
+    const expiration = g.state !== 'revoked' && Number.isSafeInteger(g.expiration) && (g.expiration as number) >= 0 ? g.expiration as number : undefined;
+    if (ok) out.push({ keep, grant: g.grant, host: g.host, rev: g.rev as number, state: g.state as HostReportState, rooms, at: now, ...(expiration !== undefined ? { expiration } : {}) });
   }
   return out;
 }

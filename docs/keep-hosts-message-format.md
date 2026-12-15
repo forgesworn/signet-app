@@ -119,15 +119,16 @@ Closing a room or withdrawing a grant ends access. It does not delete messages a
 
     {"v":1,"keep":<service key>,"grants":[{"grant":…,"host":…,"rev":…,"state":…,"open":[{"id":…,"guests":…}]}]}
 
-`state` is `active`, `grace` (run out, rooms still open), `ended` or `revoked`. Each open room has an opaque `id` made
+`state` is `active`, `grace` (run out, rooms still open), `ended` or `revoked`. A grant not withdrawn also carries its
+`rooms`, `guests`, `storage` and `expiration`; My Signet reads `expiration`. Each open room has an opaque `id` made
 by the node as 32 lowercase hex, which is not the room's name, and a count of guests. An entry with any other room id
 is not read, and no other id is sent in a 27675. Nobody is named, and one person with two devices
 counts twice. My Signet reads the report after each change and whenever the Keep's page opens, and shows rooms as
 "Room 1", "Room 2" in the order it first saw them.
 
 A grant the report lists as `active` or `grace` that this phone doesn't hold (made on another phone, or before a
-reinstall or Forget this Keep) is taken in and shown, so that it can be seen and stopped. Its limits and end date are
-not in the report, so the screen says they aren't known here; setting new limits makes it an ordinary grant, and a
+reinstall or Forget this Keep) is taken in and shown, so that it can be seen and stopped. My Signet doesn't take
+its limits from the report, so the screen says they aren't known here; setting new limits makes it an ordinary grant, and a
 withdrawal is numbered above the `rev` the report gave. Forget this Keep asks first while anyone can still host,
 and a withdrawal the Keep hasn't confirmed counts: forgetting the Keep would mean it is never sent.
 
@@ -135,6 +136,12 @@ A grant withdrawn on this phone that the report shows `active` or `grace` (the p
 older copy) means the two disagree. The withdrawal is sent again at once, numbered above both the phone's and the
 report's `rev`, and the screen says the Keep still had them hosting. Sending it once too often is harmless: the node
 answers that it is already withdrawn.
+
+Where a grant made on this phone stands goes by the phone's own end date, unless the report has it in force for longer
+(it was extended on another phone): then the Keep's date wins, the host can still be stopped, and Forget this Keep
+counts them. And if the Keep confirmed the phone's last change and a later report shows an older `rev` (the Keep was
+restored from a copy made before the change), the Keep holds older limits or an older end date than the owner set: the
+phone's are sent again at once, numbered above both, and the screen says so.
 
 A change the node didn't answer is tried again when the Keep's page opens, or when the owner chooses "Check the Keep
 now"; otherwise at most every 10 minutes. Each message and the report stand alone: one the node refuses or answers

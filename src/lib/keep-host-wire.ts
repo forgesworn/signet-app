@@ -51,6 +51,8 @@ export interface HostRoomUse {
 /** How one host grant stands at the Keep. Counts only: nobody in a room is named. */
 export interface HostReport {
   keep: string; grant: string; host: string; rev: number; state: HostReportState; rooms: HostRoomUse[];
+  /** The end date the Keep holds, for a grant not withdrawn. Absent when the Keep didn't say. */
+  expiration?: number;
   /** The rumor's real time. */
   at: number;
 }

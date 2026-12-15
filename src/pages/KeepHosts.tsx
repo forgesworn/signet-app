@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CHILD_CANNOT_HOST, type HostChange } from '../lib/keep-service';
 import type { HostLimits } from '../lib/keep-host-wire';
 import {
-  confirmedText, hostNeedsAttention, hostPhase, isLiveHost, isOverHost, openRooms, pendingText, shownHosts, type StoredHost,
+  confirmedText, hostEnd, hostNeedsAttention, hostPhase, isLiveHost, isOverHost, openRooms, pendingText, shownHosts, type StoredHost,
 } from '../lib/keep-hosts';
 import type { HostCandidate, KeepChild } from '../lib/keep-personas';
 import type { StoredKeep } from '../lib/keep-store';
@@ -94,9 +94,12 @@ function endText(h: StoredHost, now: number): string {
     if (phase === 'ended') return 'The Keep says this is over.';
     return 'The Keep says they can host. This was set up on another phone, or before this one paired, so its limits and end date aren’t known here.';
   }
-  if (phase === 'grace') return `Ended ${day(h.expiration)}. Their rooms close on ${day(h.expiration + KEEP_HOST_GRACE_S)} unless you extend it.`;
-  if (phase === 'ended') return `Ended ${day(h.expiration)}`;
-  return hostNeedsAttention(h, now) ? `Ends soon, on ${day(h.expiration)}` : `Until ${day(h.expiration)}`;
+  const end = hostEnd(h) ?? h.expiration;
+  // The Keep has a later end date than this phone set: it was changed on another phone.
+  const elsewhere = end > h.expiration ? ' The Keep has this later date from another phone.' : '';
+  if (phase === 'grace') return `Ended ${day(end)}. Their rooms close on ${day(end + KEEP_HOST_GRACE_S)} unless you extend it.${elsewhere}`;
+  if (phase === 'ended') return `Ended ${day(end)}`;
+  return `${hostNeedsAttention(h, now) ? `Ends soon, on ${day(end)}` : `Until ${day(end)}`}${elsewhere ? `.${elsewhere}` : ''}`;
 }
 
 type Room = ReturnType<typeof openRooms>[number];
@@ -170,6 +173,13 @@ function HostRow({ host, now, busy, onChange }: {
             : 'The Keep still has them hosting, although this phone stopped them, so it is being asked again.'}
         </div>
       )}
+      {!host.revoked && host.disagreedAt !== undefined && (
+        <div role={host.confirmed ? undefined : 'alert'} data-testid="host-disagreed" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+          {host.confirmed
+            ? 'The Keep had gone back to older limits or an older end date than you set. It now has yours again.'
+            : 'The Keep has gone back to older limits or an older end date than you set here, so yours are being sent again.'}
+        </div>
+      )}
       {waiting && !over && <div style={muted} data-testid="host-waiting">{waiting}</div>}
       {!waiting && (live || host.revoked) && <div style={muted} data-testid="host-confirmed">{confirmedText(host, now)}</div>}
       {live && (
@@ -179,7 +189,7 @@ function HostRow({ host, now, busy, onChange }: {
         </>
       )}
       {mode === 'limits' && live ? (
-        <LimitsForm name={host.label} start={host.fromKeep ? DEFAULTS : host.limits} currentEnd={!host.fromKeep && host.expiration > now ? host.expiration : undefined} busy={busy} action="Save"
+        <LimitsForm name={host.label} start={host.fromKeep ? DEFAULTS : host.limits} currentEnd={!host.fromKeep && (hostEnd(host) ?? 0) > now ? hostEnd(host) : undefined} busy={busy} action="Save"
           onCancel={() => setMode(null)}
           onSubmit={(limits, expiration) => { void onChange({ kind: 'change', grant: host.grant, limits, expiration }, host.label).then(ok => { if (ok) setMode(null); }); }} />
       ) : mode === 'stop' && live ? (
