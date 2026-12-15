@@ -369,6 +369,26 @@ describe('Keep sharing', () => {
     await waitFor(() => expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting'));
   });
 
+  it('says so and stops the host again when the Keep has them hosting after this phone stopped them', async () => {
+    await open();
+    await letDaveHost();
+    let hostRow = await screen.findByTestId('host-row');
+    await within(hostRow).findByTestId('host-confirmed');
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    await waitFor(() => expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting'));
+    await waitFor(() => expect(screen.getByTestId('host-confirmed')).toHaveTextContent('The Keep has this'));
+    // The Keep is restored from an old copy: the grant is active there again.
+    const grant = tagOf(ofKind(27670)[0], 'grant')!;
+    sent.push({ kind: 27670, pubkey: O, tags: [['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '5'], ['state', 'active']] });
+    cleanup();
+    await open();
+    hostRow = await screen.findByTestId('host-row');
+    await waitFor(() => expect(sent.at(-1)!.tags).toEqual([['keep', K], ['grant', grant], ['p', FRIEND], ['rev', '6'], ['state', 'revoked']]));
+    await waitFor(() => expect(screen.getByTestId('host-disagreed')).toHaveTextContent('still had them hosting after you stopped them'));
+    expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting');
+  });
+
   it('asks before forgetting a Keep someone can still host on, and not otherwise', async () => {
     await open();
     await letDaveHost();

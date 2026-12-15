@@ -30,7 +30,7 @@ import {
   retryGames, setSection, unlinkPersona, type ReconcileContext,
 } from './keep-owners';
 import { closeRoomMessage, hostGrantMessage, validLimits, type HostLimits } from './keep-host-wire';
-import { addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost } from './keep-hosts';
+import { addHost, applyHostAnswer, applyHostReport, changeHost, closeRoom, forgetHost, hostsDue, markHostsSent, retryHost, revokeHost, type StoredHost } from './keep-hosts';
 import type { KeepPairLink } from './keep-link';
 import { KeepDirectError, claimDirect, directHttp, readDirectReports, readKeepInfo, sendDirect, type DirectHttp } from './keep-direct';
 import { DEFAULT_KEEP_GAME, isKeepGame } from './keep-games';
@@ -227,7 +227,22 @@ async function settleDirect(
     if (report) {
       assertCurrent(deps);
       const reports = await readDirectReports(http, backend, keep.direct, keep.keep, nowOf(deps));
-      await change(list => reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list));
+      // A withdrawal the report shows is still in force is sent again at once, not at the next opening.
+      let again: StoredHost[] = [];
+      await change(list => {
+        const next = reports.reduce((l, r) => applyHostReport(l, r, nowOf(deps)), list);
+        const k = findKeep(next, keep.keep);
+        if (!k) return next;
+        const due = { hosts: hostsDue(k, nowOf(deps)).hosts.filter(h => h.revoked && h.sentAt === 0 && h.disagreedAt !== undefined), closes: [] };
+        again = due.hosts;
+        return due.hosts.length ? withKeep(next, markHostsSent(k, due, nowOf(deps))) : next;
+      });
+      for (const h of again) {
+        assertCurrent(deps);
+        const answer = await sendDirect(http, backend, keep.direct, keep.keep, hostGrantMessage(backend, { ...h, keep: keep.keep }, nowOf(deps)), nowOf(deps));
+        sent++;
+        await change(list => applyHostAnswer(list, answer, nowOf(deps)));
+      }
     }
   } catch (e) {
     if (!(e instanceof KeepDirectError)) throw e;

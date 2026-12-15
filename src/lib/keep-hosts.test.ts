@@ -133,6 +133,23 @@ describe('host grants on a Keep', () => {
     expect(forgetHost(over, G, NOW + 1).hosts).toHaveLength(0);
   });
 
+  it('send a withdrawal again when the Keep still has the grant in force, above the Keep’s number, and say so', () => {
+    const stopped = apply(revokeHost(withHost(), G, NOW)!, answer(2));
+    expect(stopped.hosts![0].confirmed).toBe(true);
+    // A restore or rollback at the Keep: it reports the grant active again, at its own number.
+    const report = { keep: K, grant: G, host: HOST, rev: 6, state: 'active' as const, rooms: [], at: NOW + 60 };
+    const [keep] = applyHostReport([stopped], report, NOW + 60);
+    expect(keep.hosts![0]).toMatchObject({ revoked: true, confirmed: false, sentAt: 0, rev: 7, disagreedAt: NOW + 60 });
+    expect(hostsDue(keep, NOW + 60).hosts).toHaveLength(1);
+    expect(parseStoredKeeps(JSON.parse(JSON.stringify([keep])))).toEqual([keep]);
+    // Confirmed again: it stays withdrawn, and a report agreeing changes nothing more.
+    const again = apply(keep, { ...answer(7), at: NOW + 61 });
+    expect(again.hosts![0].confirmed).toBe(true);
+    expect(applyHostReport([again], { ...report, rev: 7, state: 'revoked', at: NOW + 62 }, NOW + 62)[0].hosts![0]).toMatchObject({ confirmed: true, rev: 7 });
+    // A report from before the withdrawal was made doesn't count.
+    expect(applyHostReport([stopped], { ...report, at: NOW - 10 }, NOW)[0].hosts![0].confirmed).toBe(true);
+  });
+
   describe('closing one room', () => {
     const report = { keep: K, grant: G, host: HOST, rev: 1, state: 'active' as const, rooms: [{ id: 'a', guests: 3 }, { id: 'b', guests: 1 }], at: NOW };
     const closed = () => closeRoom(applyHostReport([withHost()], report, NOW)[0], G, 'a', NOW)!;

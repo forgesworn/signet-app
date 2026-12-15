@@ -60,6 +60,11 @@ export interface StoredHost extends Pending {
    * it an ordinary grant.
    */
   fromKeep?: true;
+  /**
+   * When a report showed the grant still in force after it was withdrawn here (a restore, or the Keep rolled back).
+   * The withdrawal is then sent again.
+   */
+  disagreedAt?: number;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -91,6 +96,7 @@ export function isStoredHost(v: unknown): v is StoredHost {
     && int(h.expiration) && int(h.createdAt) && typeof h.revoked === 'boolean' && (h.report === undefined || isReport(h.report))
     && (h.closing === undefined || (Array.isArray(h.closing) && h.closing.every(c => !!c && typeof c === 'object' && typeof c.room === 'string' && isAsked(c))))
     && (h.roomsSeen === undefined || int(h.roomsSeen)) && (h.fromKeep === undefined || h.fromKeep === true)
+    && (h.disagreedAt === undefined || int(h.disagreedAt))
     && (h.roomNumbers === undefined || (!!h.roomNumbers && typeof h.roomNumbers === 'object' && !Array.isArray(h.roomNumbers)
       && Object.values(h.roomNumbers).every(n => int(n) && n >= 1)));
 }
@@ -279,11 +285,17 @@ export function applyHostReport(list: readonly StoredKeep[], report: HostReport,
     };
     return applyHostReport(withKeep(list, { ...keep, hosts: [...(keep.hosts ?? []), taken] }), report, now);
   }
-  const found = held;
+  let found = held;
   if (!found || found.host !== report.host) return list as StoredKeep[];
   const at = clampAckTime(report.at, now);
   // One of the same second is taken too: a Keep can be asked twice within it.
   if (found.report && at < found.report.at) return list as StoredKeep[];
+  // Withdrawn here but still in force at the Keep: the two disagree, so the withdrawal goes again, above the Keep's
+  // number. Sending it once too often does no harm: the Keep answers that it is already withdrawn.
+  if (found.revoked && (report.state === 'active' || report.state === 'grace') && at >= found.composedAt
+    && (found.confirmed || found.refused !== undefined || report.rev >= found.rev)) {
+    found = { ...withoutAnswer(found), ...nextRev({ ...found, rev: Math.max(found.rev, report.rev) }, now), disagreedAt: at };
+  }
   // A room that has left the report is closed, whoever closed it.
   const { closing, roomNumbers: _numbers, ...rest } = found;
   const still = closing?.filter(c => report.rooms.some(r => r.id === c.room));

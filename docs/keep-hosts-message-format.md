@@ -120,6 +120,11 @@ reinstall or Forget this Keep) is taken in and shown, so that it can be seen and
 not in the report, so the screen says they aren't known here; setting new limits makes it an ordinary grant, and a
 withdrawal is numbered above the `rev` the report gave. Forget this Keep asks first while anyone can still host.
 
+A grant withdrawn on this phone that the report shows `active` or `grace` (the phone or the Keep was restored from an
+older copy) means the two disagree. The withdrawal is sent again at once, numbered above both the phone's and the
+report's `rev`, and the screen says the Keep still had them hosting. Sending it once too often is harmless: the node
+answers that it is already withdrawn.
+
 A change the node didn't answer is tried again when the Keep's page opens, or when the owner chooses "Check the Keep
 now"; otherwise at most every 10 minutes.
 

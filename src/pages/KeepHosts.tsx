@@ -163,6 +163,13 @@ function HostRow({ host, now, busy, onChange }: {
       <div style={heading}>{host.label}</div>
       {host.label !== shortNpub(host.host) && <div style={muted}>{shortNpub(host.host)}</div>}
       <div role={hostNeedsAttention(host, now) ? 'alert' : undefined} style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 500 }}>{endText(host, now)}</div>
+      {host.revoked && host.disagreedAt !== undefined && (
+        <div role={host.confirmed ? undefined : 'alert'} data-testid="host-disagreed" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+          {host.confirmed
+            ? 'The Keep still had them hosting after you stopped them here. It has now confirmed they’ve stopped.'
+            : 'The Keep still has them hosting, although this phone stopped them, so it is being asked again.'}
+        </div>
+      )}
       {waiting && !over && <div style={muted} data-testid="host-waiting">{waiting}</div>}
       {!waiting && (live || host.revoked) && <div style={muted} data-testid="host-confirmed">{confirmedText(host, now)}</div>}
       {live && (
