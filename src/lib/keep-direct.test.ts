@@ -16,7 +16,7 @@ const published = vi.fn();
 vi.mock('./relay-publish', async () => ({ ...await vi.importActual<object>('./relay-publish'), publishWrappedToRelays: (...a: unknown[]) => { published(...a); return []; } }));
 
 import { parseKeepAddress, parseNodePairLink, readDirectReports, type DirectHttp, type DirectResponse } from './keep-direct';
-import { changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
+import { PairedNotSavedError, changeHosts, loadStoredKeeps, openKeep, pairDirectKeep, type KeepDeps } from './keep-service';
 import { LocalSigningBackend } from './signing-backend';
 
 const OWNER_HEX = '0'.repeat(63) + '2';
@@ -128,6 +128,18 @@ describe('a Keep paired with its room node', () => {
     // A name the owner gave it stays.
     (row as Array<{ name: string }>)[0].name = 'Kitchen Keep';
     expect(await pairDirectKeep(deps(), ORIGIN, O, CODE)).toMatchObject({ direct: ORIGIN, name: 'Kitchen Keep' });
+  });
+
+  it('says the node took the persona as owner when the claim went through but the Keep couldn’t be saved', async () => {
+    // The app locks the moment the claim is answered.
+    const locked = { ...deps(), isCurrent: () => posts('/claim').length === 0 };
+    const err = await pairDirectKeep(locked, ORIGIN, O, CODE).catch(e => e);
+    expect(err).toBeInstanceOf(PairedNotSavedError);
+    expect(row).toBeNull();
+    // Locked before the claim: nothing went to the node, so it is not that error.
+    const early = await pairDirectKeep({ ...deps(), isCurrent: () => false }, ORIGIN, O, CODE).catch(e => e);
+    expect(early).not.toBeInstanceOf(PairedNotSavedError);
+    expect(posts('/claim')).toHaveLength(1);
   });
 
   it('refuses a node that answers for another address or cannot share rooms, before anything is claimed', async () => {

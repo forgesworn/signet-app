@@ -12,7 +12,7 @@ import type { EffectiveContact } from '../types';
 import { parseKeepPairLink, type KeepPairLink } from '../lib/keep-link';
 import {
   NotAnOwnerError, OwnerChangeRefusedError, PersonaNotAvailableError, ackPersonas, catchUp, changeHosts, changeOwners, claimKeep, createInvite,
-  forgetKeep, keepShareLink, loadStoredKeeps, openKeep, pairDirectKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
+  PairedNotSavedError, forgetKeep, keepShareLink, loadStoredKeeps, openKeep, pairDirectKeep, resendClaim, resendInvite, retryGamesInvite, revokeInvite, revokePass,
   setReturnPasses, watchAcks,
   type HostChange, type KeepDeps, type OwnerChange,
 } from '../lib/keep-service';
@@ -216,6 +216,8 @@ export function AddKeep({ host, known, onDone, onCancel }: {
       onDone((await pairDirectKeep(host.deps, origin, persona.pubkey, code)).keep);
     } catch (e) {
       setError(e instanceof KeepDirectError ? directErrorText(e.code)
+        : e instanceof PairedNotSavedError
+          ? `The Keep now counts ${persona.name} as its owner, but this phone couldn’t save it. Run pair on the Keep again and paste the new link to finish.`
         : e instanceof PersonaNotAvailableError ? NOT_AVAILABLE
         : e instanceof KeepsUnreadableError ? KEEPS_UNREADABLE_TEXT : 'Something went wrong. Nothing was changed.');
     } finally {

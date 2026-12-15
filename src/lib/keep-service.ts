@@ -70,6 +70,15 @@ function assertCurrent(deps: KeepDeps): void {
   if (deps.isCurrent?.() === false) throw new KeepSessionEndedError();
 }
 
+/**
+ * The room node took the persona as its owner, but the Keep couldn't then be saved on this phone (the app locked, or
+ * the saved Keeps couldn't be read or written). The owner has changed at the node, so "nothing was changed" would be
+ * wrong. Pairing again with a fresh link from the same persona finishes it.
+ */
+export class PairedNotSavedError extends Error {
+  constructor(readonly cause: unknown) { super('The Keep took this persona as its owner, but it was not saved here'); }
+}
+
 export class PersonaNotAvailableError extends Error {
   constructor() { super('Not available for this persona yet'); }
 }
@@ -187,7 +196,16 @@ export async function pairDirectKeep(deps: KeepDeps, origin: string, persona: st
     // node ever lets anyone else read a report, this check must change.
     try { await readDirectReports(http, backend, origin, serviceKey, nowOf(deps)); } catch { throw e; }
   }
-  assertCurrent(deps);
+  // From here the node counts this persona as its owner, whatever happens on this phone.
+  try {
+    assertCurrent(deps);
+    return await saveDirectKeep(deps, serviceKey, origin, persona);
+  } catch (e) {
+    throw new PairedNotSavedError(e);
+  }
+}
+
+async function saveDirectKeep(deps: KeepDeps, serviceKey: string, origin: string, persona: string): Promise<StoredKeep> {
   let out: StoredKeep | undefined;
   await updateStoredKeeps(deps.encryptionKey, list => {
     const found = findKeep(list, serviceKey);

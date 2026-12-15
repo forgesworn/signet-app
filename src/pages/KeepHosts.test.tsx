@@ -156,6 +156,16 @@ describe('Pairing with a Keep’s room node', () => {
     expect(row).toBeNull();
   });
 
+  it('doesn’t say nothing was changed when the Keep took the persona as owner but this phone couldn’t save it', async () => {
+    const h = host();
+    h.deps = { ...h.deps, isCurrent: () => claims.length === 0 };
+    await paste(h, pairLink());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The Keep now counts Anon as its owner, but this phone couldn’t save it. Run pair on the Keep again');
+    expect(alert).not.toHaveTextContent('Nothing was changed');
+    expect(row).toBeNull();
+  });
+
   it('claims nothing when the check is declined, and does not take the link where sharing is not offered', async () => {
     await paste(host({ confirmClaim: vi.fn(async () => false) }), pairLink());
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was sent');
