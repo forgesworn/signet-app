@@ -25,7 +25,7 @@ import { KEEP_MAX_OWNER_PERSONAS } from '../lib/keep-wire';
 import { hostCandidates, inviteCandidates, passPlayerName, type KeepChild } from '../lib/keep-personas';
 import { KeepHosts } from './KeepHosts';
 import { KeepDirectError, directErrorText, parseNodePairLink } from '../lib/keep-direct';
-import { isLiveHost } from '../lib/keep-hosts';
+import { isOverHost } from '../lib/keep-hosts';
 import { shareInviteLink } from '../lib/keep-share';
 import { relayHostLabel } from '../lib/relay-url';
 import { forgetGameChoice, gamesOffered, keepGameName, loadGameChoice, pickGame, saveGameChoice } from '../lib/keep-games';
@@ -489,8 +489,10 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
   const actorIsOwner = !!actor && isActiveOwner(keep, actor.pubkey);
   const canAct = actorIsOwner && host.canSign(actor.pubkey);
   const canSign = host.canSign(keep.claimedBy);
-  // Forgetting a Keep someone can still host on asks first: it doesn't stop them.
-  const stillHosting = (keep.hosts ?? []).filter(h => isLiveHost(h, now));
+  // Forgetting a Keep someone can still host on asks first: it doesn't stop them. A stop the Keep hasn't confirmed
+  // counts, as the Remove from list button does: forgetting would mean it is never sent.
+  const stillHosting = (keep.hosts ?? []).filter(h => !isOverHost(h, now));
+  const stopsUnconfirmed = stillHosting.some(h => h.revoked);
   const [askingForget, setAskingForget] = useState(false);
   // The room node can only be reached from the app (see `hosting.inApp`).
   const sharingHere = host.hosting?.inApp === true;
@@ -646,6 +648,7 @@ export function KeepDetail({ host, keep, note, setKeeps, onBack, onGone, prefill
               <p role="alert" data-testid="forget-hosting" style={{ fontSize: '0.85rem', margin: '8px 0 0' }}>
                 {stillHosting.length === 1 ? '1 person can' : `${stillHosting.length} people can`} still host rooms here. Forgetting the Keep on this
                 phone doesn’t stop that. Stop them first, or pair again later to see them here.
+                {stopsUnconfirmed && ' The Keep hasn’t yet confirmed a stop you sent, and forgetting it now means the stop is never sent.'}
               </p>
             ) : <p style={{ ...muted, margin: '8px 0 0' }}>Forgetting it here changes nothing on the Keep. Stop each host first.</p>}
           </div>

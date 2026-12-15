@@ -443,6 +443,30 @@ describe('Keep sharing', () => {
     await waitFor(() => expect((row as unknown[]).length).toBe(0));
   });
 
+  it('asks before forgetting a Keep whose stop it hasn’t confirmed, as the stop would never be sent', async () => {
+    await open();
+    await letDaveHost();
+    const hostRow = await screen.findByTestId('host-row');
+    await within(hostRow).findByTestId('host-confirmed');
+    // The Keep is away when Stop is pressed.
+    reachable = false;
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    fireEvent.click(within(hostRow).getByRole('button', { name: 'Stop hosting' }));
+    await waitFor(() => expect(screen.getByTestId('host-row')).toHaveTextContent('Stopped hosting'));
+    expect(screen.getByTestId('host-waiting')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    expect(screen.getByTestId('forget-hosting')).toHaveTextContent('1 person can still host rooms here');
+    expect(screen.getByTestId('forget-hosting')).toHaveTextContent('forgetting it now means the stop is never sent');
+    expect((row as unknown[]).length).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Once the Keep confirms the stop, forgetting needs no question.
+    reachable = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check the Keep now' }));
+    await waitFor(() => expect(screen.getByTestId('host-confirmed')).toHaveTextContent('The Keep has this'));
+    fireEvent.click(screen.getByRole('button', { name: 'Forget this Keep' }));
+    await waitFor(() => expect((row as unknown[]).length).toBe(0));
+  });
+
   it('offers no way to block a key or set space for files yet', async () => {
     await open();
     expect(screen.queryByText(/Blocked keys/)).toBeNull();

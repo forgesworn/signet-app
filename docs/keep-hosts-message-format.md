@@ -122,7 +122,8 @@ counts twice. My Signet reads the report after each change and whenever the Keep
 A grant the report lists as `active` or `grace` that this phone doesn't hold (made on another phone, or before a
 reinstall or Forget this Keep) is taken in and shown, so that it can be seen and stopped. Its limits and end date are
 not in the report, so the screen says they aren't known here; setting new limits makes it an ordinary grant, and a
-withdrawal is numbered above the `rev` the report gave. Forget this Keep asks first while anyone can still host.
+withdrawal is numbered above the `rev` the report gave. Forget this Keep asks first while anyone can still host,
+and a withdrawal the Keep hasn't confirmed counts: forgetting the Keep would mean it is never sent.
 
 A grant withdrawn on this phone that the report shows `active` or `grace` (the phone or the Keep was restored from an
 older copy) means the two disagree. The withdrawal is sent again at once, numbered above both the phone's and the
