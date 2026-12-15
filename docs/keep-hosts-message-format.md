@@ -179,5 +179,6 @@ device key is made for one room, so it does not link a guest across rooms.
   sharing. My Signet stops a different persona before anything is sent.
 - **Pairing is by pasting the link.** Add a Keep has no scanner.
 - **Own personas.** A host can't be one of the account's own personas, including one whose key is held by a remote
-  signer, and the account's real-identity key, whether or not it has been activated. A persona this phone doesn't know about at all (one added on another device and not yet here) can't be told
-  apart from anyone else.
+  signer, and the account's real-identity key, whether or not it has been activated. A persona added on another
+  device is refused once the personas sync has brought it here, with or without its key and even when hidden; until
+  then this phone can't tell it apart from anyone else.
