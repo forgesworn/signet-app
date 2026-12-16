@@ -2253,8 +2253,10 @@ async function writeDependantRecord(dependant: DependantIdentity, encryptionKey:
       }
     : undefined;
   // App-bunker endpoint — symmetric encryption for the transport
-  // private key + the in-flight pairing secret. The pairings array is
-  // public-pubkey + label/origin/timestamps only, so it stays in the clear.
+  // private key + the in-flight pairing secret. The pairings array holds no
+  // secret, so it stays in the clear: per app, its public client pubkey,
+  // label, origin, timestamps, role (`kind`) and the relays it was paired
+  // through (`relayUrls`, where the listener may sign in as the endpoint).
   const encAppEndpoint = dependant.appBunkerEndpoint
     ? {
         ...dependant.appBunkerEndpoint,
@@ -2538,7 +2540,9 @@ export function deleteDependant(pubkey: string, encryptionKey?: string): Promise
 //
 // All helpers below load/save through the existing dependant CRUD path so
 // the privateKey + pairingSecret stay encrypted-at-rest. The `pairings`
-// array is clear (only public pubkey, label, origin, timestamps).
+// array is in the clear and holds no secret: per app, its public client
+// pubkey, label, origin, timestamps, role (`kind`) and the relays it was
+// paired through (`relayUrls`).
 
 /**
  * Load the dependant record (decrypted) for the helpers below. Throws if
