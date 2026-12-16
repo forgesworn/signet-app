@@ -110,9 +110,21 @@ export function ContactPictureCrop({ file, onUse, onCancel, title = CROP_TITLE, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picture, frame]);
 
+  // Capture keeps a drag tracking once it leaves the frame; the gesture works
+  // without it. Both calls throw NotFoundError when the pointer is no longer
+  // active (it lifted before this handler ran), so a failure is ignored.
+  function capturePointer(el: HTMLDivElement, id: number, capture: boolean) {
+    try {
+      if (capture) el.setPointerCapture?.(id);
+      else el.releasePointerCapture?.(id);
+    } catch {
+      // The pointer has already gone.
+    }
+  }
+
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    capturePointer(e.currentTarget, e.pointerId, true);
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -143,7 +155,7 @@ export function ContactPictureCrop({ file, onUse, onCancel, title = CROP_TITLE, 
 
   function onPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
     pointers.current.delete(e.pointerId);
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    capturePointer(e.currentTarget, e.pointerId, false);
   }
 
   const scale = rect ? frame / rect.side : 1;

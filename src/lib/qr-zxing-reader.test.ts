@@ -35,7 +35,7 @@ describe('zxing reader (real wasm)', () => {
     (globalThis as { self?: unknown }).self = { location: { href: 'file:///' } };
     const { loadZxingReader } = await import('./qr-zxing-reader');
     // Node has no fetch for file URLs, so hand the module the bytes directly.
-    const wasmBinary = readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'));
+    const wasmBinary = Uint8Array.from(readFileSync(require.resolve('zxing-wasm/reader/zxing_reader.wasm'))).buffer;
     read = await loadZxingReader(undefined, { wasmBinary });
   }, 30_000);
 
