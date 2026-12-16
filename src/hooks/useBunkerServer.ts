@@ -78,6 +78,8 @@ import { isNativeApp } from '../lib/native';
 import { markAnswered, wasAnswered, subscribeAnswered } from '../lib/bunker-answered-store';
 import { declaredAppOf, normaliseName, previewOf, type DeclaredApp } from '../lib/bunker-request-detail';
 import { UNKNOWN_APP_NAME } from '../lib/bunker-display';
+import { createSocketRelayAuth, isAuthRequired, type SocketRelayAuth } from '../lib/relay-auth';
+import { pairingUsesRelay, withPairingRelay } from '../lib/pairing-relays';
 
 /** What unpaired apps said about themselves are remembered for at most this many clients. */
 const DECLARED_APPS_CAP = 50;
@@ -119,6 +121,29 @@ const devLog = (...args: unknown[]): void => {
 
 function normaliseRelayUrl(url: string): string {
   return url.trim().toLowerCase().replace(/\/+$/, '');
+}
+
+/**
+ * Whether `route`'s key has a pairing recorded on `relayUrl` (pairing-relays.ts):
+ * a connected client bound to this owner persona, or one of a dependant app
+ * endpoint's pairings. Read from storage each time, so a pairing saved a moment
+ * ago counts. Child-device, child-direct and bot routes record no relay, so
+ * they never sign in to a relay that asks for AUTH.
+ */
+async function routePairedOnRelay(route: BunkerRoute, relayUrl: string, appPairingsKey: string | null | undefined): Promise<boolean> {
+  try {
+    if (route.source === 'bot' || route.childGate) return false;
+    if (!route.dependantId) {
+      const key = route.pubkey.toLowerCase();
+      const clients = await db.listConnectedClients();
+      return clients.some(c => c.boundPubkey?.toLowerCase() === key && pairingUsesRelay(c.relayUrls, relayUrl));
+    }
+    if (route.routeKind !== 'app' || !appPairingsKey) return false;
+    const pairings = await db.listAppBunkerPairings(route.dependantId, appPairingsKey);
+    return pairings.some(p => pairingUsesRelay(p.relayUrls, relayUrl));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -329,6 +354,8 @@ interface ActiveSignRequest {
   origin: string | null;
   /** The unauthenticated self-declared name the card showed, saved by "Always" when no row exists. */
   declaredName?: string;
+  /** The relay this request arrived on, recorded on the row "Always" saves. */
+  arrivedOn?: string;
   crypto?: undefined;
 }
 
@@ -339,6 +366,8 @@ interface ActiveCryptoRequest {
   clientPubkey: string;
   route: BunkerRoute;
   declaredName?: string;
+  /** The relay this request arrived on, recorded on the row "Always" saves. */
+  arrivedOn?: string;
   crypto: { method: BunkerCryptoMethod; peerPubkey: string; payload: string };
 }
 
@@ -385,6 +414,8 @@ interface Options {
     clientPubkey: string,
     label: string,
     origin?: string,
+    /** The relay this `connect` arrived on, to record on the pairing. */
+    relayUrl?: string,
   ) => Promise<void>;
   /**
    * Dependency for app-route per-request gating: the encryption key
@@ -422,6 +453,8 @@ interface Options {
     appName: string;
     origin: string;
     signingPubkey: string;
+    /** The relay this `connect` arrived on, to record on the pairing. */
+    relayUrl?: string;
   }) => Promise<void>;
   /**
    * Fires the FIRST time a dependant crosses the per-minute sign-request
@@ -662,9 +695,15 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   // when they change. The effect-teardown closes them.
   const wsRef = useRef<WebSocket | null>(null);
   const subIdRef = useRef<string | null>(null);
+  // The socket's relay sign-in (AUTH) and the one-key subscriptions opened
+  // after it; see openSocket. Closed with the socket. `refreshSignIn` looks
+  // again for keys newly paired on the socket's relay.
+  const socketAuthRef = useRef<{ auth: SocketRelayAuth; keySubIds: Set<string>; refreshSignIn: () => void } | null>(null);
   // Keep only encrypted, signed replies. A relay OK retires them; a reconnect
   // republishes the same event (and never signs the user action a second time).
-  const responseOutboxRef = useRef<Map<string, { event: NostrEvent; expiresAt: number; sentOn?: WebSocket; inboundEventId?: string }>>(new Map());
+  // `authRetriedOn`: the socket on which a reply refused with auth-required
+  // was signed in for and sent once more (never twice on one socket).
+  const responseOutboxRef = useRef<Map<string, { event: NostrEvent; expiresAt: number; sentOn?: WebSocket; inboundEventId?: string; authRetriedOn?: WebSocket }>>(new Map());
   const responseGenerationRef = useRef(0);
   const liveConnectionConfigRef = useRef({ enabled, relayUrl, routesKey: routesKey(routes), reconnectNonce });
   liveConnectionConfigRef.current = { enabled, relayUrl, routesKey: routesKey(routes), reconnectNonce };
@@ -797,7 +836,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   );
 
   /** Dispatch an inbound kind-24133 event to the right handler. */
-  const handleInboundEvent = useCallback(async (event: NostrEvent) => {
+  const handleInboundEvent = useCallback(async (event: NostrEvent, arrivedOn?: string) => {
     // A request is handled across many awaits. If the phone locks meanwhile,
     // the queue and the declared-app hints have already been cleared: whatever
     // this call would still add (a queue entry holding a plaintext preview, a
@@ -1005,6 +1044,13 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try { await db.saveConnectedClient({ ...scopedClient, boundPubkey: routePubkey }); }
         catch { /* binding is retried on the next request */ }
       }
+      // A paired app's `connect` records the relay it arrived on: on a relay
+      // that asks for AUTH, this persona signs in only where it is paired.
+      if (request.method === 'connect' && arrivedOn && (!bound || bound === routePubkey)) {
+        try { await db.addConnectedClientRelay(request.clientPubkey, arrivedOn); }
+        catch { /* recorded on the next connect */ }
+        if (stale()) { unmark(); return; }
+      }
     }
 
     // Standard connect params[2] is the requested permissions string. Some
@@ -1050,6 +1096,11 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             try {
               const pairings = await db.listAppBunkerPairings(route.dependantId, key);
               if (pairingMatches(pairings, request.clientPubkey)) {
+                // Record the relay this connect arrived on, without holding the ACK.
+                if (arrivedOn) {
+                  void db.addAppBunkerPairingRelay(route.dependantId, request.clientPubkey, arrivedOn, key)
+                    .then(() => socketAuthRef.current?.refreshSignIn(), () => { /* recorded on the next connect */ });
+                }
                 await reply(route.backend, request.clientPubkey, request.id, 'ack');
                 return;
               }
@@ -1078,13 +1129,14 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           let bindError: string | null = null;
           if (bindApp) {
             try {
-              await bindApp(dependantId, request.clientPubkey.toLowerCase(), meta.label, meta.origin);
+              await bindApp(dependantId, request.clientPubkey.toLowerCase(), meta.label, meta.origin, arrivedOn);
             } catch (err) {
               const message = err instanceof Error ? err.message : 'pairing failed';
               bindError = message;
             }
           }
           bindingInFlightRef.current.delete(flightKey);
+          if (!bindError) socketAuthRef.current?.refreshSignIn();
           if (bindError) {
             // Surface the cap rejection (and any other persistence error)
             // back to the client so the consumer-side pair UI can render
@@ -1176,6 +1228,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               appName: meta.label || authPairing.appName,
               origin: meta.origin || authPairing.origin,
               signingPubkey: authPairing.signingPubkey,
+              ...(arrivedOn ? { relayUrl: arrivedOn } : {}),
             });
           } catch {
             // Persistence failed. Do NOT ACK this as paired: owner-route
@@ -1369,6 +1422,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             clientPubkey: request.clientPubkey,
             route,
             ...(declared?.name ? { declaredName: declared.name } : {}),
+            ...(arrivedOn ? { arrivedOn } : {}),
             crypto: { method, peerPubkey, payload },
           });
           const entry: PendingCryptoApproval = {
@@ -1898,6 +1952,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       scope,
       origin,
       ...(kinterestChildName ? { kinterestChildName } : {}),
+      ...(arrivedOn ? { arrivedOn } : {}),
     });
     const existing = route.dependantId ? undefined : await db.getConnectedClient(request.clientPubkey);
     // The queue was cleared while that lookup ran: nothing of this request may land.
@@ -1992,6 +2047,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try {
           const now = Math.floor(Date.now() / 1000);
           if (decision === 'approve-always') {
+            const relayUrls = req.arrivedOn ? withPairingRelay(client?.relayUrls, req.arrivedOn) : client?.relayUrls;
             await db.saveConnectedClient({
               ...(client?.permissions !== undefined ? { permissions: client.permissions } : {}),
               clientPubkey: req.clientPubkey,
@@ -2001,6 +2057,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               lastSeenAt: now,
               allowAlways: true,
               boundPubkey: client?.boundPubkey ?? req.route.pubkey.toLowerCase(),
+              ...(relayUrls?.length ? { relayUrls } : {}),
             });
           } else if (client) {
             await db.saveConnectedClient({ ...client, lastSeenAt: now });
@@ -2127,7 +2184,9 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             const now = Math.floor(Date.now() / 1000);
             const existing = await db.getConnectedClient(req.clientPubkey);
             // Rebuilt field by field, so a stored `askToSign` is dropped: the
-            // user just chose "Allow always" for this app.
+            // user just chose "Allow always" for this app. Its relays are kept,
+            // with the one this request arrived on.
+            const relayUrls = req.arrivedOn ? withPairingRelay(existing?.relayUrls, req.arrivedOn) : existing?.relayUrls;
             await db.saveConnectedClient({
               ...(existing?.permissions !== undefined ? { permissions: existing.permissions } : {}),
               clientPubkey: req.clientPubkey,
@@ -2137,6 +2196,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               lastSeenAt: now,
               allowAlways: true,
               boundPubkey: existing?.boundPubkey ?? req.route.pubkey.toLowerCase(),
+              ...(relayUrls?.length ? { relayUrls } : {}),
             });
           }
         } catch { /* allowAlways persistence is best-effort; never leak internals */ }
@@ -2257,10 +2317,72 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       }
       wsRef.current = ws;
 
+      // Relay sign-in (AUTH). Only when the relay refuses the subscription
+      // with auth-required, never merely because it sent a challenge: a relay
+      // that does not need it gets no signature, and a key on another device
+      // is not asked on every reconnect. A sign-in proves to the relay that
+      // this device holds the key, so a key signs in only where it has a
+      // pairing (a connected app or client) recorded on this relay; see
+      // pairing-relays.ts. Any other persona or dependant endpoint stays
+      // unproven here, and its subscription stays refused. Each key signs in
+      // through its own route backend (the one that signs its kind 24133
+      // replies) and gets a subscription of its own: a relay can insist that
+      // a signer subscribes for exactly the key it signed in as. A key is
+      // tried at most once per socket. A pairing saved while the socket is
+      // open (a nostrconnect approval saves it after the listener opens) is
+      // picked up through `refreshSignIn`.
+      const auth = createSocketRelayAuth(relayUrl, frame => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(frame);
+      });
+      const keySubIds = new Set<string>();
+      const triedKeys = new Set<string>();
+      let filter: { kinds: number[]; '#p': string[]; since: number } | null = null;
+      let signInWanted = false;
+      let checking = false;
+      let checkAgain = false;
+      const isOurSub = (id: unknown) => id === subId || (typeof id === 'string' && keySubIds.has(id));
+      const socketLive = () => !cancelled && wsRef.current === ws;
+      const signInPairedRoutes = async (): Promise<void> => {
+        if (!signInWanted || !socketLive() || !auth.challenge || !filter) return;
+        if (checking) { checkAgain = true; return; }
+        checking = true;
+        try {
+          do {
+            checkAgain = false;
+            const base = filter;
+            for (let i = 0; i < pubkeys.length; i++) {
+              const pubkey = pubkeys[i];
+              const key = pubkey.toLowerCase();
+              if (triedKeys.has(key)) continue;
+              const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
+              if (!route || !(await routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current))) continue;
+              if (!socketLive()) return;
+              triedKeys.add(key);
+              devLog(`[bunker-serve] relay asked for sign-in; signing in ${key.slice(0, 8)}, paired on this relay`);
+              void auth.authenticate(pubkey, route.backend).then(result => {
+                if (!socketLive()) return;
+                if (!result.ok) {
+                  devLog('[bunker-serve] relay sign-in failed:', result.reason);
+                  setServeStatus(s => ({ ...s, lastNotice: `Relay sign-in failed: ${result.reason}` }));
+                  return;
+                }
+                const keySubId = `${subId}-${i}`;
+                keySubIds.add(keySubId);
+                try { ws.send(JSON.stringify(['REQ', keySubId, { ...base, '#p': [pubkey] }])); } catch { /* close triggers backoff */ }
+                flushResponses();
+              });
+            }
+          } while (checkAgain && socketLive());
+        } finally {
+          checking = false;
+        }
+      };
+      socketAuthRef.current = { auth, keySubIds, refreshSignIn: () => { void signInPairedRoutes(); } };
+
       ws.onopen = () => {
         // Reset the backoff on each successful connection.
         attempt = 0;
-        const filter = {
+        filter = {
           kinds: [24133],
           '#p': pubkeys,
           // Native looks back 5 min (the request freshness bound) so a page
@@ -2284,7 +2406,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         // rejected REQ) — exactly what a silent serve bug needs surfaced.
         if (!cancelled) {
           const isNotice = tag === 'NOTICE' && typeof rest[0] === 'string';
-          const isOurEvent = tag === 'EVENT' && rest[0] === subId;
+          const isOurEvent = tag === 'EVENT' && isOurSub(rest[0]);
           if (isNotice) devLog('[bunker-serve] relay NOTICE:', rest[0]);
           setServeStatus(s => ({
             ...s,
@@ -2295,14 +2417,61 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           }));
         }
         if (tag === 'OK' && typeof rest[0] === 'string' && typeof rest[1] === 'boolean') {
+          if (auth.handleOk(rest[0], rest[1], rest[2])) return;
+          const id = rest[0];
+          const entry = responseOutboxRef.current.get(id);
+          // A reply refused until the relay knows its key: when that key is
+          // paired on this relay, sign in as it (through its route backend)
+          // and send the reply once more on this socket. A key with no pairing
+          // here signs nothing, and the reply is dropped.
+          if (!rest[1] && entry && isAuthRequired(rest[2]) && entry.authRetriedOn !== ws && auth.challenge) {
+            const route = routesRef.current.find(r => r.pubkey.toLowerCase() === entry.event.pubkey.toLowerCase());
+            if (route) {
+              entry.authRetriedOn = ws;
+              const current = () => socketLive() && responseOutboxRef.current.get(id) === entry;
+              void (async () => {
+                const paired = await routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current);
+                if (!current()) return;
+                if (!paired) {
+                  responseOutboxRef.current.delete(id);
+                  setServeStatus(s => ({ ...s, lastNotice: 'Reply not sent: the relay asks for sign-in and this key has no pairing on it' }));
+                  return;
+                }
+                const result = await auth.authenticate(entry.event.pubkey, route.backend);
+                if (!current()) return;
+                if (!result.ok) {
+                  responseOutboxRef.current.delete(id);
+                  setServeStatus(s => ({ ...s, lastNotice: `Relay sign-in failed: ${result.reason}` }));
+                  return;
+                }
+                entry.sentOn = undefined;
+                flushResponses();
+              })();
+              return;
+            }
+          }
           // Rejection is terminal too: repeating a rejected event won't repair it.
-          responseOutboxRef.current.delete(rest[0]);
+          responseOutboxRef.current.delete(id);
           if (!rest[1]) setServeStatus(s => ({ ...s, lastNotice: typeof rest[2] === 'string' ? rest[2] : 'Response rejected by relay' }));
           return;
         }
-        if (tag !== 'EVENT' || rest[0] !== subId) return;
+        if (tag === 'AUTH') {
+          if (auth.setChallenge(rest[0]) && signInWanted) void signInPairedRoutes();
+          return;
+        }
+        if (tag === 'CLOSED' && isOurSub(rest[0])) {
+          const reason = typeof rest[1] === 'string' ? rest[1] : '';
+          if (rest[0] === subId && isAuthRequired(reason)) {
+            signInWanted = true;
+            void signInPairedRoutes();
+          } else if (!cancelled) {
+            setServeStatus(s => ({ ...s, lastNotice: reason || 'Subscription closed by relay' }));
+          }
+          return;
+        }
+        if (tag !== 'EVENT' || !isOurSub(rest[0])) return;
         const event = rest[1] as NostrEvent;
-        handleInboundEvent(event).catch(() => { /* ignored per security invariant: never leak internals */ });
+        handleInboundEvent(event, relayUrl).catch(() => { /* ignored per security invariant: never leak internals */ });
       };
 
       // Real-world relays don't always deliver onclose cleanly; onerror
@@ -2313,6 +2482,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try { ws.close(); } catch { /* ignore */ }
       };
       ws.onclose = (e) => {
+        auth.close();
         if (cancelled) return;
         devLog(`[bunker-serve] socket closed (code ${e.code})`);
         if (wsRef.current === ws) wsRef.current = null;
@@ -2322,15 +2492,20 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     };
 
     openSocket();
+    // A connected client saved or changed (a nostrconnect approval, "Always",
+    // a bunker-link connect): look again for keys now paired on this relay.
+    const unsubscribeClients = db.subscribeConnectedClients(() => socketAuthRef.current?.refreshSignIn());
 
     return () => {
       cancelled = true;
+      unsubscribeClients();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
       const ws = wsRef.current;
       const subId = subIdRef.current;
+      const socketAuth = socketAuthRef.current;
       const live = liveConnectionConfigRef.current;
       const reconnectOnly = live.enabled === enabled && live.relayUrl === relayUrl
         && live.routesKey === routesKeyStr && live.reconnectNonce !== reconnectNonce;
@@ -2348,11 +2523,15 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       const closeSocket = () => {
         if (ws) {
           // Polite CLOSE before socket drop.
-          if (ws.readyState === WebSocket.OPEN && subId) {
-            try { ws.send(JSON.stringify(['CLOSE', subId])); } catch { /* ignore */ }
+          if (ws.readyState === WebSocket.OPEN) {
+            for (const id of [subId, ...(socketAuth?.keySubIds ?? [])]) {
+              if (id) try { ws.send(JSON.stringify(['CLOSE', id])); } catch { /* ignore */ }
+            }
           }
           try { ws.close(); } catch { /* ignore */ }
         }
+        socketAuth?.auth.close();
+        if (socketAuthRef.current === socketAuth) socketAuthRef.current = null;
         if (wsRef.current === ws) wsRef.current = null;
         if (subIdRef.current === subId) subIdRef.current = null;
       };

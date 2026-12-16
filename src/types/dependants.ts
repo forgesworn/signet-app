@@ -50,6 +50,13 @@ export interface TrustedAppPairing {
   /** Updated by useBunkerServer per request. */
   lastSeenAt?: number;
   /**
+   * Relays this app's `connect` arrived on. On a relay that asks for AUTH,
+   * the listener signs in as the app endpoint key only when a pairing names
+   * that relay. Absent on pairings saved before relays were recorded: those
+   * sign in nowhere. See pairing-relays.ts.
+   */
+  relayUrls?: string[];
+  /**
    * Pairing role (Charter clause #1). `'app'` is
    * the existing default for arbitrary third-party apps signing as the
    * dep. `'charter'` is the parent's Charter dashboard — only this kind

@@ -1721,6 +1721,84 @@ describe('Trusted-app endpoint', () => {
   }, TIMEOUT);
 });
 
+describe('Relays recorded on pairings', () => {
+  const GUARDIAN = 'c'.repeat(64);
+  const DEP_PUB = 'd'.repeat(64);
+  const RELAY = 'wss://signer-relay.example/-/relay';
+  const OTHER = 'wss://other-relay.example';
+
+  async function seedAppEndpoint() {
+    const db = await freshDb();
+    await db.saveDependant({
+      id: DEP_PUB,
+      guardianPubkey: GUARDIAN,
+      displayName: 'Alice',
+      naturalPerson: { publicKey: DEP_PUB, privateKey: '1'.repeat(64), displayName: 'Alice' },
+      persona: { publicKey: 'e'.repeat(64), privateKey: '2'.repeat(64), displayName: 'Alice (anon)' },
+      derivationPath: 'dependant-0',
+      createdAt: Math.floor(Date.now() / 1000),
+      autonomyStage: 'request-approve' as const,
+      primaryKeypair: 'natural-person' as const,
+    } as unknown as Parameters<typeof db.saveDependant>[0], PASSPHRASE);
+    await db.ensureAppBunkerEndpoint(DEP_PUB, PASSPHRASE);
+    return db;
+  }
+
+  it('loads a connected client saved before relays were recorded as it was, and adds only a relay to it', async () => {
+    const db = await freshDb();
+    const old = {
+      clientPubkey: 'ab'.repeat(32), appName: 'Old app', connectedAt: 10, lastSeenAt: 20,
+      allowAlways: true, boundPubkey: 'cd'.repeat(32), permissions: ['sign_event:1'],
+    };
+    await db.saveConnectedClient(old);
+    vi.resetModules();
+    const reloaded = await import('./db');
+    expect(await reloaded.getConnectedClient(old.clientPubkey)).toEqual(old);
+
+    const seen = vi.fn();
+    const stop = reloaded.subscribeConnectedClients(seen);
+    await reloaded.addConnectedClientRelay(old.clientPubkey, RELAY);
+    expect(await reloaded.getConnectedClient(old.clientPubkey)).toEqual({ ...old, relayUrls: [RELAY] });
+    expect(seen).toHaveBeenCalledTimes(1);
+    // The same relay with a trailing slash is already recorded: nothing is written
+    await reloaded.addConnectedClientRelay(old.clientPubkey, `${RELAY}/`);
+    expect(seen).toHaveBeenCalledTimes(1);
+    await reloaded.addConnectedClientRelay(old.clientPubkey, OTHER);
+    expect((await reloaded.getConnectedClient(old.clientPubkey))?.relayUrls).toEqual([RELAY, OTHER]);
+    // A client that is not saved gains no row
+    await reloaded.addConnectedClientRelay('ef'.repeat(32), RELAY);
+    expect(await reloaded.getConnectedClient('ef'.repeat(32))).toBeUndefined();
+    stop();
+  }, TIMEOUT);
+
+  it('loads an app pairing saved before relays were recorded, and records the relays its connects arrive on', async () => {
+    const db = await seedAppEndpoint();
+    const client = 'aa'.repeat(32);
+    await db.addAppBunkerPairing(DEP_PUB, { clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 1 }, PASSPHRASE);
+    vi.resetModules();
+    const reloaded = await import('./db');
+    expect(await reloaded.listAppBunkerPairings(DEP_PUB, PASSPHRASE)).toEqual([
+      { clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 1 },
+    ]);
+
+    await reloaded.addAppBunkerPairingRelay(DEP_PUB, client, RELAY, PASSPHRASE);
+    await reloaded.addAppBunkerPairingRelay(DEP_PUB, client, `${RELAY}/`, PASSPHRASE);
+    expect((await reloaded.listAppBunkerPairings(DEP_PUB, PASSPHRASE))[0].relayUrls).toEqual([RELAY]);
+    // A repeat bind adds the relay it arrived on to the ones recorded
+    await reloaded.addAppBunkerPairing(DEP_PUB, {
+      clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 2, relayUrls: [OTHER],
+    }, PASSPHRASE);
+    const [pairing] = await reloaded.listAppBunkerPairings(DEP_PUB, PASSPHRASE);
+    expect(pairing.relayUrls).toEqual([RELAY, OTHER]);
+    expect(pairing.lastSeenAt).toBe(2);
+    // A new pairing keeps the relay it was bound with
+    await reloaded.addAppBunkerPairing(DEP_PUB, {
+      clientPubkey: 'bb'.repeat(32), label: 'New app', pairedAt: 3, relayUrls: [RELAY],
+    }, PASSPHRASE);
+    expect((await reloaded.listAppBunkerPairings(DEP_PUB, PASSPHRASE))[1].relayUrls).toEqual([RELAY]);
+  }, TIMEOUT);
+});
+
 describe('Remembered grants', () => {
   const DEP_A = 'a'.repeat(64);
   const DEP_B = 'b'.repeat(64);

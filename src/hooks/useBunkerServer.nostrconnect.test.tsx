@@ -393,6 +393,8 @@ describe('useBunkerServer NostrConnect integration', () => {
       error: 'pairing failed — try again',
     });
     expect(persistAuthPairing).toHaveBeenCalledOnce();
+    // The pairing it would have saved names the relay the connect arrived on
+    expect(persistAuthPairing).toHaveBeenCalledWith(expect.objectContaining({ relayUrl }));
     expect(pendingAuthPairingsRef.current.has(secret)).toBe(true);
     unmount();
   });
@@ -1134,9 +1136,12 @@ describe('dependant trusted-app reconnect and approval identity', () => {
 
   it('ACKs a stored pairing after its one-use secret was cleared, without rebinding', async () => {
     const h = await setup();
+    const recordRelay = vi.spyOn(db, 'addAppBunkerPairingRelay').mockResolvedValue();
     expect(await h.send('connect', [h.backend.activePublicKeyHex, 'old-secret'])).toMatchObject({ result: 'ack' });
     expect(h.lookup).toHaveBeenCalledWith(h.dependantId, 'unlocked');
     expect(h.bind).not.toHaveBeenCalled();
+    // The reconnect records the relay it arrived on
+    expect(recordRelay).toHaveBeenCalledWith(h.dependantId, getPublicKey(h.clientSk), h.relayUrl, 'unlocked');
   });
 
   it('rejects unknown and subsequently revoked clients with no pair window', async () => {
@@ -1166,7 +1171,8 @@ describe('dependant trusted-app reconnect and approval identity', () => {
     expect(await h.send('connect', ['', 'wrong-secret'], generateSecretKey())).toMatchObject({ error: 'invalid secret' });
     const newClient = generateSecretKey();
     expect(await h.send('connect', ['', 'fresh-secret', JSON.stringify({ name: 'Another app' })], newClient)).toMatchObject({ result: 'ack' });
-    expect(h.bind).toHaveBeenCalledWith(h.dependantId, getPublicKey(newClient), 'Another app', undefined);
+    // The new pairing records the relay its connect arrived on
+    expect(h.bind).toHaveBeenCalledWith(h.dependantId, getPublicKey(newClient), 'Another app', undefined, h.relayUrl);
   });
 
   it('shows the authorised app label in a dependant approval without auto-approving', async () => {

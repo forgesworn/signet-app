@@ -529,6 +529,7 @@ import { publishAuditEvent } from './lib/audit';
 import { resolveAuditVisibility } from './lib/audit-visibility';
 import { markRecentRestore, hasRecentRestore, clearRecentRestore } from './lib/recent-restore';
 import { buildConnectedClientFromNostrConnect, parseNostrConnectURI, sendConnectResponse } from './lib/nip46';
+import { withPairingRelay } from './lib/pairing-relays';
 import { parseCallback, buildCallbackRedirect } from './lib/nostrconnect-callback';
 import { checkAutonomy } from './lib/autonomy-gate';
 import { setRelays as setRelayServiceRelays, getRelayUrl as getRelayServiceUrl, connectRelay, DEFAULT_RELAY_URL, defaultRelays, publishEvent, subscribeEvents } from './lib/relay-service';
@@ -4491,7 +4492,7 @@ function AppContent() {
       if (!encryptionKey) throw new Error('locked');
       await bindDependantBunkerClient(dependantId, clientPubkey, encryptionKey);
     },
-    onAppPairingComplete: async (dependantId, clientPubkey, label, origin) => {
+    onAppPairingComplete: async (dependantId, clientPubkey, label, origin, relayUrl) => {
       // Lock-during-bind: if the encryption key was nulled between the
       // secret check (in useBunkerServer) and now, we cannot persist the
       // pairing. Throw so the dispatcher surfaces an error to the
@@ -4515,12 +4516,15 @@ function AppContent() {
         origin,
         pairedAt: now,
         lastSeenAt: now,
+        // The relay this connect arrived on: the listener signs in to an
+        // AUTH relay as this endpoint only where a pairing was made.
+        ...(relayUrl ? { relayUrls: withPairingRelay(undefined, relayUrl) } : {}),
       }, encryptionKey);
       await reloadDependants();
     },
     appPairingsEncryptionKey: encryptionKey ?? null,
     pendingAuthPairingsRef,
-    onAuthFlowPairingComplete: async ({ clientPubkey, appName, origin, signingPubkey }) => {
+    onAuthFlowPairingComplete: async ({ clientPubkey, appName, origin, signingPubkey, relayUrl }) => {
       // Persist the connecting client with allowAlways: true. The user
       // already authorised this app via the redirect-flow approval
       // screen, so it'd be redundant to prompt them again on first
@@ -4529,6 +4533,11 @@ function AppContent() {
       // record entirely) if they change their mind.
       const now = Math.floor(Date.now() / 1000);
       const existing = await getConnectedClient(clientPubkey.toLowerCase());
+      const boundPubkey = signingPubkey.toLowerCase();
+      // Relays recorded for the same persona stay; a pairing that moves to
+      // another persona starts again from the relay this connect arrived on.
+      const earlierRelays = existing?.boundPubkey?.toLowerCase() === boundPubkey ? existing.relayUrls : undefined;
+      const relayUrls = relayUrl ? withPairingRelay(earlierRelays, relayUrl) : earlierRelays;
       await saveConnectedClient({
         ...(existing?.permissions !== undefined ? { permissions: existing.permissions } : {}),
         // A re-pair must not silently undo a user's "ask each time" choice.
@@ -4539,7 +4548,8 @@ function AppContent() {
         connectedAt: now,
         lastSeenAt: now,
         allowAlways: true,
-        boundPubkey: signingPubkey.toLowerCase(),
+        boundPubkey,
+        ...(relayUrls?.length ? { relayUrls } : {}),
       });
     },
     onAuditEvent: (params) => {
@@ -9697,7 +9707,7 @@ function AppContent() {
             ...connectRequest,
             relayUrl,
             relayUrls: relayCandidates,
-          }, undefined, { askToSign: connectOptions.askToSign }),
+          }, undefined, { askToSign: connectOptions.askToSign, deliveredVia: relayUrl }),
           pairingNonce,
           // The connect reply comes from this route's key, so that is the
           // persona the app will address from now on.

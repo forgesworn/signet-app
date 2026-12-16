@@ -312,4 +312,15 @@ describe('buildConnectedClientFromNostrConnect', () => {
     expect(asking.askToSign).toBe(true);
     expect(asking.allowAlways).toBe(true);
   });
+
+  it('records the relay the connect response is delivered through, and none of the other candidates', () => {
+    const request = parseNostrConnectURI(
+      `nostrconnect://${'A'.repeat(64)}?relay=wss://first.example&relay=wss://second.example&secret=s&name=Canary`,
+    )!;
+    expect(request.relayUrls).toEqual(['wss://first.example', 'wss://second.example']);
+    expect(buildConnectedClientFromNostrConnect(request, 1)).not.toHaveProperty('relayUrls');
+    expect(buildConnectedClientFromNostrConnect(request, 1, { deliveredVia: 'wss://second.example' }).relayUrls)
+      .toEqual(['wss://second.example']);
+    expect(buildConnectedClientFromNostrConnect(request, 1, { deliveredVia: 'not a relay' })).not.toHaveProperty('relayUrls');
+  });
 });
