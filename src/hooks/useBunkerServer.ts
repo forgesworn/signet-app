@@ -80,9 +80,14 @@ import { declaredAppOf, normaliseName, previewOf, type DeclaredApp } from '../li
 import { UNKNOWN_APP_NAME } from '../lib/bunker-display';
 import { createSocketRelayAuth, isAuthRequired, type SocketRelayAuth } from '../lib/relay-auth';
 import { pairingUsesRelay, withPairingRelay } from '../lib/pairing-relays';
+import { pairingWindowOpen, subscribePairingWindows, type PairingWindow } from '../lib/pairing-windows';
+import { normaliseRelay } from '../lib/signer-relay-recovery';
 
 /** What unpaired apps said about themselves are remembered for at most this many clients. */
 const DECLARED_APPS_CAP = 50;
+
+/** Requests allowed once that let a persona sign in to a relay, remembered for at most this many (client, relay) pairs. */
+const ALLOWED_ONCE_CAP = 50;
 
 /**
  * The name "Always" saves for a client with NO saved row. What an app calls
@@ -144,6 +149,26 @@ async function routePairedOnRelay(route: BunkerRoute, relayUrl: string, appPairi
   } catch {
     return false;
   }
+}
+
+/**
+ * Whether `route`'s key may sign in to `relayUrl` (relay AUTH): it has a
+ * pairing recorded on that relay (`routePairedOnRelay`), a pairing window
+ * open there for a bunker link (pairing-windows.ts), or, for an owner
+ * persona, a request allowed once this session that arrived through that
+ * relay (`allowedOnce`). Child-device, child-direct and bot routes never do.
+ */
+async function routeMaySignIn(
+  route: BunkerRoute,
+  relayUrl: string,
+  appPairingsKey: string | null | undefined,
+  allowedOnce: (routePubkey: string, relayUrl: string) => boolean,
+): Promise<boolean> {
+  if (route.source === 'bot' || route.childGate) return false;
+  if (route.dependantId && route.routeKind !== 'app') return false;
+  if (pairingWindowOpen(route.pubkey, relayUrl)) return true;
+  if (!route.dependantId && allowedOnce(route.pubkey, relayUrl)) return true;
+  return routePairedOnRelay(route, relayUrl, appPairingsKey);
 }
 
 /**
@@ -441,6 +466,12 @@ interface Options {
     appName: string;
     signingPubkey: string;
     expiresAt: number;
+    /**
+     * The bunker link's pairing window (pairing-windows.ts): `signingPubkey`
+     * may sign in on the relays the link names until the pairing binds, the
+     * approval is withdrawn or the link expires. Closed with the entry.
+     */
+    pairingWindow?: PairingWindow;
   }> };
   /**
    * Fires after a guardian-route `connect` whose secret matched an entry
@@ -673,12 +704,32 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   // which every lock path nulls and nothing else does), so a request still being
   // handled across a lock can tell. It does not move on a route-set change.
   const lockGenerationRef = useRef(0);
+  // Requests allowed once on an owner persona this session, with the relay each
+  // arrived on (normalised) and whether the client had a saved row then. On a
+  // relay that asks for AUTH the persona may sign in there, to send the answer
+  // and the client's later answers, without saving a pairing: an approve-once
+  // client keeps no row. In memory only. Dropped on lock, when serving is
+  // turned off, when the client logs out, and when the saved row it had is
+  // removed (a revoke); a restart forgets them all.
+  const allowedOnceRef = useRef<Array<{ routePubkey: string; relay: string; clientPubkey: string; hadRow: boolean }>>([]);
+  const allowedOnce = useCallback((routePubkey: string, relayUrl: string) => {
+    const relay = normaliseRelay(relayUrl);
+    const key = routePubkey.toLowerCase();
+    return !!relay && allowedOnceRef.current.some(p => p.routePubkey === key && p.relay === relay);
+  }, []);
   useEffect(() => {
     if (!appPairingsEncryptionKey) {
       lockGenerationRef.current += 1;
       declaredAppsRef.current.clear();
+      if (allowedOnceRef.current.length > 0) {
+        allowedOnceRef.current = [];
+        socketAuthRef.current?.review();
+      }
     }
   }, [appPairingsEncryptionKey]);
+  useEffect(() => {
+    if (!enabled) allowedOnceRef.current = [];
+  }, [enabled]);
 
   // Pending queue. Mobile renders only the head via the exposed
   // `pendingApproval` alias; desktop renders the full list via
@@ -1014,16 +1065,16 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     // its persistent NIP-46 client key. Resolve that one-shot consent before
     // checking the old binding, or the approved handshake is silently dropped.
     const register = pendingAuthPairingsRef?.current;
-    let authPairing: { secret: string; origin: string; appName: string; signingPubkey: string } | undefined;
+    let authPairing: { secret: string; origin: string; appName: string; signingPubkey: string; pairingWindow?: PairingWindow } | undefined;
     if (request.method === 'connect' && !route.dependantId && !route.childGate && register) {
       const authSecret = typeof request.params[1] === 'string' ? request.params[1] : '';
       if (authSecret.length >= 8) {
         const now = Date.now();
         for (const [secret, entry] of register) {
-          if (entry.expiresAt < now) { register.delete(secret); continue; }
+          if (entry.expiresAt < now) { register.delete(secret); entry.pairingWindow?.close(); continue; }
           if (entry.signingPubkey.toLowerCase() !== route.pubkey.toLowerCase()) continue;
           if (constantTimeStringEqual(secret, authSecret)) {
-            authPairing = { secret, origin: entry.origin, appName: entry.appName, signingPubkey: entry.signingPubkey };
+            authPairing = { secret, origin: entry.origin, appName: entry.appName, signingPubkey: entry.signingPubkey, pairingWindow: entry.pairingWindow };
             break;
           }
         }
@@ -1237,6 +1288,9 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           }
         }
         register.delete(authPairing.secret);
+        // Bound: the pairing just saved names this relay, so the key keeps its
+        // sign-in here without the link's window, which closes now.
+        authPairing.pairingWindow?.close();
       }
       await reply(route.backend, request.clientPubkey, request.id, 'ack');
       return;
@@ -1321,6 +1375,8 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       // already-acknowledged logout look like a timeout.
       await reply(route.backend, request.clientPubkey, request.id, 'ack');
       if (!route.dependantId) {
+        const client = request.clientPubkey.toLowerCase();
+        allowedOnceRef.current = allowedOnceRef.current.filter(p => p.clientPubkey !== client);
         db.deleteConnectedClient(request.clientPubkey).catch(() => { /* non-fatal */ });
       } else if (route.routeKind === 'app') {
         const key = appPairingsKeyRef.current;
@@ -1994,6 +2050,23 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     try { onApprovalPendingRef.current?.(entry); } catch { /* non-fatal */ }
   }, [publishResponse]);
 
+  /**
+   * After the user allows an owner-route request once: the persona may sign in
+   * to the relay the request arrived on for the rest of the session (see
+   * `allowedOnceRef`), so the answer reaches a relay that asks for AUTH.
+   */
+  const rememberAllowedOnce = useCallback((req: ActiveSignRequest | ActiveCryptoRequest, hadRow: boolean) => {
+    const route = req.route;
+    if (route.dependantId || route.childGate || route.source === 'bot' || !req.arrivedOn) return;
+    const relay = normaliseRelay(req.arrivedOn);
+    if (!relay) return;
+    const routePubkey = route.pubkey.toLowerCase();
+    const clientPubkey = req.clientPubkey.toLowerCase();
+    const kept = allowedOnceRef.current.filter(p => !(p.routePubkey === routePubkey && p.relay === relay && p.clientPubkey === clientPubkey));
+    kept.push({ routePubkey, relay, clientPubkey, hadRow });
+    allowedOnceRef.current = kept.slice(-ALLOWED_ONCE_CAP);
+  }, []);
+
   /** Resolve a pending approval by its handle + decision. */
   const resolveApproval = useCallback(
     async (handle: number, decision: 'approve-once' | 'approve-always' | 'deny') => {
@@ -2038,6 +2111,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           await respond(undefined, outcome.error);
           return;
         }
+        if (decision === 'approve-once') rememberAllowedOnce(req, !!client);
         await respond(outcome.result);
         try {
           const now = Math.floor(Date.now() / 1000);
@@ -2123,6 +2197,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       }
 
       if (generation !== responseGenerationRef.current) return;
+      if (decision === 'approve-once') rememberAllowedOnce(req, !!currentClient);
       // Publish BEFORE persisting the approve-always grant, so a transient
       // IDB error doesn't mask a successful sign from the client.
       await respond(JSON.stringify(signed));
@@ -2197,7 +2272,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         } catch { /* allowAlways persistence is best-effort; never leak internals */ }
       }
     },
-    [publishResponse, shareAnswered],
+    [publishResponse, shareAnswered, rememberAllowedOnce],
   );
 
   /**
@@ -2349,7 +2424,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       let reviewAgain = false;
       const isOurSub = (id: unknown) => id === subId || (typeof id === 'string' && keySubIds.has(id));
       const socketLive = () => !cancelled && !retired && wsRef.current === ws;
-      const maySignIn = (route: BunkerRoute) => routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current);
+      const maySignIn = (route: BunkerRoute) => routeMaySignIn(route, relayUrl, appPairingsKeyRef.current, allowedOnce);
       const replaceSocket = () => {
         if (!socketLive()) return;
         retired = true;
@@ -2533,16 +2608,30 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
 
     openSocket();
     // A connected client or an app pairing saved, changed or removed (a
-    // nostrconnect approval or its rollback, "Always", a revoke, a logout):
-    // look again at which keys may sign in on this relay.
+    // nostrconnect approval or its rollback, "Always", a revoke, a logout), or
+    // a pairing window opened or closed: look again at which keys may sign in
+    // on this relay. A request allowed once for a client whose saved row is
+    // now gone (revoked) no longer counts.
     const reviewSignIns = () => socketAuthRef.current?.review();
-    const unsubscribeClients = db.subscribeConnectedClients(reviewSignIns);
+    const dropRevokedAllowedOnce = async () => {
+      const withRow = allowedOnceRef.current.filter(p => p.hadRow);
+      if (withRow.length === 0) return;
+      const revoked = new Set<string>();
+      for (const p of withRow) {
+        try { if (!(await db.getConnectedClient(p.clientPubkey))) revoked.add(p.clientPubkey); }
+        catch { /* unreadable: kept until lock */ }
+      }
+      if (revoked.size > 0) allowedOnceRef.current = allowedOnceRef.current.filter(p => !(p.hadRow && revoked.has(p.clientPubkey)));
+    };
+    const unsubscribeClients = db.subscribeConnectedClients(() => { void dropRevokedAllowedOnce().then(reviewSignIns); });
     const unsubscribeAppPairings = db.subscribeAppBunkerPairings(reviewSignIns);
+    const unsubscribeWindows = subscribePairingWindows(reviewSignIns);
 
     return () => {
       cancelled = true;
       unsubscribeClients();
       unsubscribeAppPairings();
+      unsubscribeWindows();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -2611,7 +2700,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     // Array reference; handleInboundEvent reads from routesRef so it
     // doesn't need to be a dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, relayUrl, routesKeyStr, handleInboundEvent, reconnectNonce]);
+  }, [enabled, relayUrl, routesKeyStr, handleInboundEvent, reconnectNonce, allowedOnce]);
 
   // `pendingApproval` is the head-of-queue convenience alias used by the
   // BunkerApprovalModal (one-modal-at-a-time). `pendingApprovals` is the

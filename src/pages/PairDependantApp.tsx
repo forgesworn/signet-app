@@ -17,6 +17,7 @@ import type { DependantIdentity, TrustedAppEndpoint, TrustedAppPairing } from '.
 import { TRUSTED_APP_PAIRING_CAP } from '../types';
 import { QRCode } from '../components/QRCode';
 import { buildPairingURI, generatePairingSecret } from '../lib/pairing-uri';
+import { openPairingWindow } from '../lib/pairing-windows';
 
 const PAIRING_SECRET_TTL_MS = 5 * 60 * 1000;
 
@@ -213,6 +214,25 @@ export function PairDependantApp({
       clearInterval(id);
     };
   }, [stage, dependant.id, reloadPairings]);
+
+  // While a code is on screen, the endpoint key it names may sign in on the
+  // relays it names (pairing-windows.ts): on a relay that asks for AUTH before
+  // any read, the app's connect reaches this phone only then. The window lasts
+  // as long as this code is offered and closes when the code is used, replaced
+  // or runs out, or the page is left. Once the app locks, the next code waits
+  // behind a PIN prompt and opens none, so a page left open after a lock signs
+  // in for at most the rest of the code on screen.
+  const windowRelays = [relayUrl, ...(fallbackRelayUrls ?? [])].join('\n');
+  useEffect(() => {
+    if (stage.kind !== 'ready') return;
+    const relays = windowRelays.split('\n').filter(r => r.length > 0);
+    const pairingWindow = openPairingWindow(
+      stage.endpoint.publicKey,
+      relays,
+      PAIRING_SECRET_TTL_MS - (Date.now() - stage.secretIssuedAt),
+    );
+    return () => pairingWindow.close();
+  }, [stage, windowRelays]);
 
   // "Pair another" — invoked from the `bound` stage after a successful bind.
   // Mints a fresh secret and re-enters `ready` with sessionStartCount set
