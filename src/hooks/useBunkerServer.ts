@@ -2415,8 +2415,13 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         if (ws.readyState === WebSocket.OPEN) ws.send(frame);
       });
       const keySubIds = new Set<string>();
-      // Keys signed in on this socket, or whose sign-in has started.
+      // Keys signed in on this socket, or whose sign-in has started, by either
+      // path (a review, or a refused reply): what `review` takes back.
       const signedKeys = new Set<string>();
+      // Keys whose own subscription has been tried on this socket. Kept apart
+      // from `signedKeys`: a key signed in to send a refused reply still needs
+      // its subscription once the relay asks for a sign-in before any read.
+      const subscribedKeys = new Set<string>();
       let retired = false;
       let filter: { kinds: number[]; '#p': string[]; since: number } | null = null;
       let signInWanted = false;
@@ -2463,12 +2468,15 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             for (let i = 0; i < pubkeys.length; i++) {
               const pubkey = pubkeys[i];
               const key = pubkey.toLowerCase();
-              if (signedKeys.has(key)) continue;
+              if (subscribedKeys.has(key)) continue;
               const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
               if (!route || !(await maySignIn(route))) continue;
               if (!socketLive()) return;
+              subscribedKeys.add(key);
               signedKeys.add(key);
               devLog(`[bunker-serve] relay asked for sign-in; signing in ${key.slice(0, 8)}, paired on this relay`);
+              // One AUTH per key per challenge: a key the reply path already
+              // signed in shares that sign-in and signs nothing more.
               void auth.authenticate(pubkey, route.backend).then(result => {
                 if (!socketLive()) return;
                 if (!result.ok) {

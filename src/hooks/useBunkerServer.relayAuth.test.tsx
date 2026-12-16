@@ -473,6 +473,37 @@ describe('bunker on a relay that requires AUTH', () => {
   });
 });
 
+describe('a key signed in to send a refused reply', () => {
+  it('still gets its own subscription when the relay then asks for a sign-in before any read', async () => {
+    // Only writes need AUTH at first: the reply path signs the key in
+    AuthRelaySocket.rules = {
+      challengeOnOpen: true, readsNeedAuth: false, writesNeedAuth: true, oneKeyPerSubscription: false, alwaysRefuseReads: false,
+    };
+    const owner = localRoute();
+    const { clientSk } = await pairedClient(owner.pubkey);
+    renderServer([owner]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+    await act(async () => { ws.deliver(owner.pubkey, ping(clientSk, owner.pubkey, 'p1')); });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
+
+    // Then the relay wants a sign-in and one subscription per key before any read
+    ws.rules = { ...ws.rules, readsNeedAuth: true, oneKeyPerSubscription: true };
+    ws.lanes.clear();
+    const allKeys = ws.of('REQ')[0][1] as string;
+    await act(async () => { ws.reply(['CLOSED', allKeys, 'auth-required: sign in to this relay first']); });
+    await waitFor(() => expect(ws.lanes.get(owner.pubkey)).toBeTruthy());
+    expect(reqKeys(ws).slice(1)).toEqual([[owner.pubkey]]);
+    // No second sign-in for it
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
+    await act(async () => { ws.deliver(owner.pubkey, ping(clientSk, owner.pubkey, 'p2')); });
+    await waitFor(() => expect(ws.published).toHaveLength(2));
+    expect(answer(clientSk, ws.published[1])).toEqual({ id: 'p2', result: 'pong' });
+    expect(AuthRelaySocket.instances).toHaveLength(1);
+  });
+});
+
 describe('a sign-in goes when its pairing goes', () => {
   it('reconnects without a key whose last pairing on this relay is removed, and keeps the others', async () => {
     const owner = localRoute();
