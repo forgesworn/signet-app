@@ -19,6 +19,7 @@ import { MAX_NIP46_CONTENT, MAX_NIP46_PARAMS } from './nip46-server';
 import { isValidRelayUrl } from './relay-url';
 import { parseNip46Permissions } from './nip46-permissions';
 import { relayAuthSigner, RELAY_AUTH_TIMEOUT_MS } from './relay-auth';
+import { withPairingRelay } from './pairing-relays';
 import type { ConnectedClient } from '../types';
 
 /**
@@ -88,12 +89,17 @@ export interface NostrConnectRequest {
   permissions?: string[];
 }
 
-/** Build the persisted owner-route client record created by explicit NostrConnect approval. */
+/**
+ * Build the persisted owner-route client record created by explicit NostrConnect approval.
+ * `deliveredVia` is the relay this approval sends its connect response through,
+ * recorded as the relay the pairing uses (never the other candidates).
+ */
 export function buildConnectedClientFromNostrConnect(
   request: NostrConnectRequest,
   nowS = Math.floor(Date.now() / 1000),
-  opts?: { askToSign?: boolean },
+  opts?: { askToSign?: boolean; deliveredVia?: string },
 ): ConnectedClient {
+  const relayUrls = opts?.deliveredVia ? withPairingRelay(undefined, opts.deliveredVia) : [];
   return {
     clientPubkey: request.clientPubkey.toLowerCase(),
     appName: request.appName,
@@ -104,6 +110,7 @@ export function buildConnectedClientFromNostrConnect(
     // `allowAlways` stays true: it also means "connected" for the crypto gate.
     ...(opts?.askToSign ? { askToSign: true } : {}),
     ...(request.permissions ? { permissions: request.permissions } : {}),
+    ...(relayUrls.length ? { relayUrls } : {}),
   };
 }
 

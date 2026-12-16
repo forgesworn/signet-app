@@ -9,9 +9,11 @@ import type { NostrEvent, UnsignedEvent } from 'signet-protocol';
 import { useBunkerServer, type BunkerRoute } from './useBunkerServer';
 import { LocalSigningBackend } from '../lib/signing-backend';
 import { buildConnectedClientFromNostrConnect } from '../lib/nip46';
-import { saveConnectedClient } from '../lib/db';
+import * as db from '../lib/db';
+import { getConnectedClient, saveConnectedClient } from '../lib/db';
 
 const RELAY_URL = 'wss://signer-relay.example/-/relay';
+const OTHER_RELAY = 'wss://other-relay.example';
 
 interface RelayRules {
   /** Send the challenge when the socket opens */
@@ -147,6 +149,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   AuthRelaySocket.instances = [];
 });
 
@@ -165,30 +168,47 @@ function relaySocket(): AuthRelaySocket {
   return ws;
 }
 
-function renderServer(routes: BunkerRoute[]) {
+function renderServer(routes: BunkerRoute[], options: Partial<Parameters<typeof useBunkerServer>[0]> = {}) {
   return renderHook(() => useBunkerServer({
     enabled: true,
     relayUrl: RELAY_URL,
     routes,
     isOwnerServingActive: () => true,
+    ...options,
   }));
 }
 
-async function pairedClient(routePubkey: string) {
+/** A client paired with `routePubkey` through a nostrconnect approval delivered via `relayUrl`. */
+async function pairedClient(routePubkey: string, relayUrl: string = RELAY_URL) {
   const clientSk = generateSecretKey();
   const clientPubkey = getPublicKey(clientSk);
   await saveConnectedClient({
     ...buildConnectedClientFromNostrConnect({
-      clientPubkey, relayUrl: RELAY_URL, relayUrls: [RELAY_URL], secret: 's', appName: 'Test app',
-    }, Math.floor(Date.now() / 1000)),
+      clientPubkey, relayUrl, relayUrls: [relayUrl, OTHER_RELAY], secret: 's', appName: 'Test app',
+    }, Math.floor(Date.now() / 1000), { deliveredVia: relayUrl }),
     boundPubkey: routePubkey,
   });
   return { clientSk, clientPubkey };
 }
 
-function ping(clientSk: Uint8Array, target: string, id: string): NostrEvent {
-  const content = encrypt(JSON.stringify({ id, method: 'ping', params: [] }), getConversationKey(clientSk, target));
+/** A client paired with `routePubkey` before pairings recorded their relay. */
+async function oldPairedClient(routePubkey: string) {
+  const clientSk = generateSecretKey();
+  const now = Math.floor(Date.now() / 1000);
+  await saveConnectedClient({
+    clientPubkey: getPublicKey(clientSk), appName: 'Old app', connectedAt: now, lastSeenAt: now,
+    allowAlways: true, boundPubkey: routePubkey,
+  });
+  return { clientSk, clientPubkey: getPublicKey(clientSk) };
+}
+
+function request(clientSk: Uint8Array, target: string, id: string, method: string, params: string[] = []): NostrEvent {
+  const content = encrypt(JSON.stringify({ id, method, params }), getConversationKey(clientSk, target));
   return finalizeEvent({ kind: 24133, created_at: Math.floor(Date.now() / 1000), tags: [['p', target]], content }, clientSk) as unknown as NostrEvent;
+}
+
+function ping(clientSk: Uint8Array, target: string, id: string): NostrEvent {
+  return request(clientSk, target, id, 'ping');
 }
 
 function answer(clientSk: Uint8Array, event: NostrEvent): { id: string; result?: string; error?: string } {
@@ -197,42 +217,103 @@ function answer(clientSk: Uint8Array, event: NostrEvent): { id: string; result?:
 
 const authPubkeys = (ws: AuthRelaySocket) => ws.of('AUTH').map(f => (f[1] as NostrEvent).pubkey);
 const reqKeys = (ws: AuthRelaySocket) => ws.of('REQ').map(f => (f[2] as { '#p': string[] })['#p']);
+const settle = () => new Promise(r => setTimeout(r, 50));
 
 describe('bunker on a relay that requires AUTH', () => {
-  it('signs in as each route key through its own backend, subscribes per key, and answers through the relay', async () => {
+  it('signs in only as the key paired on this relay, through its own backend, and answers through the relay', async () => {
     const owner = localRoute();
     const persona = localRoute();
+    // The owner's pairing names this relay (with a trailing slash); the
+    // persona's names another relay
+    await pairedClient(owner.pubkey, `${RELAY_URL}/`);
+    await pairedClient(persona.pubkey, OTHER_RELAY);
     const ownerSigns = vi.spyOn(owner.backend, 'signEvent');
     const personaSigns = vi.spyOn(persona.backend, 'signEvent');
     const { result } = renderServer([owner, persona]);
 
-    await waitFor(() => {
-      const ws = relaySocket();
-      expect(ws.lanes.get(owner.pubkey)).toBeTruthy();
-      expect(ws.lanes.get(persona.pubkey)).toBeTruthy();
-    });
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    await settle();
     const ws = relaySocket();
     expect(ws.url).toBe(RELAY_URL);
-    expect(authPubkeys(ws).sort()).toEqual([owner.pubkey, persona.pubkey].sort());
-    for (const f of ws.of('AUTH')) {
-      const ev = f[1] as NostrEvent;
-      expect(ev.kind).toBe(22242);
-      expect(ev.tags).toEqual([['relay', RELAY_URL], ['challenge', ws.challenge]]);
-    }
-    // Each sign-in went through the backend that signs that key's replies
-    const authKinds = (spy: typeof ownerSigns) => spy.mock.calls.map(c => (c[0] as UnsignedEvent).kind);
-    expect(authKinds(ownerSigns)).toEqual([22242]);
-    expect(authKinds(personaSigns)).toEqual([22242]);
-    // The all-keys REQ first, then one REQ per key
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
+    const ev = ws.of('AUTH')[0][1] as NostrEvent;
+    expect(ev.kind).toBe(22242);
+    expect(ev.tags).toEqual([['relay', RELAY_URL], ['challenge', ws.challenge]]);
+    // The sign-in went through the backend that signs that key's replies; the
+    // persona's backend signed nothing
+    expect(ownerSigns.mock.calls.map(c => (c[0] as UnsignedEvent).kind)).toEqual([22242]);
+    expect(personaSigns).not.toHaveBeenCalled();
+    // The all-keys REQ first, then one REQ for the signed-in key only
     expect(reqKeys(ws)[0].sort()).toEqual([owner.pubkey, persona.pubkey].sort());
-    expect(reqKeys(ws).slice(1).sort()).toEqual([[owner.pubkey], [persona.pubkey]].sort());
+    expect(reqKeys(ws).slice(1)).toEqual([[owner.pubkey]]);
+    expect(ws.lanes.has(persona.pubkey)).toBe(false);
 
-    const { clientSk } = await pairedClient(persona.pubkey);
-    await act(async () => { ws.deliver(persona.pubkey, ping(clientSk, persona.pubkey, 'p1')); });
+    const { clientSk } = await pairedClient(owner.pubkey);
+    await act(async () => { ws.deliver(owner.pubkey, ping(clientSk, owner.pubkey, 'p1')); });
     await waitFor(() => expect(ws.published).toHaveLength(1));
-    expect(ws.published[0].pubkey).toBe(persona.pubkey);
+    expect(ws.published[0].pubkey).toBe(owner.pubkey);
     expect(answer(clientSk, ws.published[0])).toEqual({ id: 'p1', result: 'pong' });
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
     expect(result.current.serveStatus.phase).toBe('open');
+  });
+
+  it('signs nothing for a key whose only pairing was saved before relays were recorded', async () => {
+    const owner = localRoute();
+    await oldPairedClient(owner.pubkey);
+    const signs = vi.spyOn(owner.backend, 'signEvent');
+    renderServer([owner]);
+    await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(1));
+    await settle();
+    const ws = relaySocket();
+    expect(ws.of('AUTH')).toHaveLength(0);
+    expect(signs).not.toHaveBeenCalled();
+    expect(ws.of('REQ')).toHaveLength(1);
+    expect(ws.lanes.size).toBe(0);
+  });
+
+  it('signs in as a key once a pairing on this relay is saved while the listener is open, and only once', async () => {
+    const owner = localRoute();
+    renderServer([owner]);
+    await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(1));
+    await settle();
+    const ws = relaySocket();
+    expect(ws.of('AUTH')).toHaveLength(0);
+
+    // A nostrconnect approval opens the listener first, then saves the pairing
+    const { clientSk, clientPubkey } = await pairedClient(owner.pubkey);
+    await waitFor(() => expect(ws.lanes.get(owner.pubkey)).toBeTruthy());
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
+
+    // Later saves of connected clients sign nothing more
+    const saved = await getConnectedClient(clientPubkey);
+    await saveConnectedClient({ ...saved!, lastSeenAt: saved!.lastSeenAt + 1 });
+    await pairedClient(owner.pubkey);
+    await settle();
+    expect(authPubkeys(ws)).toEqual([owner.pubkey]);
+    expect(reqKeys(ws).slice(1)).toEqual([[owner.pubkey]]);
+
+    await act(async () => { ws.deliver(owner.pubkey, ping(clientSk, owner.pubkey, 'p4')); });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(answer(clientSk, ws.published[0])).toEqual({ id: 'p4', result: 'pong' });
+  });
+
+  it('signs in as a dependant app endpoint only when one of its pairings names this relay', async () => {
+    const here = localRoute();
+    const elsewhere = localRoute();
+    const routes: BunkerRoute[] = [
+      { ...here, dependantId: 'dep-here', routeKind: 'app' },
+      { ...elsewhere, dependantId: 'dep-elsewhere', routeKind: 'app' },
+    ];
+    vi.spyOn(db, 'listAppBunkerPairings').mockImplementation(async (dependantId) => [{
+      clientPubkey: 'ab'.repeat(32), label: 'App', pairedAt: 1,
+      relayUrls: [dependantId === 'dep-here' ? RELAY_URL : OTHER_RELAY],
+    }]);
+    renderServer(routes, { appPairingsEncryptionKey: 'unlocked' });
+    await waitFor(() => expect(relaySocket().lanes.get(here.pubkey)).toBeTruthy());
+    await settle();
+    const ws = relaySocket();
+    expect(authPubkeys(ws)).toEqual([here.pubkey]);
+    expect(ws.lanes.has(elsewhere.pubkey)).toBe(false);
   });
 
   it('signs in and sends a refused reply once more when only writes need AUTH', async () => {
@@ -254,6 +335,27 @@ describe('bunker on a relay that requires AUTH', () => {
     expect(answer(clientSk, ws.published[0])).toEqual({ id: 'p2', result: 'pong' });
   });
 
+  it('does not sign in for a refused reply from a key with no pairing on this relay, and drops it', async () => {
+    AuthRelaySocket.rules = { ...AuthRelaySocket.rules, readsNeedAuth: false, oneKeyPerSubscription: false };
+    const owner = localRoute();
+    const signs = vi.spyOn(owner.backend, 'signEvent');
+    const { result } = renderServer([owner]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+
+    // Paired with this persona, but through another relay
+    const { clientSk } = await pairedClient(owner.pubkey, OTHER_RELAY);
+    await act(async () => { ws.deliver(owner.pubkey, ping(clientSk, owner.pubkey, 'p5')); });
+    await waitFor(() => expect(result.current.serveStatus.lastNotice)
+      .toBe('Reply not sent: the relay asks for sign-in and this key has no pairing on it'));
+    await settle();
+
+    expect(ws.of('AUTH')).toHaveLength(0);
+    expect(signs.mock.calls.map(c => (c[0] as UnsignedEvent).kind)).toEqual([24133]);
+    expect(ws.of('EVENT')).toHaveLength(1);
+    expect(ws.published).toHaveLength(0);
+  });
+
   it('sends no AUTH to a relay that only offers a challenge (unchanged)', async () => {
     AuthRelaySocket.rules = { ...AuthRelaySocket.rules, readsNeedAuth: false, writesNeedAuth: false, oneKeyPerSubscription: false };
     const owner = localRoute();
@@ -273,6 +375,7 @@ describe('bunker on a relay that requires AUTH', () => {
 
   it('waits for a backend that holds the sign-in for approval, and goes through it', async () => {
     const owner = localRoute();
+    await pairedClient(owner.pubkey);
     let approve!: () => void;
     const approved = new Promise<void>(r => { approve = r; });
     const sign = owner.backend.signEvent.bind(owner.backend);
@@ -282,7 +385,7 @@ describe('bunker on a relay that requires AUTH', () => {
     });
     renderServer([owner]);
     await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(1));
-    await new Promise(r => setTimeout(r, 30));
+    await settle();
     const ws = relaySocket();
     expect(ws.of('AUTH')).toHaveLength(0);
     expect(ws.lanes.size).toBe(0);
@@ -301,6 +404,8 @@ describe('bunker on a relay that requires AUTH', () => {
   ])('keeps serving the other keys when one backend %s, and sends nothing for it', async (_label, bad, notice) => {
     const owner = localRoute();
     const persona = localRoute();
+    await pairedClient(owner.pubkey);
+    await pairedClient(persona.pubkey);
     const sign = persona.backend.signEvent.bind(persona.backend);
     vi.spyOn(persona.backend, 'signEvent').mockImplementation(async (event) => (event.kind === 22242 ? bad(event) : sign(event)));
     const { result } = renderServer([owner, persona]);
@@ -313,13 +418,16 @@ describe('bunker on a relay that requires AUTH', () => {
     expect(reqKeys(ws).slice(1)).toEqual([[owner.pubkey]]);
   });
 
-  it('signs in once per socket, however often the relay refuses', async () => {
+  it('signs in once per socket, however often the relay refuses or pairings change', async () => {
     AuthRelaySocket.rules = { ...AuthRelaySocket.rules, alwaysRefuseReads: true };
     const owner = localRoute();
     const persona = localRoute();
+    await pairedClient(owner.pubkey);
+    await pairedClient(persona.pubkey);
     renderServer([owner, persona]);
     await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(3));
-    await new Promise(r => setTimeout(r, 50));
+    await pairedClient(owner.pubkey);
+    await settle();
     const ws = relaySocket();
     expect(ws.of('AUTH')).toHaveLength(2);
     expect(ws.of('REQ')).toHaveLength(3);
@@ -329,11 +437,60 @@ describe('bunker on a relay that requires AUTH', () => {
   it('closes every subscription it opened when serving stops', async () => {
     const owner = localRoute();
     const persona = localRoute();
+    await pairedClient(owner.pubkey);
+    await pairedClient(persona.pubkey);
     const { unmount } = renderServer([owner, persona]);
     await waitFor(() => expect(relaySocket().lanes.size).toBe(2));
     const ws = relaySocket();
     const subs = ws.of('REQ').map(f => f[1]);
     unmount();
     expect(ws.of('CLOSE').map(f => f[1]).sort()).toEqual([...subs].sort());
+  });
+});
+
+describe('relays recorded by bunker-link pairing', () => {
+  beforeEach(() => {
+    AuthRelaySocket.rules = {
+      challengeOnOpen: false, readsNeedAuth: false, writesNeedAuth: false, oneKeyPerSubscription: false, alwaysRefuseReads: false,
+    };
+  });
+
+  it("records the relay a paired client's connect arrives on", async () => {
+    const owner = localRoute();
+    const { clientSk, clientPubkey } = await oldPairedClient(owner.pubkey);
+    renderServer([owner]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+    await act(async () => { ws.deliver(owner.pubkey, request(clientSk, owner.pubkey, 'c1', 'connect', [owner.pubkey, ''])); });
+    await waitFor(() => expect(ws.published).toHaveLength(1));
+    expect(answer(clientSk, ws.published[0])).toEqual({ id: 'c1', result: 'ack' });
+    expect((await getConnectedClient(clientPubkey))?.relayUrls).toEqual([RELAY_URL]);
+  });
+
+  it('records nothing for a connect from a client paired with another persona', async () => {
+    const owner = localRoute();
+    const persona = localRoute();
+    const { clientSk, clientPubkey } = await oldPairedClient(persona.pubkey);
+    renderServer([owner, persona]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+    await act(async () => { ws.deliver(owner.pubkey, request(clientSk, owner.pubkey, 'c2', 'connect', [owner.pubkey, ''])); });
+    await settle();
+    expect(ws.published).toHaveLength(0);
+    expect((await getConnectedClient(clientPubkey))?.relayUrls).toBeUndefined();
+  });
+
+  it('saves the relay a request arrived on when it is allowed always', async () => {
+    const owner = localRoute();
+    const { result } = renderServer([owner]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+    const clientSk = generateSecretKey();
+    const template = { kind: 1, content: 'hello', tags: [], created_at: Math.floor(Date.now() / 1000) };
+    await act(async () => { ws.deliver(owner.pubkey, request(clientSk, owner.pubkey, 's1', 'sign_event', [JSON.stringify(template)])); });
+    await waitFor(() => expect(result.current.pendingApprovals).toHaveLength(1));
+    await act(async () => { await result.current.approveAlways(result.current.pendingApprovals[0].handle); });
+    await waitFor(async () => expect((await getConnectedClient(getPublicKey(clientSk)))?.relayUrls).toEqual([RELAY_URL]));
+    expect((await getConnectedClient(getPublicKey(clientSk)))?.boundPubkey).toBe(owner.pubkey);
   });
 });

@@ -46,6 +46,14 @@ export interface ConnectedClient {
    */
   boundPubkey?: string;
   /**
+   * Relays this pairing was made through: the relay a nostrconnect approval
+   * delivered its connect response on, or the relay a bunker-link client's
+   * requests arrived on. On a relay that asks for AUTH, the listener signs in
+   * as `boundPubkey` only when this names that relay. Absent on records saved
+   * before relays were recorded: those sign in nowhere. See pairing-relays.ts.
+   */
+  relayUrls?: string[];
+  /**
    * Random marker written by the connect approval that saved this record.
    * Its rollback (cancelled / withdrawn / failed) touches the record only
    * while it still carries that marker — never a newer pairing or a record
