@@ -361,6 +361,9 @@ describe('Keep sharing', () => {
     await open(h);
     fireEvent.click(screen.getByRole('button', { name: 'Close this room: Room 1' }));
     expect(ofKind(27675)).toHaveLength(0);
+    // A room on a Keep never keeps its messages on a phone, so the dialog must not say they stay there.
+    expect(screen.getByText(/Close Room 1\?/)).toHaveTextContent('Its messages are not kept on people’s phones.');
+    expect(screen.queryByText(/stay there/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close Room 1' }));
     await waitFor(() => expect(ofKind(27675).map(r => r.tags)).toEqual([[['keep', K], ['grant', grant], ['room', RA]]]));
     expect(h.hosting!.confirm).not.toHaveBeenCalled();
