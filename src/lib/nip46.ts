@@ -18,6 +18,7 @@ import { sanitizeDisplayName } from './text-sanitize';
 import { MAX_NIP46_CONTENT, MAX_NIP46_PARAMS } from './nip46-server';
 import { isValidRelayUrl } from './relay-url';
 import { parseNip46Permissions } from './nip46-permissions';
+import { relayAuthSigner, RELAY_AUTH_TIMEOUT_MS } from './relay-auth';
 import type { ConnectedClient } from '../types';
 
 /**
@@ -254,7 +255,12 @@ export async function sendConnectResponse(
   };
   const signed = await backend.signEvent(event);
 
-  const relay = new RelayClient(relayUrl);
+  // A relay that asks for AUTH gets it from the key that signed the response,
+  // signed through the same backend, and only on this relay.
+  const relay = new RelayClient(relayUrl, {
+    authSigner: relayAuthSigner(backend, signed.pubkey),
+    authTimeout: RELAY_AUTH_TIMEOUT_MS,
+  });
   try {
     await relay.connect();
     await assertCurrent?.();

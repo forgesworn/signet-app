@@ -78,6 +78,7 @@ import { isNativeApp } from '../lib/native';
 import { markAnswered, wasAnswered, subscribeAnswered } from '../lib/bunker-answered-store';
 import { declaredAppOf, normaliseName, previewOf, type DeclaredApp } from '../lib/bunker-request-detail';
 import { UNKNOWN_APP_NAME } from '../lib/bunker-display';
+import { createSocketRelayAuth, isAuthRequired, type SocketRelayAuth } from '../lib/relay-auth';
 
 /** What unpaired apps said about themselves are remembered for at most this many clients. */
 const DECLARED_APPS_CAP = 50;
@@ -662,9 +663,14 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   // when they change. The effect-teardown closes them.
   const wsRef = useRef<WebSocket | null>(null);
   const subIdRef = useRef<string | null>(null);
+  // The socket's relay sign-in (AUTH) and the one-key subscriptions opened
+  // after it; see openSocket. Closed with the socket.
+  const socketAuthRef = useRef<{ auth: SocketRelayAuth; keySubIds: Set<string> } | null>(null);
   // Keep only encrypted, signed replies. A relay OK retires them; a reconnect
   // republishes the same event (and never signs the user action a second time).
-  const responseOutboxRef = useRef<Map<string, { event: NostrEvent; expiresAt: number; sentOn?: WebSocket; inboundEventId?: string }>>(new Map());
+  // `authRetriedOn`: the socket on which a reply refused with auth-required
+  // was signed in for and sent once more (never twice on one socket).
+  const responseOutboxRef = useRef<Map<string, { event: NostrEvent; expiresAt: number; sentOn?: WebSocket; inboundEventId?: string; authRetriedOn?: WebSocket }>>(new Map());
   const responseGenerationRef = useRef(0);
   const liveConnectionConfigRef = useRef({ enabled, relayUrl, routesKey: routesKey(routes), reconnectNonce });
   liveConnectionConfigRef.current = { enabled, relayUrl, routesKey: routesKey(routes), reconnectNonce };
@@ -2257,10 +2263,51 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       }
       wsRef.current = ws;
 
+      // Relay sign-in (AUTH). Only when the relay refuses the subscription
+      // with auth-required, never merely because it sent a challenge: a relay
+      // that does not need it gets no signature from every key, and a key on
+      // another device is not asked on every reconnect. Each route key then
+      // signs in through its own route backend (the one that signs its kind
+      // 24133 replies), and gets a subscription of its own: a relay can
+      // insist that a signer subscribes for exactly the key it signed in as.
+      // One sign-in round per socket, so a relay that keeps refusing gets no
+      // more than that.
+      const auth = createSocketRelayAuth(relayUrl, frame => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(frame);
+      });
+      const keySubIds = new Set<string>();
+      socketAuthRef.current = { auth, keySubIds };
+      let filter: { kinds: number[]; '#p': string[]; since: number } | null = null;
+      let signInWanted = false;
+      let signInStarted = false;
+      const isOurSub = (id: unknown) => id === subId || (typeof id === 'string' && keySubIds.has(id));
+      const signInRoutes = () => {
+        if (signInStarted || cancelled || !auth.challenge || !filter) return;
+        signInStarted = true;
+        const base = filter;
+        devLog(`[bunker-serve] relay asked for sign-in; signing in ${pubkeys.length} key(s)`);
+        pubkeys.forEach((pubkey, i) => {
+          const route = routesRef.current.find(r => r.pubkey === pubkey);
+          if (!route) return;
+          void auth.authenticate(pubkey, route.backend).then(result => {
+            if (cancelled || wsRef.current !== ws) return;
+            if (!result.ok) {
+              devLog('[bunker-serve] relay sign-in failed:', result.reason);
+              setServeStatus(s => ({ ...s, lastNotice: `Relay sign-in failed: ${result.reason}` }));
+              return;
+            }
+            const keySubId = `${subId}-${i}`;
+            keySubIds.add(keySubId);
+            try { ws.send(JSON.stringify(['REQ', keySubId, { ...base, '#p': [pubkey] }])); } catch { /* close triggers backoff */ }
+            flushResponses();
+          });
+        });
+      };
+
       ws.onopen = () => {
         // Reset the backoff on each successful connection.
         attempt = 0;
-        const filter = {
+        filter = {
           kinds: [24133],
           '#p': pubkeys,
           // Native looks back 5 min (the request freshness bound) so a page
@@ -2284,7 +2331,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         // rejected REQ) — exactly what a silent serve bug needs surfaced.
         if (!cancelled) {
           const isNotice = tag === 'NOTICE' && typeof rest[0] === 'string';
-          const isOurEvent = tag === 'EVENT' && rest[0] === subId;
+          const isOurEvent = tag === 'EVENT' && isOurSub(rest[0]);
           if (isNotice) devLog('[bunker-serve] relay NOTICE:', rest[0]);
           setServeStatus(s => ({
             ...s,
@@ -2295,12 +2342,48 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           }));
         }
         if (tag === 'OK' && typeof rest[0] === 'string' && typeof rest[1] === 'boolean') {
+          if (auth.handleOk(rest[0], rest[1], rest[2])) return;
+          const id = rest[0];
+          const entry = responseOutboxRef.current.get(id);
+          // A reply refused until the relay knows its key: sign in as that key
+          // (through its route backend) and send it once more on this socket.
+          if (!rest[1] && entry && isAuthRequired(rest[2]) && entry.authRetriedOn !== ws && auth.challenge) {
+            const route = routesRef.current.find(r => r.pubkey.toLowerCase() === entry.event.pubkey.toLowerCase());
+            if (route) {
+              entry.authRetriedOn = ws;
+              void auth.authenticate(entry.event.pubkey, route.backend).then(result => {
+                if (cancelled || wsRef.current !== ws || responseOutboxRef.current.get(id) !== entry) return;
+                if (!result.ok) {
+                  responseOutboxRef.current.delete(id);
+                  setServeStatus(s => ({ ...s, lastNotice: `Relay sign-in failed: ${result.reason}` }));
+                  return;
+                }
+                entry.sentOn = undefined;
+                flushResponses();
+              });
+              return;
+            }
+          }
           // Rejection is terminal too: repeating a rejected event won't repair it.
-          responseOutboxRef.current.delete(rest[0]);
+          responseOutboxRef.current.delete(id);
           if (!rest[1]) setServeStatus(s => ({ ...s, lastNotice: typeof rest[2] === 'string' ? rest[2] : 'Response rejected by relay' }));
           return;
         }
-        if (tag !== 'EVENT' || rest[0] !== subId) return;
+        if (tag === 'AUTH') {
+          if (auth.setChallenge(rest[0]) && signInWanted) signInRoutes();
+          return;
+        }
+        if (tag === 'CLOSED' && isOurSub(rest[0])) {
+          const reason = typeof rest[1] === 'string' ? rest[1] : '';
+          if (rest[0] === subId && isAuthRequired(reason)) {
+            signInWanted = true;
+            signInRoutes();
+          } else if (!cancelled) {
+            setServeStatus(s => ({ ...s, lastNotice: reason || 'Subscription closed by relay' }));
+          }
+          return;
+        }
+        if (tag !== 'EVENT' || !isOurSub(rest[0])) return;
         const event = rest[1] as NostrEvent;
         handleInboundEvent(event).catch(() => { /* ignored per security invariant: never leak internals */ });
       };
@@ -2313,6 +2396,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try { ws.close(); } catch { /* ignore */ }
       };
       ws.onclose = (e) => {
+        auth.close();
         if (cancelled) return;
         devLog(`[bunker-serve] socket closed (code ${e.code})`);
         if (wsRef.current === ws) wsRef.current = null;
@@ -2331,6 +2415,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       }
       const ws = wsRef.current;
       const subId = subIdRef.current;
+      const socketAuth = socketAuthRef.current;
       const live = liveConnectionConfigRef.current;
       const reconnectOnly = live.enabled === enabled && live.relayUrl === relayUrl
         && live.routesKey === routesKeyStr && live.reconnectNonce !== reconnectNonce;
@@ -2348,11 +2433,15 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       const closeSocket = () => {
         if (ws) {
           // Polite CLOSE before socket drop.
-          if (ws.readyState === WebSocket.OPEN && subId) {
-            try { ws.send(JSON.stringify(['CLOSE', subId])); } catch { /* ignore */ }
+          if (ws.readyState === WebSocket.OPEN) {
+            for (const id of [subId, ...(socketAuth?.keySubIds ?? [])]) {
+              if (id) try { ws.send(JSON.stringify(['CLOSE', id])); } catch { /* ignore */ }
+            }
           }
           try { ws.close(); } catch { /* ignore */ }
         }
+        socketAuth?.auth.close();
+        if (socketAuthRef.current === socketAuth) socketAuthRef.current = null;
         if (wsRef.current === ws) wsRef.current = null;
         if (subIdRef.current === subId) subIdRef.current = null;
       };
