@@ -3,6 +3,11 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.35.4
+
+- My Signet can now pair with sites whose relay asks it to sign in first, which used to fail with "Failed to send connect response". It signs in only as the persona or app endpoint paired through that relay
+- Pairings made before this version sign in nowhere until you pair them again. Relays that don't ask carry on as before
+
 ## 0.35.3
 
 - In builds with Keep sharing enabled, changing an end date keeps the limits set on your other phone.  A new grant waits for the Keep to confirm the old one has stopped.
