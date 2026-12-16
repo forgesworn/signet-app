@@ -25,9 +25,19 @@ export interface PairingWindow {
   close(): void;
 }
 
+/** A window as `openPairingWindow` hands it out. */
+export interface OpenedPairingWindow extends PairingWindow {
+  /**
+   * Give the window, while it is still open, `lifetimeMs` from now (capped as
+   * when opening) without closing it in between. False, changing nothing,
+   * once it has closed.
+   */
+  renew(lifetimeMs: number): boolean;
+}
+
 interface OpenWindow {
-  pubkey: string;
-  relays: ReadonlySet<string>;
+  readonly pubkey: string;
+  readonly relays: ReadonlySet<string>;
   expiresAt: number;
 }
 
@@ -40,31 +50,89 @@ function notify(): void {
   }
 }
 
-const closed: PairingWindow = { close() {} };
+const closed: OpenedPairingWindow = { close() {}, renew: () => false };
+
+function lifeOf(lifetimeMs: number): number {
+  return Math.min(Number.isFinite(lifetimeMs) ? lifetimeMs : 0, PAIRING_WINDOW_MS);
+}
 
 /**
  * Open a window for `pubkey` on `relays` for `lifetimeMs` (at most
  * PAIRING_WINDOW_MS). Entries that are not relay URLs are ignored; with no
  * relay, no valid key or no time left, nothing opens.
  */
-export function openPairingWindow(pubkey: string, relays: readonly string[], lifetimeMs: number = PAIRING_WINDOW_MS): PairingWindow {
+export function openPairingWindow(pubkey: string, relays: readonly string[], lifetimeMs: number = PAIRING_WINDOW_MS): OpenedPairingWindow {
   const key = typeof pubkey === 'string' ? pubkey.toLowerCase() : '';
   const named = new Set<string>();
   for (const relay of relays) {
     const normal = normaliseRelay(relay);
     if (normal) named.add(normal);
   }
-  const life = Math.min(Number.isFinite(lifetimeMs) ? lifetimeMs : 0, PAIRING_WINDOW_MS);
+  const life = lifeOf(lifetimeMs);
   if (!/^[0-9a-f]{64}$/.test(key) || named.size === 0 || life <= 0) return closed;
   const entry: OpenWindow = { pubkey: key, relays: named, expiresAt: Date.now() + life };
   const close = () => {
     clearTimeout(timer);
     if (openWindows.delete(entry)) notify();
   };
-  const timer = setTimeout(close, life);
+  let timer = setTimeout(close, life);
   openWindows.add(entry);
   notify();
-  return { close };
+  const renew = (nextLifetimeMs: number): boolean => {
+    if (!openWindows.has(entry)) return false;
+    const next = lifeOf(nextLifetimeMs);
+    if (next <= 0) { close(); return false; }
+    clearTimeout(timer);
+    entry.expiresAt = Date.now() + next;
+    timer = setTimeout(close, next);
+    return true;
+  };
+  return { close, renew };
+}
+
+/**
+ * The window of one bunker link the redirect sign-in hands out. It starts
+ * closed: the link is of no use to anyone before it is delivered, so its
+ * window opens only for a delivery (`deliverWithLinkWindow`), and only for
+ * what is left of the link's life.
+ */
+export interface LinkPairingWindow extends PairingWindow {
+  /** Open the window for what is left of the link's life; nothing once it has run out. */
+  open(): void;
+}
+
+export function linkPairingWindow(pubkey: string, relays: readonly string[], expiresAt: number): LinkPairingWindow {
+  let current: OpenedPairingWindow = closed;
+  return {
+    open() {
+      const left = expiresAt - Date.now();
+      if (current.renew(left)) return;
+      current = openPairingWindow(pubkey, relays, left);
+    },
+    close() {
+      current.close();
+      current = closed;
+    },
+  };
+}
+
+/**
+ * Deliver a response that carries a bunker link with the link's window open,
+ * so the listener is signed in before the consumer can act on the link. A
+ * delivery that fails, or throws, closes the window again; a retry reopens it.
+ */
+export async function deliverWithLinkWindow(
+  link: LinkPairingWindow | null | undefined,
+  deliver: () => Promise<boolean>,
+): Promise<boolean> {
+  link?.open();
+  let delivered = false;
+  try {
+    delivered = await deliver();
+    return delivered;
+  } finally {
+    if (!delivered) link?.close();
+  }
 }
 
 /** True while a window is open for `pubkey` on `relayUrl`. */

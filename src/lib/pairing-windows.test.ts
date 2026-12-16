@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openPairingWindow, pairingWindowOpen, PAIRING_WINDOW_MS, subscribePairingWindows } from './pairing-windows';
+import { deliverWithLinkWindow, linkPairingWindow, openPairingWindow, pairingWindowOpen, PAIRING_WINDOW_MS, subscribePairingWindows } from './pairing-windows';
 
 const KEY = 'ab'.repeat(32);
 const RELAY = 'wss://relay.example/-/relay';
@@ -47,5 +47,45 @@ describe('pairing windows', () => {
     expect(seen).not.toHaveBeenCalled();
     expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
     stop();
+  });
+});
+
+describe("a bunker link's window", () => {
+  it('starts closed, opens only for a delivery and stays open once delivered, for what is left of the link', async () => {
+    vi.useFakeTimers();
+    const link = linkPairingWindow(KEY, [RELAY], Date.now() + 1000);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
+    let openDuringDelivery = false;
+    const delivered = await deliverWithLinkWindow(link, async () => {
+      openDuringDelivery = pairingWindowOpen(KEY, RELAY);
+      return true;
+    });
+    expect(delivered).toBe(true);
+    expect(openDuringDelivery).toBe(true);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
+  });
+
+  it('closes again when the delivery fails or throws, and a retry opens it again', async () => {
+    const link = linkPairingWindow(KEY, [RELAY], Date.now() + 60_000);
+    expect(await deliverWithLinkWindow(link, async () => false)).toBe(false);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
+    await expect(deliverWithLinkWindow(link, async () => { throw new Error('no relay'); })).rejects.toThrow('no relay');
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
+    expect(await deliverWithLinkWindow(link, async () => true)).toBe(true);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(true);
+    link.close();
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
+  });
+
+  it('opens nothing once the link has run out', async () => {
+    const link = linkPairingWindow(KEY, [RELAY], Date.now() - 1);
+    let openDuringDelivery = true;
+    await deliverWithLinkWindow(link, async () => { openDuringDelivery = pairingWindowOpen(KEY, RELAY); return true; });
+    expect(openDuringDelivery).toBe(false);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
   });
 });

@@ -699,6 +699,27 @@ describe('a bunker link on a relay that requires AUTH', () => {
     expect(AuthRelaySocket.instances).toHaveLength(1);
   });
 
+  it('signs nothing for a window that opens and closes while the listener is reading it', async () => {
+    const persona = localRoute();
+    const other = localRoute();
+    const signs = vi.spyOn(persona.backend, 'signEvent');
+    const otherSigns = vi.spyOn(other.backend, 'signEvent');
+    renderServer([persona, other]);
+    await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(1));
+    await settle();
+    // The relay has refused the subscription and sent its challenge
+    expect(relaySocket().of('AUTH')).toHaveLength(0);
+
+    // A sign-in denied while its relay was being armed: the window opens and
+    // closes in the same tick
+    act(() => { openPairingWindow(persona.pubkey, [RELAY_URL]).close(); });
+    await settle();
+    expect(signs).not.toHaveBeenCalled();
+    expect(otherSigns).not.toHaveBeenCalled();
+    expect(relaySocket().of('AUTH')).toHaveLength(0);
+    expect(AuthRelaySocket.instances).toHaveLength(1);
+  });
+
   it('signs nothing for a link whose window was cancelled, has run out, or names another relay', async () => {
     const persona = localRoute();
     const second = localRoute();

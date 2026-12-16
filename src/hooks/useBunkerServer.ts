@@ -712,24 +712,33 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   // turned off, when the client logs out, and when the saved row it had is
   // removed (a revoke); a restart forgets them all.
   const allowedOnceRef = useRef<Array<{ routePubkey: string; relay: string; clientPubkey: string; hadRow: boolean }>>([]);
+  // Moves on every change to which key may sign in where: a pairing saved or
+  // removed, a pairing window opened or closed, a request allowed once
+  // remembered or forgotten. The serve socket reads a key's entitlement across
+  // an await; when this moved during the read it reads again, so it never signs
+  // in, or replaces itself, on an answer a change has already overtaken.
+  const signInChangesRef = useRef(0);
   const allowedOnce = useCallback((routePubkey: string, relayUrl: string) => {
     const relay = normaliseRelay(relayUrl);
     const key = routePubkey.toLowerCase();
     return !!relay && allowedOnceRef.current.some(p => p.routePubkey === key && p.relay === relay);
   }, []);
+  /** Replace the requests allowed once, and have the serve socket look again. */
+  const changeAllowedOnce = useCallback((next: typeof allowedOnceRef.current) => {
+    allowedOnceRef.current = next;
+    signInChangesRef.current += 1;
+    socketAuthRef.current?.review();
+  }, []);
   useEffect(() => {
     if (!appPairingsEncryptionKey) {
       lockGenerationRef.current += 1;
       declaredAppsRef.current.clear();
-      if (allowedOnceRef.current.length > 0) {
-        allowedOnceRef.current = [];
-        socketAuthRef.current?.review();
-      }
+      if (allowedOnceRef.current.length > 0) changeAllowedOnce([]);
     }
-  }, [appPairingsEncryptionKey]);
+  }, [appPairingsEncryptionKey, changeAllowedOnce]);
   useEffect(() => {
-    if (!enabled) allowedOnceRef.current = [];
-  }, [enabled]);
+    if (!enabled && allowedOnceRef.current.length > 0) changeAllowedOnce([]);
+  }, [enabled, changeAllowedOnce]);
 
   // Pending queue. Mobile renders only the head via the exposed
   // `pendingApproval` alias; desktop renders the full list via
@@ -1376,7 +1385,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       await reply(route.backend, request.clientPubkey, request.id, 'ack');
       if (!route.dependantId) {
         const client = request.clientPubkey.toLowerCase();
-        allowedOnceRef.current = allowedOnceRef.current.filter(p => p.clientPubkey !== client);
+        changeAllowedOnce(allowedOnceRef.current.filter(p => p.clientPubkey !== client));
         db.deleteConnectedClient(request.clientPubkey).catch(() => { /* non-fatal */ });
       } else if (route.routeKind === 'app') {
         const key = appPairingsKeyRef.current;
@@ -2048,7 +2057,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     };
     setPendingApprovals(prev => [...prev, entry]);
     try { onApprovalPendingRef.current?.(entry); } catch { /* non-fatal */ }
-  }, [publishResponse]);
+  }, [publishResponse, changeAllowedOnce]);
 
   /**
    * After the user allows an owner-route request once: the persona may sign in
@@ -2064,8 +2073,8 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     const clientPubkey = req.clientPubkey.toLowerCase();
     const kept = allowedOnceRef.current.filter(p => !(p.routePubkey === routePubkey && p.relay === relay && p.clientPubkey === clientPubkey));
     kept.push({ routePubkey, relay, clientPubkey, hadRow });
-    allowedOnceRef.current = kept.slice(-ALLOWED_ONCE_CAP);
-  }, []);
+    changeAllowedOnce(kept.slice(-ALLOWED_ONCE_CAP));
+  }, [changeAllowedOnce]);
 
   /** Resolve a pending approval by its handle + decision. */
   const resolveApproval = useCallback(
@@ -2430,6 +2439,19 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       const isOurSub = (id: unknown) => id === subId || (typeof id === 'string' && keySubIds.has(id));
       const socketLive = () => !cancelled && !retired && wsRef.current === ws;
       const maySignIn = (route: BunkerRoute) => routeMaySignIn(route, relayUrl, appPairingsKeyRef.current, allowedOnce);
+      // `maySignIn`, read again for as long as a change to pairings, windows
+      // or requests allowed once lands during the read (`signInChangesRef`):
+      // a window opened and closed in one tick, or a pairing removed while it
+      // was read, never leads to a sign-in or a replacement. Null once
+      // `stillCurrent` fails.
+      const readMaySignIn = async (route: BunkerRoute, stillCurrent: () => boolean): Promise<boolean | null> => {
+        for (;;) {
+          const seen = signInChangesRef.current;
+          const may = await maySignIn(route);
+          if (!stillCurrent()) return null;
+          if (signInChangesRef.current === seen) return may;
+        }
+      };
       const replaceSocket = () => {
         if (!socketLive()) return;
         retired = true;
@@ -2459,7 +2481,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             reviewAgain = false;
             for (const key of [...signedKeys]) {
               const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
-              const stillPaired = !!route && await maySignIn(route);
+              const stillPaired = !!route && await readMaySignIn(route, socketLive);
               if (!socketLive()) return;
               if (!stillPaired) { replaceSocket(); return; }
             }
@@ -2470,8 +2492,10 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               const key = pubkey.toLowerCase();
               if (subscribedKeys.has(key)) continue;
               const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
-              if (!route || !(await maySignIn(route))) continue;
+              if (!route) continue;
+              const may = await readMaySignIn(route, socketLive);
               if (!socketLive()) return;
+              if (!may) continue;
               subscribedKeys.add(key);
               signedKeys.add(key);
               devLog(`[bunker-serve] relay asked for sign-in; signing in ${key.slice(0, 8)}, paired on this relay`);
@@ -2549,7 +2573,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               entry.authRetriedOn = ws;
               const current = () => socketLive() && responseOutboxRef.current.get(id) === entry;
               void (async () => {
-                const paired = await maySignIn(route);
+                const paired = await readMaySignIn(route, current);
                 if (!current()) return;
                 if (!paired) {
                   responseOutboxRef.current.delete(id);
@@ -2629,11 +2653,19 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try { if (!(await db.getConnectedClient(p.clientPubkey))) revoked.add(p.clientPubkey); }
         catch { /* unreadable: kept until lock */ }
       }
-      if (revoked.size > 0) allowedOnceRef.current = allowedOnceRef.current.filter(p => !(p.hadRow && revoked.has(p.clientPubkey)));
+      if (revoked.size > 0) changeAllowedOnce(allowedOnceRef.current.filter(p => !(p.hadRow && revoked.has(p.clientPubkey))));
     };
-    const unsubscribeClients = db.subscribeConnectedClients(() => { void dropRevokedAllowedOnce().then(reviewSignIns); });
-    const unsubscribeAppPairings = db.subscribeAppBunkerPairings(reviewSignIns);
-    const unsubscribeWindows = subscribePairingWindows(reviewSignIns);
+    // Counted at once, before any await, so a read already under way sees it.
+    const signInsChanged = () => {
+      signInChangesRef.current += 1;
+      reviewSignIns();
+    };
+    const unsubscribeClients = db.subscribeConnectedClients(() => {
+      signInChangesRef.current += 1;
+      void dropRevokedAllowedOnce().then(reviewSignIns);
+    });
+    const unsubscribeAppPairings = db.subscribeAppBunkerPairings(signInsChanged);
+    const unsubscribeWindows = subscribePairingWindows(signInsChanged);
 
     return () => {
       cancelled = true;
@@ -2708,7 +2740,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     // Array reference; handleInboundEvent reads from routesRef so it
     // doesn't need to be a dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, relayUrl, routesKeyStr, handleInboundEvent, reconnectNonce, allowedOnce]);
+  }, [enabled, relayUrl, routesKeyStr, handleInboundEvent, reconnectNonce, allowedOnce, changeAllowedOnce]);
 
   // `pendingApproval` is the head-of-queue convenience alias used by the
   // BunkerApprovalModal (one-modal-at-a-time). `pendingApprovals` is the
