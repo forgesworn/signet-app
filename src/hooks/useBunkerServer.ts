@@ -696,9 +696,9 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
   const wsRef = useRef<WebSocket | null>(null);
   const subIdRef = useRef<string | null>(null);
   // The socket's relay sign-in (AUTH) and the one-key subscriptions opened
-  // after it; see openSocket. Closed with the socket. `refreshSignIn` looks
-  // again for keys newly paired on the socket's relay.
-  const socketAuthRef = useRef<{ auth: SocketRelayAuth; keySubIds: Set<string>; refreshSignIn: () => void } | null>(null);
+  // after it; see openSocket. Closed with the socket. `review` looks again at
+  // which keys may sign in on the socket's relay, after a pairing changed.
+  const socketAuthRef = useRef<{ auth: SocketRelayAuth; keySubIds: Set<string>; review: () => void } | null>(null);
   // Keep only encrypted, signed replies. A relay OK retires them; a reconnect
   // republishes the same event (and never signs the user action a second time).
   // `authRetriedOn`: the socket on which a reply refused with auth-required
@@ -1099,7 +1099,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
                 // Record the relay this connect arrived on, without holding the ACK.
                 if (arrivedOn) {
                   void db.addAppBunkerPairingRelay(route.dependantId, request.clientPubkey, arrivedOn, key)
-                    .then(() => socketAuthRef.current?.refreshSignIn(), () => { /* recorded on the next connect */ });
+                    .then(() => socketAuthRef.current?.review(), () => { /* recorded on the next connect */ });
                 }
                 await reply(route.backend, request.clientPubkey, request.id, 'ack');
                 return;
@@ -1136,7 +1136,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             }
           }
           bindingInFlightRef.current.delete(flightKey);
-          if (!bindError) socketAuthRef.current?.refreshSignIn();
+          if (!bindError) socketAuthRef.current?.review();
           if (bindError) {
             // Surface the cap rejection (and any other persistence error)
             // back to the client so the consumer-side pair UI can render
@@ -2330,34 +2330,74 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       // a signer subscribes for exactly the key it signed in as. A key is
       // tried at most once per socket. A pairing saved while the socket is
       // open (a nostrconnect approval saves it after the listener opens) is
-      // picked up through `refreshSignIn`.
+      // picked up through `review`.
+      //
+      // A relay has no sign-out: it knows a key from its sign-in until the
+      // socket closes. So when a key signed in here loses its last pairing on
+      // this relay (removed, revoked, or a pairing rolled back after a cancel),
+      // `review` replaces the socket: it is closed and a new one opened at
+      // once, which signs in only as the keys still paired here. That is the
+      // least disruptive way to take one key's sign-in back. It is an ordinary
+      // reconnect for everything else: replies not yet accepted are sent again
+      // on the new socket, requests waiting for approval stay queued, and a
+      // request already handled is not handled twice.
       const auth = createSocketRelayAuth(relayUrl, frame => {
         if (ws.readyState === WebSocket.OPEN) ws.send(frame);
       });
       const keySubIds = new Set<string>();
-      const triedKeys = new Set<string>();
+      // Keys signed in on this socket, or whose sign-in has started.
+      const signedKeys = new Set<string>();
+      let retired = false;
       let filter: { kinds: number[]; '#p': string[]; since: number } | null = null;
       let signInWanted = false;
-      let checking = false;
-      let checkAgain = false;
+      let reviewing = false;
+      let reviewAgain = false;
       const isOurSub = (id: unknown) => id === subId || (typeof id === 'string' && keySubIds.has(id));
-      const socketLive = () => !cancelled && wsRef.current === ws;
-      const signInPairedRoutes = async (): Promise<void> => {
-        if (!signInWanted || !socketLive() || !auth.challenge || !filter) return;
-        if (checking) { checkAgain = true; return; }
-        checking = true;
+      const socketLive = () => !cancelled && !retired && wsRef.current === ws;
+      const maySignIn = (route: BunkerRoute) => routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current);
+      const replaceSocket = () => {
+        if (!socketLive()) return;
+        retired = true;
+        devLog('[bunker-serve] a key signed in here has no pairing left on this relay; reconnecting without it');
+        if (ws.readyState === WebSocket.OPEN) {
+          for (const id of [subId, ...keySubIds]) {
+            try { ws.send(JSON.stringify(['CLOSE', id])); } catch { /* ignore */ }
+          }
+        }
+        auth.close();
+        if (wsRef.current === ws) wsRef.current = null;
+        if (subIdRef.current === subId) subIdRef.current = null;
+        try { ws.close(); } catch { /* ignore */ }
+        openSocket();
+      };
+      // One review at a time; a change that lands during one runs it again.
+      // First a key signed in here with no pairing left on this relay replaces
+      // the socket; then, once the relay has asked for a sign-in, each key newly
+      // paired here signs in. Running again after a change also re-checks a key
+      // whose pairing was read just before it went.
+      const review = async (): Promise<void> => {
+        if (!socketLive()) return;
+        if (reviewing) { reviewAgain = true; return; }
+        reviewing = true;
         try {
           do {
-            checkAgain = false;
+            reviewAgain = false;
+            for (const key of [...signedKeys]) {
+              const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
+              const stillPaired = !!route && await maySignIn(route);
+              if (!socketLive()) return;
+              if (!stillPaired) { replaceSocket(); return; }
+            }
+            if (!signInWanted || !auth.challenge || !filter) continue;
             const base = filter;
             for (let i = 0; i < pubkeys.length; i++) {
               const pubkey = pubkeys[i];
               const key = pubkey.toLowerCase();
-              if (triedKeys.has(key)) continue;
+              if (signedKeys.has(key)) continue;
               const route = routesRef.current.find(r => r.pubkey.toLowerCase() === key);
-              if (!route || !(await routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current))) continue;
+              if (!route || !(await maySignIn(route))) continue;
               if (!socketLive()) return;
-              triedKeys.add(key);
+              signedKeys.add(key);
               devLog(`[bunker-serve] relay asked for sign-in; signing in ${key.slice(0, 8)}, paired on this relay`);
               void auth.authenticate(pubkey, route.backend).then(result => {
                 if (!socketLive()) return;
@@ -2372,12 +2412,12 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
                 flushResponses();
               });
             }
-          } while (checkAgain && socketLive());
+          } while (reviewAgain && socketLive());
         } finally {
-          checking = false;
+          reviewing = false;
         }
       };
-      socketAuthRef.current = { auth, keySubIds, refreshSignIn: () => { void signInPairedRoutes(); } };
+      socketAuthRef.current = { auth, keySubIds, review: () => { void review(); } };
 
       ws.onopen = () => {
         // Reset the backoff on each successful connection.
@@ -2396,6 +2436,7 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       };
 
       ws.onmessage = (msg) => {
+        if (retired) return;
         let parsed: unknown;
         try { parsed = JSON.parse(typeof msg.data === 'string' ? msg.data : String(msg.data)); }
         catch { return; }
@@ -2430,13 +2471,17 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
               entry.authRetriedOn = ws;
               const current = () => socketLive() && responseOutboxRef.current.get(id) === entry;
               void (async () => {
-                const paired = await routePairedOnRelay(route, relayUrl, appPairingsKeyRef.current);
+                const paired = await maySignIn(route);
                 if (!current()) return;
                 if (!paired) {
                   responseOutboxRef.current.delete(id);
                   setServeStatus(s => ({ ...s, lastNotice: 'Reply not sent: the relay asks for sign-in and this key has no pairing on it' }));
                   return;
                 }
+                // Tracked like any sign-in here, and checked once more: a
+                // pairing removed while that was read replaces the socket.
+                signedKeys.add(entry.event.pubkey.toLowerCase());
+                void review();
                 const result = await auth.authenticate(entry.event.pubkey, route.backend);
                 if (!current()) return;
                 if (!result.ok) {
@@ -2456,14 +2501,14 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
           return;
         }
         if (tag === 'AUTH') {
-          if (auth.setChallenge(rest[0]) && signInWanted) void signInPairedRoutes();
+          if (auth.setChallenge(rest[0]) && signInWanted) void review();
           return;
         }
         if (tag === 'CLOSED' && isOurSub(rest[0])) {
           const reason = typeof rest[1] === 'string' ? rest[1] : '';
           if (rest[0] === subId && isAuthRequired(reason)) {
             signInWanted = true;
-            void signInPairedRoutes();
+            void review();
           } else if (!cancelled) {
             setServeStatus(s => ({ ...s, lastNotice: reason || 'Subscription closed by relay' }));
           }
@@ -2478,12 +2523,12 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
       // often fires first. Either one triggers reconnection — unless the
       // cleanup below set `cancelled`, in which case we exit quietly.
       ws.onerror = () => {
-        if (cancelled) return;
+        if (cancelled || retired) return;
         try { ws.close(); } catch { /* ignore */ }
       };
       ws.onclose = (e) => {
         auth.close();
-        if (cancelled) return;
+        if (cancelled || retired) return;
         devLog(`[bunker-serve] socket closed (code ${e.code})`);
         if (wsRef.current === ws) wsRef.current = null;
         if (subIdRef.current === subId) subIdRef.current = null;
@@ -2492,13 +2537,17 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
     };
 
     openSocket();
-    // A connected client saved or changed (a nostrconnect approval, "Always",
-    // a bunker-link connect): look again for keys now paired on this relay.
-    const unsubscribeClients = db.subscribeConnectedClients(() => socketAuthRef.current?.refreshSignIn());
+    // A connected client or an app pairing saved, changed or removed (a
+    // nostrconnect approval or its rollback, "Always", a revoke, a logout):
+    // look again at which keys may sign in on this relay.
+    const reviewSignIns = () => socketAuthRef.current?.review();
+    const unsubscribeClients = db.subscribeConnectedClients(reviewSignIns);
+    const unsubscribeAppPairings = db.subscribeAppBunkerPairings(reviewSignIns);
 
     return () => {
       cancelled = true;
       unsubscribeClients();
+      unsubscribeAppPairings();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;

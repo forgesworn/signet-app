@@ -1744,6 +1744,21 @@ describe('Relays recorded on pairings', () => {
     return db;
   }
 
+  it('tells listeners when an app pairing is added or removed, and not for a removal that changes nothing', async () => {
+    const db = await seedAppEndpoint();
+    const seen = vi.fn();
+    const stop = db.subscribeAppBunkerPairings(seen);
+    await db.addAppBunkerPairing(DEP_PUB, { clientPubkey: 'aa'.repeat(32), label: 'A', pairedAt: 1, relayUrls: [RELAY] }, PASSPHRASE);
+    expect(seen).toHaveBeenCalledTimes(1);
+    await db.removeAppBunkerPairing(DEP_PUB, 'bb'.repeat(32), PASSPHRASE);
+    expect(seen).toHaveBeenCalledTimes(1);
+    await db.removeAppBunkerPairing(DEP_PUB, 'aa'.repeat(32), PASSPHRASE);
+    expect(seen).toHaveBeenCalledTimes(2);
+    stop();
+    await db.addAppBunkerPairing(DEP_PUB, { clientPubkey: 'cc'.repeat(32), label: 'C', pairedAt: 1 }, PASSPHRASE);
+    expect(seen).toHaveBeenCalledTimes(2);
+  }, TIMEOUT);
+
   it('loads a connected client saved before relays were recorded as it was, and adds only a relay to it', async () => {
     const db = await freshDb();
     const old = {

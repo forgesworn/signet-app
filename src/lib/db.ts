@@ -2619,6 +2619,23 @@ export function clearAppBunkerPairingSecret(
   });
 }
 
+const appBunkerPairingListeners = new Set<() => void>();
+
+/**
+ * Hear of each change to a dependant's app pairings (one paired, bound again
+ * or removed), once it is written. In memory only. The bunker listener signs in
+ * to a relay as an app endpoint only while one of its pairings names that
+ * relay, and uses this to drop the sign-in when the last such pairing goes.
+ */
+export function subscribeAppBunkerPairings(listener: () => void): () => void {
+  appBunkerPairingListeners.add(listener);
+  return () => { appBunkerPairingListeners.delete(listener); };
+}
+
+function notifyAppBunkerPairingsChanged(): void {
+  for (const listener of appBunkerPairingListeners) listener();
+}
+
 /**
  * Compute the next pairings array for a successful app-route bind.
  * Throws `Error('pairing slot limit reached')` if the new pairing would
@@ -2679,7 +2696,7 @@ export function addAppBunkerPairing(
       appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: nextPairings },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+  }).then(notifyAppBunkerPairingsChanged);
 }
 
 /**
@@ -2713,7 +2730,7 @@ export function addAppBunkerPairingAndClearSecret(
       },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+  }).then(notifyAppBunkerPairingsChanged);
 }
 
 /** Remove a pairing by clientPubkey. No-op if not present. */
@@ -2724,16 +2741,17 @@ export function removeAppBunkerPairing(
 ): Promise<void> {
   return runDependantWrite(async () => {
     const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-    if (!dep.appBunkerEndpoint) return;
+    if (!dep.appBunkerEndpoint) return false;
     const lcClient = clientPubkey.toLowerCase();
     const next = dep.appBunkerEndpoint.pairings.filter(p => p.clientPubkey.toLowerCase() !== lcClient);
-    if (next.length === dep.appBunkerEndpoint.pairings.length) return;
+    if (next.length === dep.appBunkerEndpoint.pairings.length) return false;
     const updated: DependantIdentity = {
       ...dep,
       appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+    return true;
+  }).then(removed => { if (removed) notifyAppBunkerPairingsChanged(); });
 }
 
 /** Read-only view of pairings for a dependant. */
