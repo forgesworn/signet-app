@@ -1044,13 +1044,11 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
         try { await db.saveConnectedClient({ ...scopedClient, boundPubkey: routePubkey }); }
         catch { /* binding is retried on the next request */ }
       }
-      // A paired app's `connect` records the relay it arrived on: on a relay
-      // that asks for AUTH, this persona signs in only where it is paired.
-      if (request.method === 'connect' && arrivedOn && (!bound || bound === routePubkey)) {
-        try { await db.addConnectedClientRelay(request.clientPubkey, arrivedOn); }
-        catch { /* recorded on the next connect */ }
-        if (stale()) { unmark(); return; }
-      }
+      // A repeat `connect` records no relay. Any relay can deliver a saved
+      // client's genuine `connect` again, and recording the relay it came
+      // through would let that relay make this persona sign in to it. A relay
+      // is recorded only by a pairing the user approves (a nostrconnect
+      // approval, "Always") or by a one-time secret the pairing consumes.
     }
 
     // Standard connect params[2] is the requested permissions string. Some
@@ -1096,11 +1094,8 @@ export function useBunkerServer({ enabled, relayUrl, persistentRelayUrl, routes,
             try {
               const pairings = await db.listAppBunkerPairings(route.dependantId, key);
               if (pairingMatches(pairings, request.clientPubkey)) {
-                // Record the relay this connect arrived on, without holding the ACK.
-                if (arrivedOn) {
-                  void db.addAppBunkerPairingRelay(route.dependantId, request.clientPubkey, arrivedOn, key)
-                    .then(() => socketAuthRef.current?.review(), () => { /* recorded on the next connect */ });
-                }
+                // Records no relay: a relay that delivers this connect again
+                // must not make the endpoint sign in to it (see the owner route).
                 await reply(route.backend, request.clientPubkey, request.id, 'ack');
                 return;
               }

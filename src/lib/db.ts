@@ -21,7 +21,7 @@ import { forgetContactInviteVaultCache } from './contact-invite-vault-cache';
 import { contactOpRowDigest, readContactOpsSnapshot, writeContactOpsSnapshot } from './contact-ops-snapshot';
 import { forgetSyncCacheKeys } from './sync-decrypt-cache';
 import { isValidRelayUrl } from './relay-url';
-import { pairingUsesRelay, withPairingRelay } from './pairing-relays';
+import { withPairingRelay } from './pairing-relays';
 import { getStorageState, setStorageState } from './storage-state';
 import { parseAppPermission, type ChildRulesPayload } from './child-rules-wire';
 import { liftDependantPublicProfileConfig } from './lift-public-profile-config';
@@ -2763,35 +2763,6 @@ export async function listAppBunkerPairings(
   return dep.appBunkerEndpoint?.pairings ? [...dep.appBunkerEndpoint.pairings] : [];
 }
 
-/**
- * Record that a paired app's `connect` arrived on `relayUrl` (see
- * pairing-relays.ts). No-op when the pairing is missing or already names it.
- */
-export function addAppBunkerPairingRelay(
-  dependantId: string,
-  clientPubkey: string,
-  relayUrl: string,
-  encryptionKey: string,
-): Promise<void> {
-  return runDependantWrite(async () => {
-    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-    if (!dep.appBunkerEndpoint) return;
-    const lcClient = clientPubkey.toLowerCase();
-    const existing = dep.appBunkerEndpoint.pairings.find(p => p.clientPubkey.toLowerCase() === lcClient);
-    if (!existing || pairingUsesRelay(existing.relayUrls, relayUrl)) return;
-    const relayUrls = withPairingRelay(existing.relayUrls, relayUrl);
-    if (!relayUrls.length) return;
-    const next = dep.appBunkerEndpoint.pairings.map(p =>
-      p.clientPubkey.toLowerCase() === lcClient ? { ...p, relayUrls } : p,
-    );
-    const updated: DependantIdentity = {
-      ...dep,
-      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
-    };
-    await writeDependantRecord(updated, encryptionKey);
-  });
-}
-
 /** Bump lastSeenAt for an existing pairing. No-op if missing. */
 export function touchAppBunkerPairing(
   dependantId: string,
@@ -4073,28 +4044,6 @@ export async function saveConnectedClient(client: ConnectedClient): Promise<void
   }
   await db.put('connectedClients', client);
   notifyConnectedClientsChanged();
-}
-
-/**
- * Record that a connected client's requests arrive on `relayUrl` (see
- * pairing-relays.ts), touching nothing else. No-op when the client is gone or
- * already names that relay.
- */
-export async function addConnectedClientRelay(clientPubkey: string, relayUrl: string): Promise<void> {
-  const db = await getDB();
-  if (!db.objectStoreNames.contains('connectedClients')) return;
-  const tx = db.transaction('connectedClients', 'readwrite');
-  const existing: ConnectedClient | undefined = await tx.store.get(clientPubkey);
-  let changed = false;
-  if (existing && !pairingUsesRelay(existing.relayUrls, relayUrl)) {
-    const relayUrls = withPairingRelay(existing.relayUrls, relayUrl);
-    if (relayUrls.length) {
-      await tx.store.put({ ...existing, relayUrls });
-      changed = true;
-    }
-  }
-  await tx.done;
-  if (changed) notifyConnectedClientsChanged();
 }
 
 /**

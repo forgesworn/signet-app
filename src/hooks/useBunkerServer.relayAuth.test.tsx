@@ -203,6 +203,29 @@ async function oldPairedClient(routePubkey: string) {
   return { clientSk, clientPubkey: getPublicKey(clientSk) };
 }
 
+const UNLOCK_KEY = 'correct-horse-battery-staple';
+
+/** A dependant with an app endpoint, paired with one app through `relayUrl`. */
+async function appPairedOn(relayUrl: string) {
+  const dependantId = bytesToHex(generateSecretKey());
+  await db.saveDependant({
+    id: dependantId,
+    guardianPubkey: 'c'.repeat(64),
+    displayName: 'Alice',
+    naturalPerson: { publicKey: dependantId, privateKey: '1'.repeat(64), displayName: 'Alice' },
+    persona: { publicKey: 'e'.repeat(64), privateKey: '2'.repeat(64), displayName: 'Alice (anon)' },
+    derivationPath: 'dependant-0',
+    createdAt: Math.floor(Date.now() / 1000),
+    autonomyStage: 'request-approve',
+    primaryKeypair: 'natural-person',
+  } as unknown as Parameters<typeof db.saveDependant>[0], UNLOCK_KEY);
+  await db.ensureAppBunkerEndpoint(dependantId, UNLOCK_KEY);
+  const clientSk = generateSecretKey();
+  const clientPubkey = getPublicKey(clientSk);
+  await db.addAppBunkerPairing(dependantId, { clientPubkey, label: 'App', pairedAt: 1, relayUrls: [relayUrl] }, UNLOCK_KEY);
+  return { dependantId, clientSk, clientPubkey };
+}
+
 function request(clientSk: Uint8Array, target: string, id: string, method: string, params: string[] = []): NostrEvent {
   const content = encrypt(JSON.stringify({ id, method, params }), getConversationKey(clientSk, target));
   return finalizeEvent({ kind: 24133, created_at: Math.floor(Date.now() / 1000), tags: [['p', target]], content }, clientSk) as unknown as NostrEvent;
@@ -450,28 +473,6 @@ describe('bunker on a relay that requires AUTH', () => {
 });
 
 describe('a sign-in goes when its pairing goes', () => {
-  const UNLOCK_KEY = 'correct-horse-battery-staple';
-
-  /** A dependant with an app endpoint, paired with one app through `relayUrl`. */
-  async function appPairedOn(relayUrl: string) {
-    const dependantId = bytesToHex(generateSecretKey());
-    await db.saveDependant({
-      id: dependantId,
-      guardianPubkey: 'c'.repeat(64),
-      displayName: 'Alice',
-      naturalPerson: { publicKey: dependantId, privateKey: '1'.repeat(64), displayName: 'Alice' },
-      persona: { publicKey: 'e'.repeat(64), privateKey: '2'.repeat(64), displayName: 'Alice (anon)' },
-      derivationPath: 'dependant-0',
-      createdAt: Math.floor(Date.now() / 1000),
-      autonomyStage: 'request-approve',
-      primaryKeypair: 'natural-person',
-    } as unknown as Parameters<typeof db.saveDependant>[0], UNLOCK_KEY);
-    await db.ensureAppBunkerEndpoint(dependantId, UNLOCK_KEY);
-    const clientPubkey = getPublicKey(generateSecretKey());
-    await db.addAppBunkerPairing(dependantId, { clientPubkey, label: 'App', pairedAt: 1, relayUrls: [relayUrl] }, UNLOCK_KEY);
-    return { dependantId, clientPubkey };
-  }
-
   it('reconnects without a key whose last pairing on this relay is removed, and keeps the others', async () => {
     const owner = localRoute();
     const persona = localRoute();
@@ -583,6 +584,54 @@ describe('a sign-in goes when its pairing goes', () => {
   });
 });
 
+describe('a connect replayed on another relay', () => {
+  beforeEach(() => {
+    AuthRelaySocket.rules = {
+      challengeOnOpen: true, readsNeedAuth: false, writesNeedAuth: true, oneKeyPerSubscription: false, alwaysRefuseReads: false,
+    };
+  });
+
+  it("records nothing and signs nothing for a saved client's genuine connect replayed on a second relay", async () => {
+    const owner = localRoute();
+    // Paired through another relay. Its genuine connect, sent there, is replayed here.
+    const { clientSk, clientPubkey } = await pairedClient(owner.pubkey, OTHER_RELAY);
+    const connect = request(clientSk, owner.pubkey, 'c1', 'connect', [owner.pubkey, '']);
+    const signs = vi.spyOn(owner.backend, 'signEvent');
+    const { result } = renderServer([owner]);
+    await waitFor(() => expect(relaySocket().lanes.get(owner.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+
+    await act(async () => { ws.deliver(owner.pubkey, connect); });
+    await waitFor(() => expect(result.current.serveStatus.lastNotice)
+      .toBe('Reply not sent: the relay asks for sign-in and this key has no pairing on it'));
+    await settle();
+    expect((await getConnectedClient(clientPubkey))?.relayUrls).toEqual([OTHER_RELAY]);
+    expect(ws.of('AUTH')).toHaveLength(0);
+    expect(signs.mock.calls.map(c => (c[0] as UnsignedEvent).kind)).toEqual([24133]);
+    expect(ws.published).toHaveLength(0);
+  });
+
+  it("records nothing and signs nothing for a paired app's connect replayed on a second relay", async () => {
+    const endpoint = localRoute();
+    const { dependantId, clientSk } = await appPairedOn(OTHER_RELAY);
+    const signs = vi.spyOn(endpoint.backend, 'signEvent');
+    const { result } = renderServer([{ ...endpoint, dependantId, routeKind: 'app' }], { appPairingsEncryptionKey: UNLOCK_KEY });
+    await waitFor(() => expect(relaySocket().lanes.get(endpoint.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+
+    await act(async () => { ws.deliver(endpoint.pubkey, request(clientSk, endpoint.pubkey, 'c2', 'connect', [endpoint.pubkey, ''])); });
+    await waitFor(() => expect(result.current.serveStatus.lastNotice)
+      .toBe('Reply not sent: the relay asks for sign-in and this key has no pairing on it'));
+    await settle();
+    // Dependant writes run in order: one queued now lands after anything the connect queued
+    await db.touchAppBunkerPairing(dependantId, getPublicKey(clientSk), UNLOCK_KEY);
+    expect((await db.listAppBunkerPairings(dependantId, UNLOCK_KEY))[0].relayUrls).toEqual([OTHER_RELAY]);
+    expect(ws.of('AUTH')).toHaveLength(0);
+    expect(signs.mock.calls.map(c => (c[0] as UnsignedEvent).kind)).toEqual([24133]);
+    expect(ws.published).toHaveLength(0);
+  });
+});
+
 describe('relays recorded by bunker-link pairing', () => {
   beforeEach(() => {
     AuthRelaySocket.rules = {
@@ -590,7 +639,7 @@ describe('relays recorded by bunker-link pairing', () => {
     };
   });
 
-  it("records the relay a paired client's connect arrives on", async () => {
+  it("records no relay when a saved client's connect arrives again", async () => {
     const owner = localRoute();
     const { clientSk, clientPubkey } = await oldPairedClient(owner.pubkey);
     renderServer([owner]);
@@ -599,7 +648,8 @@ describe('relays recorded by bunker-link pairing', () => {
     await act(async () => { ws.deliver(owner.pubkey, request(clientSk, owner.pubkey, 'c1', 'connect', [owner.pubkey, ''])); });
     await waitFor(() => expect(ws.published).toHaveLength(1));
     expect(answer(clientSk, ws.published[0])).toEqual({ id: 'c1', result: 'ack' });
-    expect((await getConnectedClient(clientPubkey))?.relayUrls).toEqual([RELAY_URL]);
+    // Only a pairing the user approves, or a one-time secret it consumes, records a relay
+    expect((await getConnectedClient(clientPubkey))?.relayUrls).toBeUndefined();
   });
 
   it('records nothing for a connect from a client paired with another persona', async () => {

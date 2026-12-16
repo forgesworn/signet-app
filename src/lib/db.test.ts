@@ -1759,7 +1759,7 @@ describe('Relays recorded on pairings', () => {
     expect(seen).toHaveBeenCalledTimes(2);
   }, TIMEOUT);
 
-  it('loads a connected client saved before relays were recorded as it was, and adds only a relay to it', async () => {
+  it('loads a connected client saved before relays were recorded as it was', async () => {
     const db = await freshDb();
     const old = {
       clientPubkey: 'ab'.repeat(32), appName: 'Old app', connectedAt: 10, lastSeenAt: 20,
@@ -1769,24 +1769,9 @@ describe('Relays recorded on pairings', () => {
     vi.resetModules();
     const reloaded = await import('./db');
     expect(await reloaded.getConnectedClient(old.clientPubkey)).toEqual(old);
-
-    const seen = vi.fn();
-    const stop = reloaded.subscribeConnectedClients(seen);
-    await reloaded.addConnectedClientRelay(old.clientPubkey, RELAY);
-    expect(await reloaded.getConnectedClient(old.clientPubkey)).toEqual({ ...old, relayUrls: [RELAY] });
-    expect(seen).toHaveBeenCalledTimes(1);
-    // The same relay with a trailing slash is already recorded: nothing is written
-    await reloaded.addConnectedClientRelay(old.clientPubkey, `${RELAY}/`);
-    expect(seen).toHaveBeenCalledTimes(1);
-    await reloaded.addConnectedClientRelay(old.clientPubkey, OTHER);
-    expect((await reloaded.getConnectedClient(old.clientPubkey))?.relayUrls).toEqual([RELAY, OTHER]);
-    // A client that is not saved gains no row
-    await reloaded.addConnectedClientRelay('ef'.repeat(32), RELAY);
-    expect(await reloaded.getConnectedClient('ef'.repeat(32))).toBeUndefined();
-    stop();
   }, TIMEOUT);
 
-  it('loads an app pairing saved before relays were recorded, and records the relays its connects arrive on', async () => {
+  it('loads an app pairing saved before relays were recorded, and records the relays its binds arrive on', async () => {
     const db = await seedAppEndpoint();
     const client = 'aa'.repeat(32);
     await db.addAppBunkerPairing(DEP_PUB, { clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 1 }, PASSPHRASE);
@@ -1796,10 +1781,11 @@ describe('Relays recorded on pairings', () => {
       { clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 1 },
     ]);
 
-    await reloaded.addAppBunkerPairingRelay(DEP_PUB, client, RELAY, PASSPHRASE);
-    await reloaded.addAppBunkerPairingRelay(DEP_PUB, client, `${RELAY}/`, PASSPHRASE);
+    // A repeat bind (a one-time secret consumed) adds the relay it arrived on to the ones recorded
+    await reloaded.addAppBunkerPairing(DEP_PUB, {
+      clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 2, relayUrls: [RELAY],
+    }, PASSPHRASE);
     expect((await reloaded.listAppBunkerPairings(DEP_PUB, PASSPHRASE))[0].relayUrls).toEqual([RELAY]);
-    // A repeat bind adds the relay it arrived on to the ones recorded
     await reloaded.addAppBunkerPairing(DEP_PUB, {
       clientPubkey: client, label: 'Old app', pairedAt: 1, lastSeenAt: 2, relayUrls: [OTHER],
     }, PASSPHRASE);

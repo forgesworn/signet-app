@@ -1136,12 +1136,9 @@ describe('dependant trusted-app reconnect and approval identity', () => {
 
   it('ACKs a stored pairing after its one-use secret was cleared, without rebinding', async () => {
     const h = await setup();
-    const recordRelay = vi.spyOn(db, 'addAppBunkerPairingRelay').mockResolvedValue();
     expect(await h.send('connect', [h.backend.activePublicKeyHex, 'old-secret'])).toMatchObject({ result: 'ack' });
     expect(h.lookup).toHaveBeenCalledWith(h.dependantId, 'unlocked');
     expect(h.bind).not.toHaveBeenCalled();
-    // The reconnect records the relay it arrived on
-    expect(recordRelay).toHaveBeenCalledWith(h.dependantId, getPublicKey(h.clientSk), h.relayUrl, 'unlocked');
   });
 
   it('rejects unknown and subsequently revoked clients with no pair window', async () => {
