@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { isNativeApp, SignetNative } from '../lib/native';
-import { createQrDecoderClient, type QrDecoderClient } from '../lib/qr-decoder-client';
-import { pickNearestCentre, qrBoxRegion, qrDecodeSize } from '../lib/qr-scan-geometry';
+import { start as startCamera, type Camera } from '@forgesworn/qr/camera';
+import { pickNearestCentre, qrBoxRegion, QR_MAX_DECODE_SIDE } from '../lib/qr-scan-geometry';
 import { DEFAULT_SCANNER_IDLE_SECONDS } from '../lib/scanner-settings';
 import { useScannerSettings } from './ScannerSettingsContext';
 
@@ -53,8 +53,7 @@ export function qrNextZoom(
 
 
 /**
- * QR scanner: getUserMedia preview + an off-main-thread decoder (zxing-wasm in
- * a worker, jsQR as the fallback).
+ * The shared camera worker uses WASM where available and TypeScript otherwise.
  *
  * Only the framing box (plus a margin) is decoded, so with several codes in
  * view the one the user is aiming at wins. One decode is in flight at a time;
@@ -70,13 +69,10 @@ export function QRScanner({ onScan, active, compact = false, fill = false, botto
   const rootRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const cameraRef = useRef<Camera | null>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scannedRef = useRef(false);
   const pausedRef = useRef(false);
-  const kickRef = useRef<() => void>(() => {});
   const onScanRef = useRef(onScan);
   const [error, setError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
@@ -96,18 +92,9 @@ export function QRScanner({ onScan, active, compact = false, fill = false, botto
   onScanRef.current = onScan;
 
   const stopCamera = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
-    }
+    cameraRef.current?.stop();
+    cameraRef.current = null;
     trackRef.current = null;
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
   }, []);
 
   const applyZoom = useCallback((value: number) => {
@@ -149,15 +136,6 @@ export function QRScanner({ onScan, active, compact = false, fill = false, botto
     const next = !pausedRef.current;
     pausedRef.current = next;
     setPaused(next);
-    if (next) {
-      // No further decode submissions; the preview keeps running.
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    } else {
-      kickRef.current();
-    }
   }, []);
 
   // The app can stay alive in the background (always-on bunker suspends
@@ -208,147 +186,84 @@ export function QRScanner({ onScan, active, compact = false, fill = false, botto
     }
 
     let mounted = true;
-    let inFlight = false;
-    let client: QrDecoderClient | null = null;
-
     async function start() {
-      try {
-        if (isNativeApp()) {
-          // The WebView can only be granted camera access if the Android app
-          // itself holds CAMERA. Denial falls through to getUserMedia, which
-          // fails with the normal permission error below.
-          try { await SignetNative.requestCameraPermission(); } catch { /* fall through */ }
-          if (!mounted) return;
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: QR_SCANNER_VIDEO_CONSTRAINTS,
-          audio: false,
-        });
-
-        if (!mounted) { stream.getTracks().forEach(t => t.stop()); return; }
-        streamRef.current = stream;
-        setError(null);
-
-        const track = stream.getVideoTracks()[0] ?? null;
-        trackRef.current = track;
-        // Surface the zoom slider only when the device's camera supports it
-        // (Android Chrome mostly does; iOS Safari historically does not).
-        const caps = track?.getCapabilities?.() as Record<string, unknown> | undefined;
-        const zoomCap = caps?.zoom as { min?: number; max?: number; step?: number } | undefined;
-        if (zoomCap && typeof zoomCap.max === 'number') {
-          const min = zoomCap.min ?? 1;
-          const max = zoomCap.max;
-          if (max > min) {
-            setHardwareZoomSupported(true);
-            hardwareZoomSupportedRef.current = true;
-            setZoomRange({ min, max, step: zoomCap.step || 0.1 });
-            const initialZoom = qrInitialZoom({ min, max });
-            zoomRef.current = initialZoom;
-            setZoom(initialZoom);
-            void (track as MediaStreamTrack & { applyConstraints?: (c: unknown) => Promise<void> })
-              .applyConstraints?.({ advanced: [{ zoom: initialZoom }] })
-              .catch(() => { /* optical zoom is best-effort */ });
-          }
-        }
-        if (!zoomCap || typeof zoomCap.max !== 'number' || (zoomCap.max ?? 1) <= (zoomCap.min ?? 1)) {
-          setHardwareZoomSupported(false);
-          hardwareZoomSupportedRef.current = false;
-          setZoomRange(QR_SCANNER_DIGITAL_ZOOM_RANGE);
-          const initialZoom = qrInitialZoom(QR_SCANNER_DIGITAL_ZOOM_RANGE);
-          zoomRef.current = initialZoom;
-          setZoom(initialZoom);
-        }
-
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        await video.play();
-        if (!mounted) return;
-
-        client = createQrDecoderClient();
-        void scanFrame();
-      } catch {
-        if (mounted) setError('Could not access camera. Check permissions.');
+      if (isNativeApp()) {
+        try { await SignetNative.requestCameraPermission(); } catch { /* browser permission still applies */ }
       }
-    }
-
-    function schedule(delay: number) {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => { void scanFrame(); }, delay);
-    }
-
-    kickRef.current = () => {
-      if (!mounted || !client || inFlight || scannedRef.current || pausedRef.current) return;
-      schedule(0);
-    };
-
-    async function scanFrame() {
-      timerRef.current = null;
-      if (!mounted || !client || inFlight || scannedRef.current || pausedRef.current) return;
-
       const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < video.HAVE_ENOUGH_DATA || !video.videoWidth || !video.videoHeight) {
-        schedule(250);
-        return;
-      }
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) {
-        schedule(250);
-        return;
-      }
-
-      // Decode just the framing box (+ margin), mapped back into video pixels.
-      const root = rootRef.current;
-      const box = boxRef.current;
-      const rootRect = root?.getBoundingClientRect();
-      const boxRect = box?.getBoundingClientRect();
-      const region = qrBoxRegion(
-        { width: video.videoWidth, height: video.videoHeight },
-        { width: video.clientWidth, height: video.clientHeight },
-        rootRect && boxRect
-          ? { left: boxRect.left - rootRect.left, top: boxRect.top - rootRect.top, width: boxRect.width, height: boxRect.height }
-          : { left: 0, top: 0, width: 0, height: 0 },
-        hardwareZoomSupportedRef.current ? 1 : zoomRef.current,
-      );
-      const size = qrDecodeSize(region.sw, region.sh);
-      if (canvas.width !== size.width) canvas.width = size.width;
-      if (canvas.height !== size.height) canvas.height = size.height;
-      ctx.drawImage(video, region.sx, region.sy, region.sw, region.sh, 0, 0, size.width, size.height);
-      const image = ctx.getImageData(0, 0, size.width, size.height);
-
-      inFlight = true;
-      const started = performance.now();
-      let out: Awaited<ReturnType<QrDecoderClient['decode']>> | null = null;
-      try {
-        out = await client.decode({ width: size.width, height: size.height, buffer: image.data.buffer as ArrayBuffer });
-      } catch {
-        out = null;
-      }
-      inFlight = false;
-      if (!mounted) return;
-      if (out && root) {
-        root.setAttribute('data-decoder', out.decoder);
-        root.setAttribute('data-last-decode-ms', String(Math.round(performance.now() - started)));
-      }
-      // Paused while this decode was running: drop it; resume restarts the loop.
-      if (scannedRef.current || pausedRef.current) return;
-
-      const hit = out ? pickNearestCentre(out.results.filter(h => h.text), size.width, size.height) : null;
-      if (hit && hit.text) {
+      if (!mounted || !video) return;
+      cameraRef.current = startCamera(video, (_, frame) => {
+        if (!mounted || scannedRef.current || pausedRef.current) return;
+        const hit = pickNearestCentre(frame.hits.filter(h => h.text), frame.width, frame.height);
+        if (!hit) return;
         scannedRef.current = true;
         stopCamera();
         onScanRef.current(hit.text);
-        return;
-      }
-      schedule(QR_SCAN_MIN_GAP_MS);
+      }, {
+        video: QR_SCANNER_VIDEO_CONSTRAINTS,
+        interval: QR_SCAN_MIN_GAP_MS,
+        maxSide: QR_MAX_DECODE_SIDE,
+        maxCodes: 4,
+        onStream(stream) {
+          setError(null);
+          const track = stream.getVideoTracks()[0] ?? null;
+          trackRef.current = track;
+          // Surface the zoom slider only when the device's camera supports it
+          // (Android Chrome mostly does; iOS Safari historically does not).
+          const caps = track?.getCapabilities?.() as Record<string, unknown> | undefined;
+          const zoomCap = caps?.zoom as { min?: number; max?: number; step?: number } | undefined;
+          if (zoomCap && typeof zoomCap.max === 'number') {
+            const min = zoomCap.min ?? 1;
+            const max = zoomCap.max;
+            if (max > min) {
+              setHardwareZoomSupported(true);
+              hardwareZoomSupportedRef.current = true;
+              setZoomRange({ min, max, step: zoomCap.step || 0.1 });
+              const initialZoom = qrInitialZoom({ min, max });
+              zoomRef.current = initialZoom;
+              setZoom(initialZoom);
+              void (track as MediaStreamTrack & { applyConstraints?: (c: unknown) => Promise<void> })
+                .applyConstraints?.({ advanced: [{ zoom: initialZoom }] })
+                .catch(() => { /* optical zoom is best-effort */ });
+            }
+          }
+          if (!zoomCap || typeof zoomCap.max !== 'number' || (zoomCap.max ?? 1) <= (zoomCap.min ?? 1)) {
+            setHardwareZoomSupported(false);
+            hardwareZoomSupportedRef.current = false;
+            setZoomRange(QR_SCANNER_DIGITAL_ZOOM_RANGE);
+            const initialZoom = qrInitialZoom(QR_SCANNER_DIGITAL_ZOOM_RANGE);
+            zoomRef.current = initialZoom;
+            setZoom(initialZoom);
+          }
+        },
+        region(video) {
+          if (pausedRef.current || scannedRef.current) return false;
+          const root = rootRef.current;
+          const box = boxRef.current;
+          const rootRect = root?.getBoundingClientRect();
+          const boxRect = box?.getBoundingClientRect();
+          return qrBoxRegion(
+            { width: video.videoWidth, height: video.videoHeight },
+            { width: video.clientWidth, height: video.clientHeight },
+            rootRect && boxRect
+              ? { left: boxRect.left - rootRect.left, top: boxRect.top - rootRect.top, width: boxRect.width, height: boxRect.height }
+              : { left: 0, top: 0, width: 0, height: 0 },
+            hardwareZoomSupportedRef.current ? 1 : zoomRef.current,
+          );
+        },
+        onFrame(frame, elapsed) {
+          rootRef.current?.setAttribute('data-decoder', frame.backend);
+          rootRef.current?.setAttribute('data-last-decode-ms', String(Math.round(elapsed)));
+        },
+        onError() {
+          if (mounted) setError('Could not access camera. Check permissions.');
+        },
+      });
     }
 
     void start();
     return () => {
       mounted = false;
-      kickRef.current = () => {};
-      client?.destroy();
       stopCamera();
     };
   }, [active, hidden, idle, stopCamera]);
@@ -567,7 +482,6 @@ export function QRScanner({ onScan, active, compact = false, fill = false, botto
           )}
         </div>
       )}
-      <canvas ref={canvasRef} style={{ display: 'none' }} />
     </div>
   );
 }

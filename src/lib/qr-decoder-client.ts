@@ -1,6 +1,6 @@
-// Main-thread handle on the QR decode worker, with a jsQR-on-main-thread
+// Main-thread handle on the photo worker, with a TypeScript
 // fallback if the worker cannot start or stops answering.
-import { QrDecoder, type QrDecodeOutput } from './qr-decode-core';
+import { decodePhoto, type QrDecodeOutput } from './qr-decode-core';
 
 export interface QrDecoderClient {
   /** Takes ownership of `buffer` (it is transferred to the worker). */
@@ -17,13 +17,11 @@ interface Pending {
 }
 
 export function createQrDecoderClient(): QrDecoderClient {
-  // jsQR only: zxing's wasm is not loaded on the main thread.
-  const mainThread = new QrDecoder();
   const pending = new Map<number, Pending>();
   let worker: Worker | null = null;
   let nextId = 1;
 
-  const empty: QrDecodeOutput = { results: [], decoder: 'jsqr' };
+  const empty: QrDecodeOutput = { results: [], decoder: 'typescript' };
 
   function dropWorker() {
     if (worker) { worker.terminate(); worker = null; }
@@ -52,7 +50,7 @@ export function createQrDecoderClient(): QrDecoderClient {
   return {
     decode({ width, height, buffer }) {
       if (!worker) {
-        return mainThread.decode({ width, height, data: new Uint8ClampedArray(buffer) });
+        return decodePhoto({ width, height, data: new Uint8ClampedArray(buffer) });
       }
       const id = nextId++;
       return new Promise<QrDecodeOutput>((resolve) => {

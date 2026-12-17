@@ -13,6 +13,7 @@ function mockCameraStream(capabilities: Record<string, unknown> = {}) {
   const applyConstraints = vi.fn().mockResolvedValue(undefined);
   const track = {
     stop,
+    addEventListener: vi.fn(),
     applyConstraints,
     getCapabilities: vi.fn(() => capabilities),
   };
@@ -24,6 +25,14 @@ function mockCameraStream(capabilities: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('Worker', class {
+    postMessage = vi.fn();
+    terminate = vi.fn();
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D);
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:qr' });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   Object.defineProperty(navigator, 'mediaDevices', {
     writable: true,
     configurable: true,
@@ -36,6 +45,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

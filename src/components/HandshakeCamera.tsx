@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import jsQR from 'jsqr';
+import { start as startCamera, type Camera, type CameraHit as QrHit } from '@forgesworn/qr/camera';
 import { isNativeApp, SignetNative } from '../lib/native';
 import { HANDSHAKE_COPY } from '../lib/contacts-v2-copy';
 import { createHandshakeFrameReader } from '../lib/handshake-optical';
-import { createQrDecoderClient, type QrDecoderClient } from '../lib/qr-decoder-client';
-import type { QrDecodeOutput, QrHit } from '../lib/qr-decode-core';
 
 /** Match the square object-fit: cover preview, retaining the full image for
  * the separate ambiguity check. Never accept a code outside the visible view. */
@@ -28,9 +26,9 @@ function nearbyBox(cx: number, cy: number, w: number, h: number, width: number, 
 export const HANDSHAKE_DECODE_SIDE = 1280;
 /** Least gap between decodes; the next one waits for the last to finish. */
 export const HANDSHAKE_SCAN_GAP_MS = 80;
-/** The one code a full camera frame may be read for, or null. The decoder
- * reads every code in the frame, so any second code, even outside the square
- * preview, makes the frame ambiguous and it is refused. */
+/** The one code a full camera frame may be read for, or null. A second masked read
+ * checks for another code, including outside the square preview. Reject
+ * any frame with multiple hits. */
 export function handshakeHit(hits: readonly QrHit[], width: number, height: number): QrHit | null {
   if (hits.length !== 1 || !hits[0].text) return null;
   const [hit] = hits, crop = handshakeCameraCrop(width, height);
@@ -57,13 +55,11 @@ export function HandshakeCamera({ facing, active, reading = true, onScan }: { fa
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!active) return;
-    let cancelled = false, stream: MediaStream | undefined, timer: ReturnType<typeof setTimeout>;
+    let cancelled = false, camera: Camera | undefined, timer: ReturnType<typeof setTimeout>;
     let startedAt = 0, darkSince: number | null = null;
     setFailed(false);
-    const canvas = document.createElement('canvas');
     const probe = document.createElement('canvas'); probe.width = probe.height = 24;
     const readFrame = createHandshakeFrameReader();
-    let client: QrDecoderClient | undefined;
     const covered = (v: HTMLVideoElement) => {
       const now = performance.now();
       if (now - startedAt < COVERED_WARMUP_MS) return false;
@@ -74,57 +70,37 @@ export function HandshakeCamera({ facing, active, reading = true, onScan }: { fa
       darkSince ??= now;
       return now - darkSince >= COVERED_AFTER_MS;
     };
-    // jsQR returns one code at most, so without zxing a found code is masked
-    // and the frame read again, as before. Ambiguous frames are never accepted.
-    const secondCode = (ctx: CanvasRenderingContext2D, hit: QrHit) => {
-      ctx.fillStyle = '#888';
-      ctx.fillRect(hit.cx - hit.w / 2 - 5, hit.cy - hit.h / 2 - 5, hit.w + 10, hit.h + 10);
-      const masked = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      return !!jsQR(masked.data, masked.width, masked.height, { inversionAttempts: 'attemptBoth' });
-    };
-    const frame = async () => {
-      if (cancelled) return;
-      const v = video.current;
-      if (v && v.readyState >= 2 && v.videoWidth && covered(v)) {
-        stream?.getTracks().forEach(t => t.stop()); stream = undefined;
-        timer = setTimeout(() => { void start(); }, COVERED_REST_MS);
-        return;
-      }
-      // Keep the live preview after pinning a peer, without repeatedly decoding
-      // the same QR while the signed exchange is being verified.
-      if (!shouldRead.current || !v || v.readyState < 2 || !v.videoWidth) { timer = setTimeout(frame, 150); return; }
-      const scale = Math.min(1, HANDSHAKE_DECODE_SIDE / Math.max(v.videoWidth, v.videoHeight));
-      const width = Math.round(v.videoWidth * scale), height = Math.round(v.videoHeight * scale);
-      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) { timer = setTimeout(frame, 150); return; }
-      ctx.drawImage(v, 0, 0, width, height);
-      const started = performance.now();
-      client ??= createQrDecoderClient();
-      let out: QrDecodeOutput = { results: [], decoder: 'jsqr' };
-      try { out = await client.decode({ width, height, buffer: ctx.getImageData(0, 0, width, height).data.buffer }); } catch { /* treated as no code */ }
-      if (cancelled) return;
-      const hit = handshakeHit(out.results, width, height);
-      if (hit && (out.decoder === 'zxing' || !secondCode(ctx, hit))) {
-        const raw = readFrame(hit.text, performance.now());
-        if (raw !== null) latest.current(raw);
-      }
-      // jsQR runs on the main thread once the worker is gone: keep the old pace.
-      timer = setTimeout(frame, out.decoder === 'zxing' ? Math.max(0, HANDSHAKE_SCAN_GAP_MS - (performance.now() - started)) : 150);
-    };
     const start = async () => {
       try {
         if (isNativeApp()) await SignetNative.requestCameraPermission();
-        if (cancelled) return;
-        const next = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-        if (cancelled) { next.getTracks().forEach(t => t.stop()); return; }
-        stream = next; startedAt = performance.now(); darkSince = null;
-        if (video.current) { video.current.srcObject = stream; await video.current.play(); }
-        void frame();
+        if (cancelled || !video.current) return;
+        camera = startCamera(video.current, (_, frame) => {
+          if (cancelled || !shouldRead.current) return;
+          const hit = handshakeHit(frame.hits, frame.width, frame.height);
+          if (hit) {
+            const raw = readFrame(hit.text, performance.now());
+            if (raw !== null) latest.current(raw);
+          }
+        }, {
+          video: { facingMode: { exact: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          maxSide: HANDSHAKE_DECODE_SIDE,
+          maxCodes: 2,
+          interval: HANDSHAKE_SCAN_GAP_MS,
+          onStream() { startedAt = performance.now(); darkSince = null; },
+          region(v) {
+            if (covered(v)) {
+              camera?.stop();
+              timer = setTimeout(() => { void start(); }, COVERED_REST_MS);
+              return false;
+            }
+            return shouldRead.current ? undefined : false;
+          },
+          onError() { if (!cancelled) setFailed(true); },
+        });
       } catch { if (!cancelled) setFailed(true); }
     };
     void start();
-    return () => { cancelled = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); client?.destroy(); };
+    return () => { cancelled = true; clearTimeout(timer); camera?.stop(); };
   }, [facing, active]);
   return <div className="handshake-camera">
     <video ref={video} autoPlay playsInline muted />

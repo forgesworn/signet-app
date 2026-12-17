@@ -80,6 +80,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
+    exclude: ['@forgesworn/qr/camera'],
     entries: ['index.html'],
     // These subpath deps are pulled in transitively — notably `nsec-tree/persona`
     // and `nsec-tree/encoding` reach us only through the (symlinked) signet-protocol
@@ -97,9 +98,6 @@ export default defineConfig({
       'spoken-token',
       'spoken-token/wordlist',
       'spoken-token/encoding',
-      // Imported only by the QR decode worker, so the startup scan never sees it
-      // and the first scanner to open would reload every page.
-      'zxing-wasm/reader',
     ],
   },
   server: {
