@@ -7,9 +7,6 @@ const destroy = vi.fn();
 const isNativeApp = vi.fn(() => false);
 const requestCameraPermission = vi.fn();
 
-vi.mock('../lib/qr-decoder-client', () => ({
-  createQrDecoderClient: () => ({ decode, destroy }),
-}));
 vi.mock('../lib/native', () => ({
   isNativeApp: () => isNativeApp(),
   SignetNative: { requestCameraPermission: () => requestCameraPermission() },
@@ -20,11 +17,11 @@ import { ScannerSettingsContext } from './ScannerSettingsContext';
 
 function mockStream() {
   const stop = vi.fn();
-  const track = { stop, applyConstraints: vi.fn().mockResolvedValue(undefined), getCapabilities: () => ({}) };
+  const track = { stop, addEventListener: vi.fn(), applyConstraints: vi.fn().mockResolvedValue(undefined), getCapabilities: () => ({}) };
   return { stream: { getTracks: () => [track], getVideoTracks: () => [track] }, stop };
 }
 
-const nothing = { results: [], decoder: 'zxing' as const };
+const nothing = { results: [], decoder: 'wasm' as const };
 const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 let getUserMedia: ReturnType<typeof vi.fn>;
@@ -34,6 +31,22 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   decode.mockReset().mockResolvedValue(nothing);
   destroy.mockReset();
+  vi.stubGlobal('Worker', class {
+    onmessage?: (event: MessageEvent) => void;
+    terminate = destroy;
+    postMessage(input: { width?: number; height?: number }) {
+      if (!input.width) {
+        queueMicrotask(() => this.onmessage?.({ data: { ready: true } } as MessageEvent));
+        return;
+      }
+      void decode(input).then(({ results, decoder }: { results: unknown[]; decoder: string }) => this.onmessage?.({ data: {
+        hits: results, backend: decoder, width: input.width, height: input.height,
+      } } as MessageEvent));
+    }
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:qr' });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   isNativeApp.mockReset().mockReturnValue(false);
   requestCameraPermission.mockReset().mockResolvedValue(undefined);
   tracks = [];
@@ -55,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -80,7 +94,7 @@ describe('QRScanner scan loop', () => {
   it('fires onScan once with the code nearest the middle of the crop, then stops the camera', async () => {
     const onScan = vi.fn();
     decode.mockResolvedValueOnce({
-      decoder: 'zxing',
+      decoder: 'wasm',
       results: [
         { text: 'edge', cx: 0, cy: 0, w: 10, h: 10 },
         { text: 'centre', cx: 640, cy: 360, w: 10, h: 10 },
@@ -97,11 +111,11 @@ describe('QRScanner scan loop', () => {
   });
 
   it('exposes the decoder in use and the last decode time for device measurement', async () => {
-    decode.mockResolvedValue({ results: [], decoder: 'jsqr' });
+    decode.mockResolvedValue({ results: [], decoder: 'typescript' });
     const { container } = render(<QRScanner onScan={vi.fn()} active />);
     await flush(0);
     const root = container.querySelector('.qr-scanner')!;
-    expect(root.getAttribute('data-decoder')).toBe('jsqr');
+    expect(root.getAttribute('data-decoder')).toBe('typescript');
     expect(root.getAttribute('data-last-decode-ms')).toMatch(/^\d+$/);
   });
 
@@ -156,7 +170,7 @@ describe('QRScanner pause and scanning line', () => {
 
     expect(screen.getByRole('button', { name: 'Resume scanning' })).toHaveTextContent('Scan');
     fireEvent.click(screen.getByRole('button', { name: 'Resume scanning' }));
-    await flush(0);
+    await flush(QR_SCAN_MIN_GAP_MS);
     expect(decode.mock.calls.length).toBeGreaterThan(submittedAtPause);
     expect(screen.getByTestId('qr-scan-line')).toBeInTheDocument();
   });
@@ -168,7 +182,7 @@ describe('QRScanner pause and scanning line', () => {
     render(<QRScanner onScan={onScan} active />);
     await flush(0);
     fireEvent.click(screen.getByRole('button', { name: 'Pause scanning' }));
-    await act(async () => { resolve({ decoder: 'zxing', results: [{ text: 'late', cx: 1, cy: 1, w: 10, h: 10 }] }); });
+    await act(async () => { resolve({ decoder: 'wasm', results: [{ text: 'late', cx: 1, cy: 1, w: 10, h: 10 }] }); });
     await flush(1000);
     expect(onScan).not.toHaveBeenCalled();
     expect(decode).toHaveBeenCalledTimes(1);
@@ -290,7 +304,7 @@ describe('QRScanner page visibility', () => {
   });
 
   it('does not restart after a successful scan', async () => {
-    decode.mockResolvedValueOnce({ decoder: 'zxing', results: [{ text: 'done', cx: 1, cy: 1, w: 10, h: 10 }] });
+    decode.mockResolvedValueOnce({ decoder: 'wasm', results: [{ text: 'done', cx: 1, cy: 1, w: 10, h: 10 }] });
     render(<QRScanner onScan={vi.fn()} active />);
     await flush(0);
     await act(async () => { setVisibility('hidden'); });

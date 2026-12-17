@@ -19,7 +19,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('decodeQrFromImage', () => {
   it('scales a large photo down and returns the code nearest the middle', async () => {
     const image = bitmap(4000, 3000);
-    const c = client({ decoder: 'zxing', results: [hit('edge', 10, 10), hit('', 1024, 768), hit('middle', 1000, 760)] });
+    const c = client({ decoder: 'typescript', results: [hit('edge', 10, 10), hit('', 1024, 768), hit('middle', 1000, 760)] });
     const text = await decodeQrFromImage(new Blob(), { loadBitmap: async () => image, createClient: () => c });
     expect(text).toBe('middle');
     expect(c.decode).toHaveBeenCalledWith(expect.objectContaining({ width: QR_PHOTO_MAX_SIDE, height: 1536 }));
@@ -29,7 +29,7 @@ describe('decodeQrFromImage', () => {
 
   it('returns null when the photo holds no code, and still cleans up', async () => {
     const image = bitmap(800, 600);
-    const c = client({ decoder: 'jsqr', results: [] });
+    const c = client({ decoder: 'typescript', results: [] });
     expect(await decodeQrFromImage(new Blob(), { loadBitmap: async () => image, createClient: () => c })).toBeNull();
     expect(c.decode).toHaveBeenCalledWith(expect.objectContaining({ width: 800, height: 600 }));
     expect(image.close).toHaveBeenCalled();
