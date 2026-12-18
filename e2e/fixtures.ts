@@ -159,22 +159,24 @@ export async function unlockWithPin(page: Page, pin?: string) {
  * Get back to a decrypted identity after `page.reload()`.
  *
  * The guardian app does not prompt for the PIN on a plain reload: auth is
- * on demand, so Home renders from the public record behind an "Unlock to see
- * where this identity is known" chip, and a recent unlock may even be restored
- * without a prompt. Ask for the unlock when it is still needed, enter the PIN,
- * then wait for the key material to decrypt.
+ * on demand, so Home can show the public record while the identity is locked.
+ * Use the locked Apps and sites row (or the known-places chip on other cards)
+ * unless a PIN prompt is already open or a recent unlock has been restored.
  */
 export async function unlockAfterReload(page: Page, pin?: string) {
-  const chip = page.getByRole('button', { name: 'Unlock to see where this identity is known' });
+  const unlock = page.getByRole('button', { name: 'Apps and sites Unlock to view', exact: true })
+    .or(page.getByRole('button', { name: 'Unlock to see where this identity is known', exact: true }));
   const keypadOne = page.getByRole('button', { name: '1', exact: true });
   const decrypted = page
     .waitForFunction(() => (window as any).__TEST__?.isIdentityDecrypted?.() === true, undefined, { timeout: 20_000 })
     .then(() => 'decrypted' as const, () => 'timeout' as const);
-  const needsUnlock = chip.or(keypadOne).first()
+  const needsUnlock = unlock.or(keypadOne).first()
     .waitFor({ state: 'visible', timeout: 20_000 })
     .then(() => 'locked' as const, () => 'timeout' as const);
-  if ((await Promise.race([decrypted, needsUnlock])) === 'locked') {
-    if (!(await keypadOne.isVisible())) await chip.click();
+  const state = await Promise.race([decrypted, needsUnlock]);
+  if (state === 'timeout') throw new Error('Reload did not restore the identity or show an unlock control or PIN prompt');
+  if (state === 'locked') {
+    if (!(await keypadOne.isVisible())) await unlock.click();
     await unlockWithPin(page, pin);
   }
   await waitForDecryptedIdentity(page);
