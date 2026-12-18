@@ -670,13 +670,13 @@ export const CONTACTS_GRANT_CODE_NOT_SHOWING_COPY =
 export const CONFIRM_BUTTON_LABEL = "Confirm it's them";
 export const CONFIRM_BACK_LABEL = 'Back';
 export const CONFIRM_METHOD_LABELS = {
-  'in-person': 'Confirmed in person',
+  'in-person': 'Key compared',
   words: 'Confirmed with words',
   nip05: 'Confirmed with a NIP-05 address',
   'app-attested': 'Confirmed by an app',
 } as const;
 
-function confirmedDate(ms: number): string {
+export function confirmedDate(ms: number): string {
   const d = new Date(ms);
   const sameYear = d.getFullYear() === new Date().getFullYear();
   return d.toLocaleDateString('en-GB', sameYear
@@ -684,7 +684,7 @@ function confirmedDate(ms: number): string {
     : { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-/** "Confirmed in person · 2 Oct" — the newest check for the key. */
+/** "Key compared · 2 Oct" — the newest check for the key. */
 export function confirmedLine(method: keyof typeof CONFIRM_METHOD_LABELS, checkedAt: number): string {
   return `${CONFIRM_METHOD_LABELS[method]} · ${confirmedDate(checkedAt)}`;
 }

@@ -6,6 +6,7 @@ import { CONTACT_ACTION_FAILED_COPY, HANDSHAKE_COPY as COPY, handshakeWaiting } 
 import { loadHandshakeChoice, saveHandshakeChoice } from '../lib/handshake-defaults';
 import { readHandshakeCode } from '../lib/handshake-proof';
 import { encodeContactInvite } from '@forgesworn/signet-contacts';
+import { HandshakeIcon } from '../components/HandshakeIcon';
 import { HandshakeCamera } from '../components/HandshakeCamera';
 import { QRCode } from '../components/QRCode';
 import { HandshakeQR } from '../components/HandshakeQR';
@@ -102,23 +103,34 @@ export function ContactHandshake(props: Props) {
   }, [props.persona, props.encryptionKey]);
   if (failed) return <p role="alert">{COPY.failed}</p>;
   if (!choice) return <p role="status">{COPY.reading}</p>;
+  const fields = ['npub', choice.name && props.info.name && 'name', choice.photo && props.info.hasPhoto && 'photo'].filter(Boolean);
+  // Hiding details has no effect when only the public key is sent.
+  const sharing = fields.length === 1 ? { name: false, photo: false } : choice;
   if (choosing) return <div className="card section">
+    <div className="exchange-identity">
+      <HandshakeIcon />
+      <div><strong>{props.blurArrival ? 'Selected identity' : props.info.name || 'Nostr identity'}</strong>
+        {!props.blurArrival && <div className="mono">{shortNpub(props.persona)}</div>}</div>
+    </div>
     <h2>{COPY.chooser}</h2>
     <div className="handshake-choices">
       <label><input type="checkbox" checked={choice.name} disabled={!props.info.name} onChange={e => setChoice({ ...choice, name: e.target.checked })} /> {COPY.name}</label>
       <label><input type="checkbox" checked readOnly disabled /> {COPY.npub}</label>
       <p className="field-hint">{COPY.keyRequired}</p>
       <label><input type="checkbox" checked={choice.photo} disabled={!props.info.hasPhoto} onChange={e => setChoice({ ...choice, photo: e.target.checked })} /> {COPY.photo}</label>
-      <label><input type="checkbox" checked={!!choice.blur} onChange={e => setChoice({ ...choice, blur: e.target.checked })} /> {COPY.hideMe}</label>
+      <label><input type="checkbox" disabled={fields.length === 1} checked={fields.length > 1 && !!choice.blur} onChange={e => setChoice({ ...choice, blur: e.target.checked })} /> {COPY.hideMe}</label>
       <label><input type="checkbox" checked={saveDefault} onChange={e => setSaveDefault(e.target.checked)} /> {COPY.saveDefault}</label>
+      <p className="field-hint">Saved choices prefill this review for this identity. Sharing starts when you tap Start Handshake.</p>
     </div>
+    <p className="field-hint" aria-live="polite">Sharing {fields.join(' + ')}. {fields.length > 1 && choice.blur && 'Your details start blurred. The other person can reveal them.'}</p>
     <RadioControls />
     <button className="btn btn-primary" onClick={() => {
-      void (async () => { if (saveDefault) await saveHandshakeChoice(props.persona, props.encryptionKey, choice); setChoosing(false); })().catch(() => setFailed(true));
-    }}>{COPY.go}</button>
+      void (async () => { if (saveDefault) await saveHandshakeChoice(props.persona, props.encryptionKey, sharing); setChoosing(false); })().catch(() => setFailed(true));
+    }}>Start Handshake</button>
   </div>;
   return props.pairedChild ? <ChildHandshake {...props} />
-    : <RunningHandshake key={attempt} {...props} onRestart={() => setAttempt(n => n + 1)} card={opts => props.buildCard(opts?.withoutPhoto ? { ...choice, photo: false } : choice)} />;
+    : <RunningHandshake key={attempt} {...props} onRestart={() => setAttempt(n => n + 1)} card={opts => props.buildCard(!opts?.withoutPhoto ? sharing
+      : sharing.name ? { ...sharing, photo: false } : { name: false, photo: false })} />;
 }
 /** Explicit taps, so not behind the once-per-run automatic Bluetooth ask in useHandshake. */
 function RadioControls() {
@@ -195,6 +207,7 @@ function RunningHandshake(props: Props & Pick<HandshakeHost, 'card'> & { onResta
       </>}
     </>}
     <div className="handshake-status" role="status">
+      <HandshakeIcon />
       <JigsawIcon state={view.phase === 'sealed' ? 'joined' : waiting ? 'closing' : 'apart'} size={40} />
       <span>{active ? view.scansConfirmed ? tapped ? COPY.tapFinishing : COPY.finishing : view.scanned ? handshakeWaiting(hide ? undefined : view.name, tapped) : view.tapAvailable ? COPY.scanOrTap : COPY.scan
         : view.phase === 'sealed' ? COPY.sealed : view.phase === 'confirming' ? COPY.confirmStatus : view.phase === 'declined' ? COPY.declined : view.phase === 'expired' ? COPY.expired : view.phase === 'failed' ? COPY.failed : COPY.compare}</span>

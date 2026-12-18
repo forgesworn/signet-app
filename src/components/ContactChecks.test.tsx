@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { handshakeEvidence } from '../lib/handshake-sigil';
 import { ContactChecks } from './ContactChecks';
 import { checkNip05 } from '../lib/nip05-check';
 import type { ContactIdentity } from '../types';
@@ -13,6 +14,7 @@ it('edits the same check and preserves its precise time when the date is unchang
     method: 'in-person' as const, checkedAt: 1700000123456, evidence: 'Old note' };
   render(<ContactChecks identities={identities} checks={[check]} onRecord={onRecord} onUpdate={onUpdate} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit check' }));
+  expect(screen.getByLabelText(/Key checked/)).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Private evidence or link'), { target: { value: 'Updated note' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save check' }));
   await waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ id: check.id, identityPubkey: pubkey,
@@ -31,4 +33,12 @@ it('looks up NIP-05 only on a tap and records only a successful key match', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Check address and record match' }));
   await waitFor(() => expect(onRecord).toHaveBeenCalledWith(expect.objectContaining({ identityPubkey: pubkey,
     method: 'nip05', source: 'nip05', evidence: 'alice@example.com' })));
+});
+
+it('keeps Handshake evidence read-only but lets the owner remove it', () => {
+  const check = { id: '2'.repeat(32), ownerIdentityPubkey: 'b'.repeat(64), identityPubkey: pubkey,
+    method: 'in-person' as const, checkedAt: 1700000123456, evidence: handshakeEvidence('mutual', 'c'.repeat(64)) };
+  render(<ContactChecks identities={identities} checks={[check]} onRecord={vi.fn()} onUpdate={vi.fn()} onRemove={vi.fn()} />);
+  expect(screen.queryByRole('button', { name: 'Edit check' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Remove check' })).toBeEnabled();
 });

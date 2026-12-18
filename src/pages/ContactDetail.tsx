@@ -1,16 +1,15 @@
-import { JigsawIcon } from '../components/JigsawIcon';
-import { readHandshakeEvidence } from '../lib/handshake-sigil';
-import { HANDSHAKE_COPY } from '../lib/contacts-v2-copy';
+import { HandshakeIcon } from '../components/HandshakeIcon';
+import { contactStatus } from '../components/contactStatus';
 import { uncheckedAppConnection } from '../lib/contact-app-notice';
 import { ContactOrigins } from '../components/ContactOrigins';
 import { contactDisplayName } from '../lib/contacts-v2-name';
 import type { ContactOrigin } from '../lib/contact-origins';
 import { ContactChecks } from '../components/ContactChecks';
 import { ContactConfirm } from '../components/ContactConfirm';
-import { isConfirmed, newestCheckFor, type ConfirmStep } from '../lib/contacts-v2-confirm';
+import type { ConfirmStep } from '../lib/contacts-v2-confirm';
 import type { ContactCheck } from '../lib/contact-checks';
 import type { ContactIdentityList } from '../lib/contacts-v2-identity-lists';
-import { contactBelongsToList } from '../lib/contacts-v2-membership';
+import { contactBelongsToList, unlinkContactList } from '../lib/contacts-v2-membership';
 import { useEffect, useRef, useState } from 'react';
 import { ContactAvatar } from '../components/ContactAvatar';
 import { useContactAvatar } from '../hooks/useContactAvatar';
@@ -38,7 +37,7 @@ import {
   METHOD_PRIVACY_HINT, METHOD_VALUE_FIELD_LABEL, NAME_FIELD_LABEL, NOTE_SECTION_TITLE,
   NO_ROLES_YET, REMOVE_CONTACT_LABEL, REMOVE_LABEL, ROLES_SECTION_TITLE, ROLE_HINT,
   SAVE_LABEL, SAVE_NOTE_LABEL, TIER_HINT, TIER_SECTION_TITLE, UNBLOCK_LABEL,
-  blockConfirmLabel, blockedLine, confirmedLine, effectiveTierLine, removeContactConfirmCopy,
+  blockConfirmLabel, blockedLine, confirmedDate, effectiveTierLine, removeContactConfirmCopy,
   removeRoleAriaLabel, tierChipLabel,
 } from '../lib/contacts-v2-copy';
 import type { ActorRights } from '../lib/contacts-v2-rights';
@@ -84,6 +83,9 @@ interface Props {
   /** The user's own public keys, so scanning one's own key is not read as a mismatch. */
   ownPubkeys?: string[];
   /** Start the My Signet invite exchange (the "They have My Signet" route). */
+  pinnedForMeetup?: (peer: string) => boolean;
+  toggleMeetupPin?: (peer: string) => void;
+  onHandshake?: () => void;
   onStartExchange?: () => void;
   onRecordOrigin?: (origin: Omit<ContactOrigin, 'ownerIdentityPubkey'>) => Promise<void>;
   onRemoveOrigin?: (id: string) => Promise<void>;
@@ -170,6 +172,7 @@ export function ContactDetail(props: Props) {
   const [actionError, setActionError] = useState<{ scope: ActionScope; message: string } | null>(null);
 
   const avatarPubkey = avatarPubkeyOf(contact);
+  const status = contactStatus(contact.checks, avatarPubkey, props.checkOwnerIdentityPubkey);
   const sharedAvatar = useContactAvatar(avatarPubkey ?? undefined, props.relayUrl ?? '', props.encryptionKey ?? null);
   const picture = useContactPicture({
     encryptionKey: props.encryptionKey ?? null,
@@ -229,13 +232,6 @@ export function ContactDetail(props: Props) {
 
   const canConfirm = !!props.onApplyConfirmation && !!props.checkOwnerIdentityPubkey && rights.canAddIdentity;
 
-  /** "Confirmed in person · 2 Oct" from the newest check for the key; else the stored verification. */
-  function confirmationLabel(id: ContactIdentity): string {
-    if (!isConfirmed(id)) return IDENTITY_VERIFICATION_LABELS[id.verification];
-    const check = newestCheckFor(contact, id.pubkey, props.checkOwnerIdentityPubkey);
-    return check ? confirmedLine(check.method, check.checkedAt) : IDENTITY_VERIFICATION_LABELS[id.verification];
-  }
-
   function errorFor(scope: ActionScope) {
     return actionError?.scope === scope
       ? <p role="alert" className="field-hint" style={{ color: 'var(--danger)' }}>{actionError.message}</p>
@@ -267,8 +263,8 @@ export function ContactDetail(props: Props) {
         {appConnection.canUndo && rights.canRemove && <button className="btn btn-ghost" disabled={busy}
           onClick={() => void run('remove', props.onRemove)}>Undo app connection</button>}
       </div>}
-      {props.lists && rights.canRename && <div className="card section">
-        <h2>Identity lists</h2>
+      {props.lists && rights.canRename && <details className="card section" open={!contact.primaryIdentityPubkey || !!contact.appIntroductions?.some(i => i.status === 'pending')}>
+        <summary>Identity lists · {props.lists.filter(l => contactBelongsToList(contact, l.ownerIdentityPubkey)).length} linked</summary>
         {contact.appIntroductions?.filter(i => i.status === 'pending').map(i => <div key={i.grantId}>
           <p>{i.appName || 'An app'} proposed “{i.displayName}” for {props.lists?.find(l => l.ownerIdentityPubkey === i.ownerIdentityPubkey)?.label ?? 'another identity'}. Link this contact? The app receives its supplied fields and fields you add under that identity.</p>
           <button className="btn btn-sm" disabled={busy} onClick={() => void run('identities', () => props.onReviewAppList!(i.grantId, true))}>Confirm link</button>
@@ -281,35 +277,64 @@ export function ContactDetail(props: Props) {
           return <div key={list.ownerIdentityPubkey} className="row">
             <span>{list.label}{contact.primaryIdentityPubkey === list.ownerIdentityPubkey ? ' · Primary' : ''}</span>
             <button className="btn btn-ghost btn-sm" disabled={busy || (!linked && contact.identities.length === 0 && !!contact.primaryIdentityPubkey)}
-              onClick={() => void run('identities', () => linked
-                ? props.onUnlinkList!(list.ownerIdentityPubkey) : props.onLinkList!(list.ownerIdentityPubkey))}>
+              onClick={() => {
+                const key = list.ownerIdentityPubkey;
+                if (linked && unlinkContactList(contact, key, Date.now()).lifecycle === 'removed'
+                    && !window.confirm(`Remove ${shownName} from the last list? This removes the contact and keeps any block.`)) return;
+                void run('identities', () => linked ? props.onUnlinkList!(key) : props.onLinkList!(key));
+              }}>
               {linked ? 'Remove from this list' : 'Add to this list'}
             </button>
           </div>;
         })}
         {actionError?.scope === 'identities' && <p role="alert">{actionError.message}</p>}
-      </div>}
+      </details>}
+      {props.lists && props.lists.filter(l => contactBelongsToList(contact, l.ownerIdentityPubkey)).length > 1 &&
+        <p className="field-hint">Edits apply across this contact’s linked lists.</p>}
       <div className="card section">
-        {(contact.checks ?? []).filter(check => !props.checkOwnerIdentityPubkey || check.ownerIdentityPubkey === props.checkOwnerIdentityPubkey)
-          .filter(check => readHandshakeEvidence(check.evidence)).slice(-1).map(check => <p key={check.id} className="handshake-status">
-            <JigsawIcon state="joined" />
-            {HANDSHAKE_COPY[({ mutual: 'met', tapped: 'tapped', proven: 'checked' } as const)[readHandshakeEvidence(check.evidence)!.strength]]}
-            {' · '}{new Date(check.checkedAt).toLocaleDateString()}
-          </p>)}
-        <div style={{ marginBottom: 8 }}>
-          {canSwap ? (
-            <button
-              type="button"
-              aria-label={swapped ? SHOW_YOUR_PICTURE_LABEL : SHOW_THEIR_PICTURE_LABEL}
-              onClick={() => setSwapped(s => !s)}
-              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'block', borderRadius: '50%' }}
-            >
-              <ContactAvatar url={mainUrl} badgeUrl={badgeUrl} name={shownName} pubkey={avatarPubkey ?? shownName} size={72} />
-            </button>
-          ) : (
-            <ContactAvatar url={picture.url} name={shownName} pubkey={avatarPubkey ?? shownName} size={72} />
-          )}
+        <div className="person-heading">
+          <div style={{ marginBottom: 8 }}>
+            {canSwap ? (
+              <button
+                type="button"
+                aria-label={swapped ? SHOW_YOUR_PICTURE_LABEL : SHOW_THEIR_PICTURE_LABEL}
+                onClick={() => setSwapped(s => !s)}
+                style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', display: 'block', borderRadius: '50%' }}
+              >
+                <ContactAvatar url={mainUrl} badgeUrl={badgeUrl} name={shownName} pubkey={avatarPubkey ?? shownName} size={72} />
+              </button>
+            ) : (
+              <ContactAvatar url={picture.url} name={shownName} pubkey={avatarPubkey ?? shownName} size={72} />
+            )}
+          </div>
+          <div>
+            <h1 style={{ marginBottom: 6 }}>{shownName}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <ContactTierChip
+                tier={contact.effectiveTier}
+                source={contact.tierSource}
+                guardianName={guardianName}
+                blocked={contact.blocked}
+              />
+              {contact.tierSource !== 'direct' && <span className="row-sub">{effectiveTierLine(contact, guardianName)}</span>}
+            </div>
+            {blocked && <p className="row-sub" style={{ marginTop: 6 }}>{blocked}</p>}
+            {contact.type === 'organisation' && <p className="row-sub" style={{ marginTop: 6 }}>{CONTACT_TYPE_LABELS.organisation}</p>}
+          </div>
         </div>
+        {!contact.blocked && props.checkOwnerIdentityPubkey && avatarPubkey && <p className="check-summary">
+          {status?.handshake && <HandshakeIcon />}
+          {status ? <>{status.label} · {new Date(status.check.checkedAt).toLocaleDateString()}</> : 'No key check yet for this identity'}
+        </p>}
+        {props.onHandshake && !contact.blocked && avatarPubkey && !status?.handshake &&
+          <div className="meetup-options">
+            <button type="button" className="btn btn-secondary" onClick={props.onHandshake}><HandshakeIcon /> Together now? Start Handshake</button>
+            <p className="field-hint">Handshake saves the key from the phone you scan or tap. To compare it with this saved key, use the check below.</p>
+            {props.toggleMeetupPin && <button className="btn btn-ghost btn-sm" aria-pressed={props.pinnedForMeetup?.(avatarPubkey)}
+              onClick={() => props.toggleMeetupPin?.(avatarPubkey)}>
+              {props.pinnedForMeetup?.(avatarPubkey) ? 'Saved for this session · Remove' : 'Save for this session'}
+            </button>}
+          </div>}
         {props.onSetOwnPicture && (
           <div style={{ marginBottom: 8 }}>
             <input
@@ -377,18 +402,6 @@ export function ContactDetail(props: Props) {
             {actionError?.scope === 'picture' && <p role="alert">{actionError.message}</p>}
           </div>
         )}
-        <h1 style={{ marginBottom: 6 }}>{shownName}</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <ContactTierChip
-            tier={contact.effectiveTier}
-            source={contact.tierSource}
-            guardianName={guardianName}
-            blocked={contact.blocked}
-          />
-          <span className="row-sub">{effectiveTierLine(contact, guardianName)}</span>
-        </div>
-        {blocked && <p className="row-sub" style={{ marginTop: 6 }}>{blocked}</p>}
-        {contact.type === 'organisation' && <p className="row-sub" style={{ marginTop: 6 }}>{CONTACT_TYPE_LABELS.organisation}</p>}
         {rights.canRename && (
           <div className="row" style={{ marginTop: 12 }}>
             <input
@@ -418,18 +431,21 @@ export function ContactDetail(props: Props) {
               <p className="row-sub">{KEYLESS_MARKER}</p>
               <p className="field-hint">{KEYLESS_EXPLAINER}</p>
             </>
-          ) : contact.identities.map(id => (
-            <div className="row" key={id.itemId}>
+          ) : contact.identities.map(id => {
+            const scoped = contactStatus(contact.checks, id.pubkey, props.checkOwnerIdentityPubkey);
+            const label = !props.checkOwnerIdentityPubkey ? IDENTITY_VERIFICATION_LABELS[id.verification]
+              : scoped ? `${scoped.label} · ${confirmedDate(scoped.check.checkedAt)}` : 'No check yet';
+            return <div className="row contact-key-row" key={id.itemId}>
               <span className="row-main">
                 <span className="row-label mono">{shortNpub(id.pubkey)}</span>
                 <span className="row-sub">
-                  {confirmationLabel(id)}
+                  {label}
                   {` · ${IDENTITY_PROVENANCE_LABELS[id.provenance]}`}
                 </span>
               </span>
-              {canConfirm && !isConfirmed(id) && !confirming && (
+              {canConfirm && !contact.blocked && !confirming && (
                 <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setConfirming(id)}>
-                  {CONFIRM_BUTTON_LABEL}
+                  {scoped?.confirmed ? 'Check again' : CONFIRM_BUTTON_LABEL}
                 </button>
               )}
               {legacy.hasKenEntry && (
@@ -442,8 +458,8 @@ export function ContactDetail(props: Props) {
                   {REMOVE_LABEL}
                 </button>
               )}
-            </div>
-          ))}
+            </div>;
+          })}
           {confirming && props.onApplyConfirmation && (
             <ContactConfirm
               key={confirming.itemId}
@@ -598,7 +614,7 @@ export function ContactDetail(props: Props) {
         onRemove={rights.canEditNote ? props.onRemoveCheck : undefined} />
       <ContactOrigins origins={(contact.origins ?? []).filter(origin => !props.checkOwnerIdentityPubkey || origin.ownerIdentityPubkey === props.checkOwnerIdentityPubkey)}
         knownSince={contact.createdAt} onSave={rights.canEditNote ? props.onRecordOrigin : undefined} onRemove={rights.canEditNote ? props.onRemoveOrigin : undefined} />
-      <ContactShare contact={contact} />
+      {!contact.blocked && <ContactShare key={contact.contactId} contact={contact} />}
 
       {has('block') && (
         <div className="card section">

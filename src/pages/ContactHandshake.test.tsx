@@ -40,14 +40,31 @@ it('starts with remembered sharing choices, without displaying the persona name,
   expect(mocks.handshake.mock.calls[0][0].card).toBeTypeOf('function');
   await mocks.handshake.mock.calls[0][0].card(); expect(p.buildCard).toHaveBeenCalledWith({ name: true, photo: true });
 });
-it('long-press chooser saves its selection only when requested, then starts', async () => {
+it('the review saves its selection only when requested, then starts', async () => {
   const p = props(); render(<ContactHandshake {...p} choose />);
   await screen.findByText('They’ll see');
   fireEvent.click(screen.getByLabelText('Your picture'));
   fireEvent.click(screen.getByLabelText('Save as default'));
-  fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Handshake' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(p.persona, p.encryptionKey, { name: true, photo: false }));
   await screen.findByTestId('live-camera');
+});
+it('reviews saved choices and strips blur when only the public key is shared', async () => {
+  mocks.load.mockResolvedValueOnce({ name: true, photo: false, blur: true });
+  const p = props();
+  render(<ContactHandshake {...p} choose />);
+  expect(await screen.findByLabelText('Your name')).toBeChecked();
+  expect(screen.getByLabelText('Your picture')).not.toBeChecked();
+  expect(mocks.handshake).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Your name'));
+  expect(screen.getByLabelText(/Hide me/)).toBeDisabled();
+  expect(screen.getByLabelText(/Hide me/)).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Save as default'));
+  fireEvent.click(screen.getByRole('button', { name: 'Start Handshake' }));
+  await screen.findByTestId('live-camera');
+  expect(mocks.save).toHaveBeenCalledWith(p.persona, p.encryptionKey, { name: false, photo: false });
+  await mocks.handshake.mock.calls[0][0].card();
+  expect(p.buildCard).toHaveBeenCalledWith({ name: false, photo: false });
 });
 it('paired-child Handshake never creates an owner exchange', async () => {
   const p = props(); render(<ContactHandshake {...p} pairedChild info={{ name: '', hasPhoto: false }} />);
@@ -306,7 +323,7 @@ describe('Hide me on their screen', () => {
     expect(off.checked).toBe(false);
     fireEvent.click(off);
     fireEvent.click(screen.getByLabelText('Save as default'));
-    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Handshake' }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(p.persona, p.encryptionKey, { name: true, photo: false, blur: true }));
     mocks.load.mockImplementation(async () => ({ name: true, photo: true }));
   });

@@ -16,6 +16,7 @@ export function VersionBadge() {
   const time = __BUILD_TIME__.slice(11, 16);
   return (
     <div
+      className="debug-build-badge"
       title={`Built ${__BUILD_TIME__}\nCommit ${__GIT_SHA__}`}
       style={{
         position: 'fixed',
@@ -31,7 +32,7 @@ export function VersionBadge() {
         fontWeight: 600,
         lineHeight: 1.3,
         fontFamily: 'var(--font-mono)',
-        pointerEvents: 'auto',
+        pointerEvents: 'none',
         userSelect: 'none',
         boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
         whiteSpace: 'nowrap',

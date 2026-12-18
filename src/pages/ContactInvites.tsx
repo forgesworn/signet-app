@@ -37,6 +37,7 @@ export function ContactInvites({ service, identityPubkey, identityName, relays, 
   /** "They'll see:" on an opened request. Absent (a paired child, a dependant's list) means no chips and no card.
    * `build` uploads the share copy and publishes its pointer, so it runs only when Accept is pressed. */
   cards?: { infoFor(persona: string): ContactCardInfo | null; build(persona: string, choice: ContactCardChoice): Promise<ContactCard | undefined> } }) {
+  const inbox = useRef<HTMLHeadingElement>(null);
   const [state, setState] = useState<ContactInviteVault | null>(null);
   const [heardWords, setHeardWords] = useState<Record<string, string>>({});
   const [qrInvite, setQrInvite] = useState<string | null>(null);
@@ -46,8 +47,9 @@ export function ContactInvites({ service, identityPubkey, identityName, relays, 
   const [allowDifferent, setAllowDifferent] = useState<Record<string, boolean>>({});
   const [cardChoices, setCardChoices] = useState<Record<string, ContactCardChoice>>({});
   const [photoFailed, setPhotoFailed] = useState<Record<string, boolean>>({});
-  const [expiryDays, setExpiryDays] = useState(0);
-  const [mode, setMode] = useState<'standing' | 'single-use'>('standing');
+  const [expiryByMode, setExpiryByMode] = useState({ 'single-use': 1, standing: 0 });
+  const [mode, setMode] = useState<'standing' | 'single-use'>('single-use');
+  const expiryDays = expiryByMode[mode];
   const [incoming, setIncoming] = useState(initialInvite ?? '');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const mounted = useRef(true);
@@ -92,6 +94,9 @@ export function ContactInvites({ service, identityPubkey, identityName, relays, 
   const exchanges = state?.exchanges.filter(e => (e.role === 'requester' ? e.request.from : e.request.to) === identityPubkey) ?? [];
   return <div style={{ padding: 16 }}>
     <h2>Invites for {identityName}</h2>
+    {arrivals.length > 0 && <button className="btn btn-secondary" onClick={() => inbox.current?.focus()}>
+      Review requests ({arrivals.length})
+    </button>}
     <p>Only people with an active invite can send a request. Invite names stay private.</p>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {guardianApproves && !onApproveContact && <p role="status">{GUARDIAN_APPROVES_NOTE_COPY}</p>}
@@ -99,12 +104,16 @@ export function ContactInvites({ service, identityPubkey, identityName, relays, 
     <label><input type="checkbox" checked={shareCaption} onChange={event => setShareCaption(event.target.checked)} /> Include a public caption</label>
     {shareCaption && <label>Public caption — anyone with the invite can read this<input className="input" value={publicCaption} maxLength={200} onChange={event => setPublicCaption(event.target.value)} /></label>}
     <label>Invite use<select className="input" value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
-      <option value="standing">Standing — reusable until switched off</option><option value="single-use">Single-use — one request</option>
+      <option value="standing">Standing — reusable until expiry or switched off</option><option value="single-use">Single-use — one request</option>
     </select></label>
     {mode === 'single-use' && <label>Intended recipient public key (optional)<input className="input" value={intendedRecipient} onChange={e => setIntendedRecipient(e.target.value)} placeholder="npub or hex" /></label>}
-    <label>Invite expiry<select className="input" value={expiryDays} onChange={e => setExpiryDays(Number(e.target.value))}>
+    <label>Invite expiry<select className="input" value={expiryDays} onChange={e => setExpiryByMode({ ...expiryByMode, [mode]: Number(e.target.value) })}>
       <option value={0}>No expiry</option><option value={1}>One day</option><option value={7}>One week</option><option value={30}>Thirty days</option>
     </select></label>
+    <p className="field-hint" aria-live="polite">
+      Anyone with the link can see your public key ({shortNpub(identityPubkey)}){shareCaption && publicCaption ? ` and “${publicCaption}”` : ''}.
+      Your picture stays out of the code.
+    </p>
     <button className="btn btn-primary" disabled={busy || !name.trim()} onClick={() => void run(() => {
       const intended = mode === 'single-use' && intendedRecipient.trim() ? parsePubkeyInput(intendedRecipient.trim()) : undefined;
       if (intended && 'error' in intended) throw new Error(intended.error);
@@ -131,7 +140,7 @@ export function ContactInvites({ service, identityPubkey, identityName, relays, 
       await service.flush(now());
     }, 'send')}>{onApproveContact ? 'Approve and send contact request' : 'Send contact request'}</button>
     {onApproveContact && <p>Approving adds this public key to the dependant’s approved contacts. Requests stay pending until you approve them.</p>}
-    <h3>Requests ({arrivals.length})</h3>
+    <h3 tabIndex={-1} ref={inbox}>Requests ({arrivals.length})</h3>
     <button className="btn btn-secondary" disabled={busy || !arrivals.some(a => !a.request)} onClick={() => void run(() => service.openInbox(now(), false, identityPubkey))}>Open request list</button>
     <p>Opening requests uses this identity’s signer. Up to 32 attempts are allowed per unlock.</p>
     {arrivals.map(a => {

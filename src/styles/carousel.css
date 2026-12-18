@@ -1597,3 +1597,89 @@
   .signin-ack-chip { animation: none; }
   .nav-dot { transition: none; }
 }
+
+.persona-nav, .persona-links, .exchange-identity {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.persona-nav button, .persona-links button {
+  color: #eef5ff;
+  font-size: .83rem;
+  font-weight: 600;
+  border: 1px solid #ffffff30;
+  background: #0a1c31cc;
+  border-radius: 24px;
+  min-height: 44px;
+  padding: 0 12px;
+  cursor: pointer;
+}
+.persona-nav button[aria-label] { width: 44px; font-size: 24px; }
+.persona-nav .persona-picker { color: #f2cf87; }
+.persona-picker small { margin-inline: 3px; font-variant-numeric: tabular-nums; }
+.persona-links { order: 3; }
+.persona-links button { background: transparent; border: 0; color: #bed4ec; }
+.handover[open], .invite-start {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  max-width: min(88vw, 360px);
+  color: var(--text-primary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.handover[open] { margin: auto; background: var(--bg-card); border: 1px solid var(--border); }
+.handover::backdrop { background: #03101bba; }
+.exchange-identity { background: #132a44; border-radius: 14px; padding: 14px; gap: 16px; color: #fff; margin-bottom: 16px; overflow-wrap: anywhere; }
+.id-card:has(.persona-nav) { touch-action: pan-y; }
+.card-inner:has(.persona-nav) { overflow-y: auto; touch-action: pan-y; overscroll-behavior-y: contain; }
+.card-inner:has(.persona-nav) .card-photo { width: clamp(72px, 19cqh, 164px); height: clamp(72px, 19cqh, 164px); }
+@container identity-card (max-width: 335px) {
+  .persona-nav { gap: 3px; }
+  .persona-nav button { padding: 0 6px; font-size: .76rem; }
+}
+@container identity-card (max-height: 640px) {
+  .card-inner:has(.persona-nav) .card-brand { display: none; }
+  .card-inner:has(.persona-nav) .card-photo { width: 74px; height: 74px; }
+  .card-inner:has(.persona-nav) .card-launcher { max-height: 42px; }
+}
+
+.people-filters, .people-actions { display: flex; gap: 6px; margin: 10px 0; }
+.people-filters { overflow-x: auto; }
+.people-filters button { white-space: nowrap; min-height: 44px; }
+.people-actions { flex-wrap: wrap; }
+.people-actions button { flex: 1 1 120px; font-size: .84rem; }
+.people-actions button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.preview-person { text-align: left; padding: 0; border: 0; background: none; cursor: pointer; }
+.preview-person small { display: block; color: var(--text-secondary); font-weight: normal; }
+.met-ring { border-radius: 50%; outline: 2px solid #3aae90; outline-offset: 2px; margin-right: 4px; }
+.check-summary { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-weight: 600; }
+.check-summary svg { background: #152e46; padding: 3px; border-radius: 6px; }
+.share-key { display: grid; justify-items: center; overflow-wrap: anywhere; gap: 10px; margin: 16px auto; }
+.people-head, .people-search { display: flex; gap: 8px; align-items: end; margin-bottom: 10px; }
+.people-search input, .people-head label { flex: 1; min-width: 0; }
+.people-search input { min-height: 44px; }
+.people-head .new-person { width: 46px; height: 46px; padding: 0; border-radius: 50%; font-size: 26px; }
+.qr-options { width: 100%; }
+.qr-options .invite-start { margin: auto; max-width: 100%; gap: 8px; padding: 8px 0; }
+.qr-options .btn { padding: 10px 6px; min-height: 44px; }
+.identity-switcher-avatar { overflow: hidden; }
+.key-comparison { display: grid; gap: 10px; margin: 12px 0; }
+.key-comparison code { overflow-wrap: anywhere; font-size: .85rem; }
+.key-comparison label { display: flex; gap: 8px; align-items: center; min-height: 44px; }
+.meetup-options { display: grid; gap: 4px; margin-bottom: 12px; }
+.person-heading { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.person-heading h1 { font-size: 1.5rem; }
+.row.contact-key-row { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.row.contact-key-row .row-main { flex: 1 0 100%; }
+.meetup-options .btn-secondary, .people-actions .btn[aria-pressed] {
+  background: color-mix(in srgb, #32b691 11%, var(--bg-card));
+  border-color: color-mix(in srgb, #32b691 44%, var(--border));
+}
+.people-actions .btn[aria-pressed] { flex-direction: column; gap: 3px; padding-inline: 8px; }
+.people-actions small { font-size: .75rem; font-weight: 500; color: var(--text-secondary); }
+
+/* In development the build stamp occupies the same space as the guardian exit. */
+body:has(.child-banner) .debug-build-badge { display: none; }

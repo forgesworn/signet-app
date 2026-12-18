@@ -170,6 +170,45 @@ describe('Carousel inline rename target', () => {
     encrypted: true,
   };
 
+  it('scrolls an overflowing persona without changing identity and still accepts horizontal swipes', () => {
+    vi.useFakeTimers();
+    try {
+      const { container, onCommit } = renderCarousel({ personaHome: true, rows: [
+        { type: 'persona', identity }, { type: 'extra-persona', identity, personaIndex: 0 },
+      ] });
+      const body = container.querySelector('.card-inner')!;
+      Object.defineProperties(body, { scrollHeight: { value: 383 }, clientHeight: { value: 319 } });
+      fireEvent.touchStart(body, { touches: [{ clientX: 180, clientY: 300 }] });
+      fireEvent.touchMove(body, { touches: [{ clientX: 180, clientY: 180 }] });
+      fireEvent.touchEnd(body);
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(onCommit).not.toHaveBeenCalled();
+      fireEvent.touchStart(body, { touches: [{ clientX: 180, clientY: 300 }] });
+      fireEvent.touchMove(body, { touches: [{ clientX: 60, clientY: 300 }] });
+      fireEvent.touchEnd(body);
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(onCommit).toHaveBeenCalledWith(1, 0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('swipes between owner personas without landing on a tool, real identity or add card', () => {
+    vi.useFakeTimers();
+    try {
+      const { onCommit, container } = renderCarousel({ personaHome: true, rows: [
+        { type: 'persona', identity }, { type: 'natural-person', identity },
+        { type: 'extra-persona', identity, personaIndex: 0 }, { type: 'add' },
+      ] });
+      press(300, 400);
+      move(200, 400);
+      const preview = container.querySelector('[data-testid="carousel-incoming-screen"] .persona-nav');
+      expect(preview).toHaveTextContent('2 / 2');
+      expect(preview?.querySelector('button')).toBeDisabled();
+      release();
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(onCommit).toHaveBeenCalledWith(2, 0);
+    } finally { vi.useRealTimers(); }
+  });
+
   const resolvedUnnamed = {
     displayName: 'Real identity',
     displayNameIsSet: false,

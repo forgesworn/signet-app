@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ContactInviteService } from '../lib/contact-invite-service';
 import type { StoredContactInvite } from '../lib/contact-invite-store';
 import { contactInviteLink, contactInviteOrigin } from '../lib/contact-invite-link';
@@ -71,8 +71,6 @@ export function ContactInviteQRCard({ service, identityPubkey, resolved, relays,
   const [retry, setRetry] = useState(0);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [shareName, setShareName] = useState(() => readShareName(identityPubkey));
-  // One automatic attempt per mount for each chip state; a failure waits for "Try again".
-  const autoTried = useRef(new Set<'named' | 'plain'>());
   const caption = resolved.displayNameIsSet ? sanitizeDisplayName(resolved.displayName, NAME_MAX) : '';
   const nameAvailable = caption !== '';
   const withName = nameAvailable && shareName;
@@ -110,12 +108,6 @@ export function ContactInviteQRCard({ service, identityPubkey, resolved, relays,
       .catch(() => setCreateFailed(true))
       .finally(() => setBusy(false));
   };
-  useEffect(() => {
-    const state = withName ? 'named' : 'plain';
-    if (tab !== 'mysignet' || !ready || invite || busy || autoTried.current.has(state)) return;
-    autoTried.current.add(state);
-    create();
-  });
 
   const choose = (next: Tab) => {
     if (next === 'mysignet' && locked) { onRequestUnlock(); return; }
@@ -141,14 +133,20 @@ export function ContactInviteQRCard({ service, identityPubkey, resolved, relays,
     {tab === 'mysignet' && <div className="qr-view qr-tabbed">
       <div><MiniIdBadge resolved={resolved} /></div>
       {tabs}
-      <div className="qr-box">
+      <div className={invite ? 'qr-box' : 'qr-options'}>
+        {!invite && ready && !loadFailed && !busy && !createFailed && <div className="invite-start">
+          <strong>Who can use this code?</strong>
+          <button className="btn btn-primary" onClick={onManage}>Set up a single-use invite</button>
+          <button className="btn btn-secondary" onClick={create}>Create a reusable QR</button>
+          <span className="qr-share-note">Reusable until you switch it off. Choose what to include below.</span>
+        </div>}
         {invite && <QRCode data={contactInviteLink(invite.invite, contactInviteOrigin())} size={230} />}
       </div>
       <div className="qr-panel">
-      <div className="qr-caption">{`Scan with MySignet. You'll both be added once you accept.`}</div>
+      {invite && <div className="qr-caption">Scan with MySignet. You’ll both be added once you accept.</div>}
       <div className="qr-controls">
         <div className="qr-sees">
-          <span>They&apos;ll see</span>
+          <span>Reusable QR</span>
           {nameAvailable && <button type="button" className={`qr-pill${withName ? ' active' : ''}`} aria-pressed={withName} onClick={toggleName}>{withName ? '✓ ' : ''}Your name</button>}
           <span>{withName ? `Your name (${caption}) and your npub` : 'Your npub only'}</span>
         </div>
@@ -156,7 +154,7 @@ export function ContactInviteQRCard({ service, identityPubkey, resolved, relays,
           <button type="button" className="btn btn-secondary" onClick={() => setRetry(n => n + 1)}>Try again</button></>}
         {!loadFailed && createFailed && <><p role="alert" className="qr-share-note danger">Could not set up your invite.</p>
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={create}>Try again</button></>}
-        {!loadFailed && !createFailed && !invite && <p role="status" className="qr-share-note">Setting up your invite…</p>}
+        {!loadFailed && !createFailed && !invite && (busy || !ready) && <p role="status" className="qr-share-note">Setting up your invite…</p>}
         {invites.length > 1 && invite && <label className="qr-invite-select">Invite
           <select className="input" value={invite.id} onChange={e => setSelected(e.target.value)}>
             {invites.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}

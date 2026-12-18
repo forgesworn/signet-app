@@ -76,6 +76,9 @@ describe('carousel contact invite card', () => {
     const create = vi.fn(() => new Promise<ReturnType<typeof invite>>(resolve => { created = resolve; }));
     const service = asService({ read: vi.fn(async () => vault([])), create });
     const view = render(<ContactInviteQRCard {...base} service={service} identityPubkey={A} resolved={resolved(A)} />);
+    const start = await screen.findByRole('button', { name: 'Create a reusable QR' });
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.click(start);
     await screen.findByText('Setting up your invite…');
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith(A, 'My contact card', [], 'standing', expect.any(Number), undefined, 'Alice');
@@ -90,6 +93,9 @@ describe('carousel contact invite card', () => {
     const create = vi.fn().mockRejectedValueOnce(new Error('nope')).mockResolvedValueOnce(invite(A, 'My contact card', 'Alice'));
     const service = asService({ read: vi.fn(async () => vault([])), create });
     render(<ContactInviteQRCard {...base} service={service} identityPubkey={A} resolved={resolved(A)} />);
+    const start = await screen.findByRole('button', { name: 'Create a reusable QR' });
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.click(start);
     expect((await screen.findByRole('alert')).textContent).toBe('Could not set up your invite.');
     expect(create).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -160,12 +166,15 @@ describe('carousel contact invite card', () => {
       const create = vi.fn(async () => invite(A, 'My contact card'));
       const service = asService({ read: vi.fn(async () => vault([invite(A, 'Named', 'Alice')])), create });
       render(<ContactInviteQRCard {...base} service={service} identityPubkey={A} resolved={resolved(A)} />);
+      const start = await screen.findByRole('button', { name: 'Create a reusable QR' });
+      expect(create).not.toHaveBeenCalled();
+      fireEvent.click(start);
       await screen.findByTestId('qr');
       expect(create).toHaveBeenCalledTimes(1);
       expect(create).toHaveBeenCalledWith(A, 'My contact card', [], 'standing', expect.any(Number), undefined, undefined);
       expect(parseContactInviteLink(screen.getByTestId('qr').textContent!, 101)?.caption).toBeUndefined();
     });
-    it('turning the chip on creates a captioned invite once when none matches', async () => {
+    it('turning the chip on allows creating a captioned invite once when none matches', async () => {
       const create = vi.fn(async () => invite(A, 'My contact card', 'Alice'));
       const service = asService({ read: vi.fn(async () => vault([invite(A, 'Plain')])), create });
       try { localStorage.setItem(`signet:qr-share-name:${A}`, '0'); } catch { /* ignore */ }
@@ -173,6 +182,9 @@ describe('carousel contact invite card', () => {
       await screen.findByTestId('qr');
       expect(create).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: /Your name/ }));
+      const start = await screen.findByRole('button', { name: 'Create a reusable QR' });
+      expect(create).not.toHaveBeenCalled();
+      fireEvent.click(start);
       await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
       expect(create).toHaveBeenCalledWith(A, 'My contact card', [], 'standing', expect.any(Number), undefined, 'Alice');
       await waitFor(() => expect(parseContactInviteLink(screen.getByTestId('qr').textContent!, 101)?.caption).toBe('Alice'));
@@ -202,6 +214,8 @@ describe('carousel contact invite card', () => {
       <ContactInviteQRCard {...base} service={service} identityPubkey={A} resolved={resolved(A)} />
       <ContactInviteQRCard {...base} service={service} identityPubkey={A} resolved={resolved(A)} />
     </>);
+    const buttons = await screen.findAllByRole('button', { name: 'Create a reusable QR' });
+    buttons.forEach(button => fireEvent.click(button));
     await waitFor(() => expect(screen.getAllByTestId('qr').length).toBeGreaterThan(0));
     await waitFor(() => expect(create.mock.calls.length).toBeLessThanOrEqual(1));
     expect(create.mock.calls.length).toBeLessThanOrEqual(1);

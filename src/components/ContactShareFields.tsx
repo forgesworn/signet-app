@@ -4,8 +4,8 @@ import { contactDisplayName } from '../lib/contacts-v2-name';
 import { shortNpub } from '../lib/nostr-follows';
 import { METHOD_KIND_LABELS, methodDisplayValue } from '../lib/contacts-v2-detail';
 
-export function ContactShareFields({ contact, value, onChange }: {
-  contact: ContactRecord; value: Fields; onChange: (value: Fields) => void;
+export function ContactShareFields({ contact, value, onChange, basic }: {
+  basic?: boolean; contact: ContactRecord; value: Fields; onChange: (value: Fields) => void;
 }) {
   const toggle = (kind: 'identities' | 'methods', id: string, checked: boolean) =>
     onChange({ ...value, [kind]: checked ? [...value[kind], id] : value[kind].filter(i => i !== id) });
@@ -20,7 +20,7 @@ export function ContactShareFields({ contact, value, onChange }: {
       <input type="checkbox" checked={value.methods.includes(m.itemId)} onChange={e => toggle('methods', m.itemId, e.target.checked)} />
       {METHOD_KIND_LABELS[m.kind]}: {methodDisplayValue(m)}
     </label>)}
-    {(['tier', 'roles', 'notes', 'type', 'checks', 'blocked'] as const).map(key => <label className="row" key={key}>
+    {!basic && (['tier', 'roles', 'notes', 'type', 'checks', 'blocked'] as const).map(key => <label className="row" key={key}>
       <input type="checkbox" checked={value[key]} onChange={e => onChange({ ...value, [key]: e.target.checked })} />
       {{ tier: 'Tier', roles: 'Roles', notes: 'Notes', type: 'Person or organisation', checks: 'Check summaries and dates', blocked: 'Block status' }[key]}
     </label>)}

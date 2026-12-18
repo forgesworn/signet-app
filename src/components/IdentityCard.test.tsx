@@ -317,7 +317,7 @@ it('Handshake remains outside the blur layer and works on a dormant child card',
   const button = within(container).getByRole('button', { name: 'Handshake' });
   const blur = within(container).getByLabelText('Tap to reveal identity');
   expect(blur).not.toContainElement(button);
-  fireEvent.click(button); expect(onHandshake).toHaveBeenCalledWith(false);
+  fireEvent.click(button); expect(onHandshake).toHaveBeenCalledExactlyOnceWith();
   expect(blur).toHaveStyle({ filter: 'blur(6px)' });
 });
 

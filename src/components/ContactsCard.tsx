@@ -4,23 +4,25 @@ import { contactDisplayName } from '../lib/contacts-v2-name';
 import { IMPORT_FOLLOWING_LABEL } from '../lib/contacts-v2-copy';
 import { ContactAvatar } from './ContactAvatar';
 import { ContactTierChip } from './ContactTierChip';
+import { contactStatus } from './contactStatus';
+import { primaryIdentityPubkey } from '../lib/contacts-v2-list';
 import { Icon } from './Icon';
 export type ContactsCardAction = 'view' | 'new' | 'follows';
-export function ContactsCard({ name, contacts, available, followsAvailable = false, onOpen }: {
-  name: string; contacts: readonly EffectiveContact[]; available: boolean;
+export function ContactsCard({ ownerKey, name, contacts, available, followsAvailable = false, onOpen }: {
+  ownerKey?: string; name: string; contacts: readonly EffectiveContact[]; available: boolean;
   /** "Import following" — only for an owner persona with a public Nostr profile. */
   followsAvailable?: boolean;
-  onOpen(action: ContactsCardAction, query: string): Promise<void>;
+  onOpen(action: ContactsCardAction, query: string, contactId?: string): Promise<void>;
 }) {
   const [query, setQuery] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const visible = contacts.filter(contact => !contact.blocked && !contact.archived && contact.lifecycle === 'active');
   const search = query.trim().toLocaleLowerCase();
   const recent = visible.filter(contact => !search || contactDisplayName(contact).toLocaleLowerCase().includes(search))
     .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
-  const open = async (action: ContactsCardAction) => {
+  const open = async (action: ContactsCardAction, contactId?: string) => {
     if (busy) return;
     setBusy(true); setError('');
-    try { await onOpen(action, query); } catch { setError('Could not open these contacts.'); }
+    try { if (contactId) await onOpen(action, query, contactId); else await onOpen(action, query); } catch { setError('Could not open these contacts.'); }
     finally { setBusy(false); }
   };
   const empty = available && visible.length === 0;
@@ -75,11 +77,16 @@ export function ContactsCard({ name, contacts, available, followsAvailable = fal
               <ul className="contacts-card-list">
                 {recent.map(contact => {
                   const displayName = contactDisplayName(contact) || 'Unnamed contact';
+                  const key = contact.identities?.length ? primaryIdentityPubkey(contact) : null;
+                  const status = contactStatus(contact.checks, key, ownerKey);
                   return (
                     <li key={contact.contactId}>
                       <span className="contacts-card-avatar"><ContactAvatar url={null} name={displayName}
-                        pubkey={contact.identities?.[0]?.pubkey ?? contact.contactId} size={40} /></span>
-                      <span className="contacts-card-contact-name" title={displayName}>{displayName}</span>
+                        pubkey={key ?? contact.contactId} size={40} /></span>
+                      <button type="button" className="contacts-card-contact-name preview-person" disabled={busy}
+                        onClick={() => void open('view', contact.contactId)}>{displayName}
+                        {key && <small>{status?.label ?? 'No check yet'}</small>}
+                      </button>
                       <span className="contacts-card-contact-tier"><ContactTierChip tier={contact.effectiveTier} source={contact.tierSource} compact /></span>
                     </li>
                   );

@@ -180,8 +180,13 @@ describe('ContactDetail on v2', () => {
     expect(screen.queryByRole('link', { name: /vCard/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Choose fields to share' }));
     expect(screen.getByRole('link', { name: /vCard/ })).toBeDefined();
-    expect(screen.getByRole('checkbox', { name: /Public key/ })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Notes' })).not.toBeChecked();
+    const key = screen.getByRole('checkbox', { name: /Public key/ });
+    expect(key).not.toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'Notes' })).toBeNull();
+    const download = () => decodeURIComponent(screen.getByRole('link', { name: /vCard/ }).getAttribute('href')!);
+    expect(download()).not.toContain('IMPP:');
+    fireEvent.click(key);
+    expect(download()).toContain('IMPP:nostr:npub');
   });
 
   // M10

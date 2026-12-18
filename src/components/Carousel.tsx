@@ -19,9 +19,11 @@ import { useRegisterCarouselArrows } from './CarouselArrowContext';
 import { computeArrowState } from '../lib/carousel-arrows';
 import { childModeBannerAction } from '../lib/child-mode-sign-in';
 import type { PictureCrop } from '../lib/picture-crop';
+import { PersonaNav, Handover, personaIndices } from './PersonaNav';
 
 interface CarouselProps {
-  onHandshake?: (resolved: ResolvedIdentity, choose: boolean) => void;
+  personaHome?: boolean;
+  onHandshake?: (resolved: ResolvedIdentity) => void;
   renderBotCard?: (row: Extract<CarouselRow, { type: 'bot' }>, col: CarouselColumn) => ReactNode;
   renderInviteCard?: (row: CarouselRow, resolved: ResolvedIdentity, renderPublicCard: (slots?: QRCardSlots) => ReactNode) => ReactNode;
   /** Quick-open launcher rows for an owner identity's card (col 0). */
@@ -312,6 +314,7 @@ function renderCard(
   rowIndex: number,
   /** The card the user is looking at and not mid-transition. The incoming neighbour is never live. */
   live: boolean,
+  personaNav?: ReactNode,
 ): ReactNode {
   // Persistent "+ Add" prompt at the bottom of the ring. Non-columnar —
   // all columns render the same card. Variants:
@@ -361,8 +364,9 @@ function renderCard(
         return (
           <IdentityCard
             key={identityCardKey(row)}
+            personaNav={personaNav}
             row={row}
-            onHandshake={props.onHandshake && !foreign ? choose => props.onHandshake!(resolved, choose) : undefined}
+            onHandshake={props.onHandshake && !foreign ? () => props.onHandshake!(resolved) : undefined}
             foreign={foreign}
             resolved={resolved}
             childMode={props.childMode}
@@ -534,10 +538,21 @@ export function Carousel(props: CarouselProps) {
    * snap back. Shared by the drag pre-mount and the release commit so the
    * neighbour that was pre-rasterised is exactly the one that gets committed.
    */
+  const isPersonaHome = (index: number, column: CarouselColumn) =>
+    props.personaHome && !props.childMode && column === 0 && personaIndices(rows).includes(index);
+  const personaHome = isPersonaHome(row, col);
   const resolveTarget = useCallback((
     axis: 'h' | 'v',
     direction: -1 | 1,
   ): { row: number; col: CarouselColumn } | null => {
+    // Keep the tools ring for a single persona. With several, horizontal
+    // swipes on Home stay within the owner's personas, including at the ends.
+    if (personaHome && axis === 'h') {
+      const indices = personaIndices(rows);
+      if (indices.length > 1) return { row: indices[wrapIndex(indices.indexOf(row) - direction, indices.length)], col };
+    }
+    // Do not change identity under a displayed code or an active scanner.
+    if (props.personaHome && axis === 'v' && (col === 1 || col === 5)) return null;
     if (axis === 'h') {
       // Horizontal wraps — five columns form a loop. Every row is now an identity
       // (or the add) row, so there are no non-columnar rows to guard against.
@@ -550,7 +565,7 @@ export function Carousel(props: CarouselProps) {
     const newRow = clampIndex(requested, rows.length);
     if (newRow === row) return null;
     return { row: newRow, col };
-  }, [row, col, rows.length]);
+  }, [row, col, rows, personaHome, props.personaHome]);
 
   // Reset the current screen's inline transform after each commit so the newly
   // rendered card starts centred. Without this, the outgoing transform persists
@@ -806,8 +821,16 @@ export function Carousel(props: CarouselProps) {
     slideTo('v', toRow > row ? -1 : 1, { row: toRow, col }, 0, 0);
   }, [row, col, rows.length, slideTo]);
 
+  const [handover, setHandover] = useState(false);
+  const family = rows.some(r => r.type === 'dependant');
+  // Paint the same layout on both sides of the transition. Only the
+  // current card accepts input.
+  const personaNav = (index: number, column: CarouselColumn, active: boolean) =>
+    isPersonaHome(index, column) && <PersonaNav rows={rows} row={index}
+      disabled={!active || animating || !!swipeLocked} family={family ? () => setHandover(true) : undefined} />;
+  const handingOver = handover && personaHome && family && !swipeLocked && !animating;
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  useEffect(() => { setSwitcherOpen(false); }, [row]);
+  useEffect(() => { setSwitcherOpen(false); setHandover(false); }, [row, col, swipeLocked]);
 
   const handleTap = useCallback(() => {
     // A gesture that locked an axis (mounting a neighbour) but ended under the
@@ -832,13 +855,13 @@ export function Carousel(props: CarouselProps) {
     onTap: handleTap,
     onLongPressEngage: () => setLongPressEngaged(true),
     onLongPressRelease: () => setLongPressEngaged(false),
-    disabled: animating || !!swipeLocked,
+    disabled: animating || !!swipeLocked || switcherOpen || !!handingOver,
   });
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // The switcher sheet owns the keyboard while it is open.
-      if (switcherOpen) return;
+      if (switcherOpen || handingOver) return;
       if (animating || swipeLocked) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select'))) return;
       // Enter on a focused control activates that control; it must not also
@@ -853,7 +876,7 @@ export function Carousel(props: CarouselProps) {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [animating, swipeLocked, switcherOpen, handleSwipe, handleTap, props]);
+  }, [animating, swipeLocked, switcherOpen, handingOver, handleSwipe, handleTap, props]);
 
   const registerArrows = useRegisterCarouselArrows();
   useEffect(() => {
@@ -867,9 +890,10 @@ export function Carousel(props: CarouselProps) {
       rowIndex: row,
       rowCount: rows.length,
       ...computeArrowState(row, rows.length),
+      ...(props.personaHome && (col === 1 || col === 5) ? { upDisabled: true, downDisabled: true } : {}),
     });
     return () => registerArrows(null);
-  }, [registerArrows, handleSwipe, jumpToCol, row, rows.length]);
+  }, [registerArrows, handleSwipe, jumpToCol, row, rows.length, col, props.personaHome]);
 
   return (
     <div className="carousel-viewport" data-theme="dark" data-carousel-cell={`${row}:${col}`} aria-busy={animating} ref={viewportRef}>
@@ -879,7 +903,8 @@ export function Carousel(props: CarouselProps) {
         className={`carousel-screen${longPressEngaged ? ' carousel-screen-engaged' : ''}`}
         ref={currentScreenRef}
       >
-        {rows[row] && renderCard(rows[row], col, props.activeIdentity, props, row, !animating)}
+        {rows[row] && renderCard(rows[row], col, props.activeIdentity, props, row, !animating,
+          personaNav(row, col, true))}
       </div>
 
       {incomingCard && rows[incomingCard.row] && (
@@ -902,11 +927,14 @@ export function Carousel(props: CarouselProps) {
             props,
             incomingCard.row,
             false,
+            personaNav(incomingCard.row, incomingCard.col, false),
           )}
         </div>
       )}
 
-      <NavDots col={col} row={row} rows={rows} />
+      {(!personaHome || personaIndices(rows).length < 2) && <NavDots col={col} row={row} rows={rows} />}
+      {handingOver && <Handover rows={rows} blur={props.blurIdentityNames}
+        close={() => setHandover(false)} enter={id => { setHandover(false); props.onEnterChildMode(id); }} />}
 
       {switcherOpen && (
         <IdentitySwitcher

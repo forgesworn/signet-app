@@ -16,7 +16,7 @@ const TEST_PUBKEY = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f
 
 async function addKeylessContact(page: Page, name: string, email?: string) {
   await navigateViaHarness(page, 'contact-new');
-  await page.getByLabel('Name').fill(name);
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
   if (email) await page.getByLabel('Email (optional)').fill(email);
   await page.getByRole('button', { name: 'Save contact' }).click();
   await expect(page.getByText(name)).toBeVisible({ timeout: 20_000 });
@@ -153,6 +153,27 @@ test.describe('Contacts v2', () => {
     await expect(page.getByRole('button', { name: 'Block' })).toBeVisible();
   });
 
+  test('Add here links the selected key to one family row', async ({ page }) => {
+    await addDependant(page, 'Sam');
+    await addKenContact(page, 'Dave', TEST_PUBKEY);
+    await navigateViaHarness(page, 'contacts');
+    await expect(page.getByText('Dave')).toBeVisible({ timeout: 20_000 });
+    await navigateViaHarness(page, 'family-list');
+    await page.getByRole('button', { name: 'Manage contacts across the family' }).click();
+    const dave = page.getByRole('button', { name: /Dave/ });
+    await dave.click();
+    const add = page.getByRole('button', { name: 'Add here' });
+    await add.click();
+    await expect(page.getByRole('checkbox', { name: 'Sam' })).toBeChecked();
+    const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
+    await expect(confirm).toBeDisabled();
+    await page.getByRole('checkbox', { name: /Public key/ }).check();
+    await confirm.click();
+    await expect(page.locator('div.row', { hasText: 'Sam' }).locator('.row-sub')).toHaveText('Dave · Ken', { timeout: 20_000 });
+    await expect(dave).toHaveCount(1);
+    await expect(add).toHaveCount(0);
+  });
+
   test('shares and vouches from the family manager', async ({ page }) => {
     // C0 (fixed): `FamilyContacts.tsx` `confirmBulk`/`cellAction` used to push
     // every `add-identity` request as `{ ..., value: id }` where `id` is
@@ -202,6 +223,9 @@ test.describe('Contacts v2', () => {
     // local name is present (FamilyContacts.tsx) — the shared source is
     // "Dave", so it prefixes both expectations below.
     await page.getByRole('button', { name: 'Share with my dependants' }).click();
+    const shareKey = page.getByRole('checkbox', { name: /Public key/ });
+    await expect(shareKey).not.toBeChecked();
+    await shareKey.check();
     await page.getByRole('checkbox', { name: 'Sam' }).check();
     await page.getByRole('button', { name: 'Confirm' }).click();
     await expect(samRowSummary).toHaveText(`Dave · ${tierChipLabel('ken')}`, { timeout: 20_000 });

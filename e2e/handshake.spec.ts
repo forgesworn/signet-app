@@ -96,6 +96,10 @@ test('two real QR camera reads recover closed relays, auto-seal one signed excha
     for (const phone of [page, other]) {
       await phone.evaluate(() => (window as any).__TEST__.setRelayUrl('wss://handshake.test'));
       await phone.getByRole('button', { name: 'Handshake', exact: true }).click();
+      const start = phone.getByRole('button', { name: 'Start Handshake', exact: true });
+      await expect(start).toBeVisible();
+      await expect(phone.locator('.handshake-camera video')).toHaveCount(0);
+      await start.click();
       await expect(phone.locator('.handshake-screen > canvas')).toBeVisible();
       await expect(phone.locator('.handshake-camera video')).toBeVisible();
     }
@@ -138,15 +142,15 @@ test('two real QR camera reads recover closed relays, auto-seal one signed excha
     expect(paths[0]).toEqual(paths[1]);
     await other.getByRole('button', { name: 'Open contact', exact: true }).click();
     await expect(other.getByText('Kith', { exact: true }).first()).toBeVisible();
-    await expect(other.locator('.handshake-status')).toContainText('Met in person');
+    await expect(other.locator('.check-summary')).toContainText('Met in person');
     await page.screenshot({ path: 'e2e/results/handshake-sealed.png' });
     // The Jigsaw half covers the header (its seam is the top edge), so leave by navigation.
     await page.evaluate(() => (window as any).__TEST__.setPage('contacts'));
     await expect(page.getByRole('button', { name: /^Open Second private persona/ })).toBeVisible();
     await page.getByRole('button', { name: /^Open Second private persona/ }).click();
     await expect(page.getByText('Kith', { exact: true }).first()).toBeVisible();
-    await expect(page.locator('.handshake-status')).toContainText('Met in person');
-    await expect(page.getByText(/^Confirmed in person/)).toBeVisible();
+    await expect(page.locator('.check-summary')).toContainText('Met in person');
+    await expect(page.locator('.contact-key-row').getByText(/^Met in person/)).toBeVisible();
     expect((await page.evaluate(() => (window as any).__TEST__.getContactInviteProgress())).exchanges[0].handshake.strength).toBe('mutual');
   } catch (error) {
     const diagnostics = await Promise.all([page, ...otherContext.pages()].map(async phone => ({

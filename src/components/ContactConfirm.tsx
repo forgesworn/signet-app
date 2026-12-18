@@ -3,7 +3,7 @@ import type { ContactIdentity, EffectiveContact } from '../types';
 import { contactDisplayName } from '../lib/contacts-v2-name';
 import { QRScanner } from './QRScanner';
 import { useCamera } from '../hooks/useCamera';
-import { shortNpub } from '../lib/signet';
+import { encodeNpub, hexToBytes, shortNpub } from '../lib/signet';
 import { shortNpub as shortNpubForNote } from '../lib/nostr-follows';
 import { NOTE_MAX } from '../lib/contacts-v2-detail';
 import {
@@ -63,6 +63,7 @@ export function ContactConfirm({ contact, identity, contacts, keyHolderIds, ownP
   const [stage, setStage] = useState<Stage>({ name: 'choose' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [checkedNewKey, setCheckedNewKey] = useState(false);
   const [scanError, setScanError] = useState('');
   const [addNote, setAddNote] = useState(true);
   const handling = useRef(false);
@@ -104,6 +105,7 @@ export function ContactConfirm({ contact, identity, contacts, keyHolderIds, ownP
       if (decision.kind === 'match') {
         await apply(planMatch({ identity, method: 'in-person' }), afterMatch());
       } else if (decision.kind === 'mismatch') {
+        setCheckedNewKey(false);
         setStage({ name: 'mismatch', scannedHex });
       } else {
         setStage({ name: 'notice', decision });
@@ -208,17 +210,23 @@ export function ContactConfirm({ contact, identity, contacts, keyHolderIds, ownP
     return shell(
       <>
         <h3>{confirmMismatchTitleCopy(shownName)}</h3>
+        {scannedHex && <div className="key-comparison">
+          <strong>Saved key</strong><code>{encodeNpub(hexToBytes(identity.pubkey))}</code>
+          <strong>Scanned key</strong><code>{encodeNpub(hexToBytes(scannedHex))}</code>
+          <p>If the old key was stolen, check the new one in person or through a separate channel you trust.</p>
+          <label><input type="checkbox" checked={checkedNewKey} onChange={e => setCheckedNewKey(e.target.checked)} /> I’ve checked this new key with them</label>
+        </div>}
         <p className="field-hint">{scannedHex ? CONFIRM_MISMATCH_EXPLAINER : CONFIRM_READOUT_MISMATCH_EXPLAINER}</p>
         <p className="field-hint">{CONFIRM_NOT_SENT_COPY}</p>
         {alert}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {scannedHex && <>
-            <button className="btn btn-primary" disabled={busy} onClick={() => choose('use-new')}>{CONFIRM_USE_NEW_LABEL}</button>
+            <button className="btn btn-primary" disabled={busy || !checkedNewKey} onClick={() => choose('use-new')}>{CONFIRM_USE_NEW_LABEL}</button>
             <p className="field-hint">{CONFIRM_USE_NEW_HINT}</p>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => choose('keep-both')}>{CONFIRM_KEEP_BOTH_LABEL}</button>
+            <button className="btn btn-secondary" disabled={busy || !checkedNewKey} onClick={() => choose('keep-both')}>{CONFIRM_KEEP_BOTH_LABEL}</button>
             <p className="field-hint">{CONFIRM_KEEP_BOTH_HINT}</p>
           </>}
-          <button className="btn btn-secondary" disabled={busy} onClick={() => choose('old-not-theirs')}>{CONFIRM_OLD_NOT_THEIRS_LABEL}</button>
+          <button className="btn btn-secondary" disabled={busy || (!!scannedHex && !checkedNewKey)} onClick={() => choose('old-not-theirs')}>{CONFIRM_OLD_NOT_THEIRS_LABEL}</button>
           <p className="field-hint">{scannedHex ? CONFIRM_OLD_NOT_THEIRS_HINT_SCANNED : CONFIRM_OLD_NOT_THEIRS_HINT}</p>
           <button className="btn btn-secondary" disabled={busy} onClick={() => choose('not-sure')}>{CONFIRM_NOT_SURE_LABEL}</button>
           <p className="field-hint">{CONFIRM_NOT_SURE_HINT}</p>

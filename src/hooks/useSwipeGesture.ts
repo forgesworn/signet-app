@@ -117,7 +117,7 @@ export function useSwipeGesture({
     const onInteractiveZone = !!el?.closest(INTERACTIVE_ZONE_SELECTOR);
     // Scrollable card bodies own vertical movement; horizontal movement
     // still changes cards, and the contacts header can change personas.
-    const scrollBody = el?.closest<HTMLElement>('.settings-view, .contacts-card-body, .kp-list, .qr-view, .camera-view');
+    const scrollBody = el?.closest<HTMLElement>('.settings-view, .contacts-card-body, .kp-list, .qr-view, .camera-view, .card-inner:has(.persona-nav)');
     verticalSwipeBlocked.current = !!scrollBody && (
       scrollBody.matches('.settings-view, .contacts-card-body, .kp-list') || scrollBody.scrollHeight > scrollBody.clientHeight + 1
     );
@@ -176,7 +176,7 @@ export function useSwipeGesture({
     if (!axis.current && (Math.abs(dx.current) > AXIS_LOCK_THRESHOLD || Math.abs(dy.current) > AXIS_LOCK_THRESHOLD)) {
       const provisionalAxis: Axis = Math.abs(dx.current) > Math.abs(dy.current) ? 'h' : 'v';
       if (provisionalAxis === 'v' && verticalSwipeBlocked.current) {
-        // Inside `.settings-view`: vertical drag belongs to native scroll.
+        // Vertical drags inside an overflowing card belong to native scroll.
         // Abandon the drag so onDrag never fires for this gesture; the
         // touchmove listener is passive so native scroll handles itself.
         dragging.current = false;

@@ -62,6 +62,26 @@ describe('ContactsRolodex', () => {
     expect(screen.queryByRole('button', { name: 'Open Dave' })).toBeNull();
   });
 
+  it('counts each eligible key once and keeps other lists’ Handshakes out of the tally', () => {
+    const owner = 'a'.repeat(64);
+    const row = (name: string, key: string, checkedBy: string) => contact({
+      contactId: name, displayName: name,
+      identities: [{ itemId: key.slice(0, 32), pubkey: key, provenance: 'direct', verification: 'proven', addedAt: 1 }],
+      checks: [{ id: '1'.repeat(32), identityPubkey: key, ownerIdentityPubkey: checkedBy,
+        method: 'in-person', checkedAt: 1, evidence: 'signet:handshake:v1:mutual:' + 'f'.repeat(64) }],
+    });
+    renderRolodex([
+      row('First', 'b'.repeat(64), owner), row('Duplicate', 'b'.repeat(64), owner),
+      row('Elsewhere', 'c'.repeat(64), 'd'.repeat(64)), contact({ contactId: 'no-key' }),
+      { ...row('Blocked', 'e'.repeat(64), owner), blocked: true },
+    ], { selectedList: owner });
+    fireEvent.click(screen.getByRole('button', { name: /Together now.*1\/2/ }));
+    expect(screen.getByRole('button', { name: 'Open Elsewhere' }).textContent).toContain('No check yet');
+    expect(screen.queryByRole('button', { name: 'Open First' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Blocked' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open Dave' })).toBeNull();
+  });
+
   it('has a Not confirmed filter and marks contacts with a confirmed key', () => {
     const id = (pubkey: string, verification: 'unverified' | 'proven' | 'mutual') =>
       ({ itemId: pubkey.slice(0, 32), pubkey, provenance: 'direct' as const, verification, addedAt: 1 });
@@ -187,4 +207,14 @@ describe('ContactsRolodex — Refresh pictures', () => {
     expect(await screen.findByText("Couldn't reach Nostr relays, so no pictures were checked. Try again in a moment.")).toBeTruthy();
     expect(screen.queryByText(/Downloaded/)).toBeNull();
   });
+});
+
+it('counts only pending requests for this persona and excludes exchanges', async () => {
+  const owner = 'a'.repeat(64);
+  const inviteService = { read: vi.fn(async () => ({ arrivals: [
+    { identityPubkey: owner }, { identityPubkey: owner, channel: 'exchange' },
+    { identityPubkey: 'b'.repeat(64) }, { identityPubkey: owner, dismissedAt: 100 },
+  ] })) };
+  renderRolodex([], { selectedList: owner, encryptionKey: 'test', inviteService, onInvites: vi.fn() });
+  expect(await screen.findByRole('button', { name: 'Invites and requests (1)' })).toBeEnabled();
 });

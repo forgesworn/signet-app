@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'rea
 import type { CarouselRow } from '../types';
 import { resolveActiveIdentity } from '../lib/carousel-utils';
 import { initialFromName, colourFromPubkey } from '../lib/avatar';
+import { Portrait } from './Portrait';
 import { Icon } from './Icon';
 import { Z } from '../lib/z-index';
 
@@ -117,7 +118,7 @@ export function IdentitySwitcher({ rows, current, onPick, onClose, blurIdentityN
                 >
                   <span className="identity-switcher-avatar" aria-hidden="true"
                     style={isAdd ? undefined : { background: colourFromPubkey(pubkey), ...blurStyle }}>
-                    {isAdd ? '+' : initialFromName(name)}
+                    {isAdd ? '+' : <Portrait seed={pubkey} initial={initialFromName(name)} />}
                   </span>
                   <span className="identity-switcher-text">
                     <span className="identity-switcher-name" style={isAdd ? undefined : blurStyle}>{name}</span>

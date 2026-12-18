@@ -2,7 +2,7 @@ import { ContactShareFields } from '../components/ContactShareFields';
 import { defaultShareFields, type ContactShareFields as ShareFields } from '../lib/contact-share-fields';
 import type { ContactIdentityList } from '../lib/contacts-v2-identity-lists';
 import type { ShareStep } from '../lib/contacts-v2-family-ops';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AddIdentityValue, ContactTier } from '../types';
 import { ContactTierChip } from '../components/ContactTierChip';
 import {
@@ -35,7 +35,7 @@ interface Props {
 }
 
 type Bulk =
-  | { kind: 'share'; selected: Record<string, boolean> }
+  | { kind: 'share'; addTo?: string; selected: Record<string, boolean> }
   | { kind: 'vouch'; tier: ContactTier; selected: Record<string, boolean>; roles: Record<string, string> };
 
 const CEILINGS: Array<'ken' | 'kith' | 'kin' | 'none'> = ['ken', 'kith', 'kin', 'none'];
@@ -89,6 +89,12 @@ export function FamilyContacts({ identityListsByDirectory,
   const [bulk, setBulk] = useState<Bulk | null>(null);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState('');
+
+  const shareHeading = useRef<HTMLHeadingElement>(null);
+  const addTo = bulk?.kind === 'share' ? bulk.addTo : undefined;
+  useEffect(() => {
+    if (addTo) shareHeading.current?.focus();
+  }, [addTo]);
 
   const dependantDirs = directories.filter(d => !d.isOwner);
 
@@ -148,9 +154,18 @@ export function FamilyContacts({ identityListsByDirectory,
     }
   }
 
+  // A cell belongs to this row only through a shared public key. Check
+  // against the current record too, in case it changed with the form open.
+  function canConfirm(row: ManagerRow, b: Bulk) {
+    if (!bulkHasSelection(b)) return false;
+    if (b.kind !== 'share' || !b.addTo) return true;
+    const cell = row.cells.find(c => c.directoryId === b.addTo);
+    return !!cell && !cell.present && sourceFor(row, directories)?.identities.some(i => shareFields?.identities.includes(i.itemId));
+  }
+
   function confirmBulk(row: ManagerRow) {
     const source = sourceFor(row, directories);
-    if (!source || !bulk) return;
+    if (!source || !bulk || !canConfirm(row, bulk)) return;
     const requests: FamilyOpRequest[] = [];
 
     const appendSharedFields = (step: ShareStep, contactId: string) => {
@@ -203,16 +218,14 @@ export function FamilyContacts({ identityListsByDirectory,
     const cell = row.cells.find(c => c.directoryId === directoryId);
     const source = sourceFor(row, directories);
     if (!cell || !source) return;
-    const contactId = cell.contactId ?? newContactId();
-    const dir = directories.find(d => d.directoryId === directoryId);
-
     if (action === 'add-here') {
-      const step = planShare({ source, targets: [{ directoryId, label: dir?.label ?? directoryId, contactId: null }] }).steps[0];
-      const requests: FamilyOpRequest[] = [{ directoryId, contactId, action: 'add', value: step.add! }];
-      requests.push(...addIdentityRequests(directoryId, contactId, step.identities));
-      void run(requests);
+      setShareFields({ ...defaultShareFields(source), identities: [] });
+      setBulk({ kind: 'share', addTo: directoryId, selected: { [directoryId]: true } });
       return;
     }
+    const contactId = cell.contactId;
+    if (!contactId) return;
+    const dir = directories.find(d => d.directoryId === directoryId);
     if (action === 'remove-here') { void run([{ directoryId, contactId, action: 'remove', value: {} }]); return; }
     if (action === 'block-here') { void run([{ directoryId, contactId, action: 'block', value: { scope: { kind: 'contact' } } }]); return; }
     if (action === 'unblock-here') {
@@ -371,7 +384,12 @@ export function FamilyContacts({ identityListsByDirectory,
 
                   <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
                     <button className="btn btn-secondary" disabled={busy}
-                      onClick={() => { setShareFields(null); setBulk({ kind: 'share', selected: {} }); }}>
+                      onClick={() => {
+                        const source = sourceFor(row, directories);
+                        if (!source) return;
+                        setShareFields({ ...defaultShareFields(source), identities: [] });
+                        setBulk({ kind: 'share', selected: {} });
+                      }}>
                       {SHARE_WITH_DEPENDANTS_LABEL}
                     </button>
                     <button className="btn btn-secondary" disabled={busy}
@@ -386,8 +404,9 @@ export function FamilyContacts({ identityListsByDirectory,
 
                   {bulk && (
                     <div className="card section" style={{ marginTop: 12 }}>
-                      <div className="section-title">{bulkSectionTitle(bulk)}</div>
-                      {(bulk.kind === 'share' ? dependantDirs : directories).map(dir => (
+                      <h3 className="section-title" tabIndex={-1} ref={shareHeading}>{bulkSectionTitle(bulk)}</h3>
+                      {(bulk.kind !== 'share' ? directories : bulk.addTo
+                        ? directories.filter(d => d.directoryId === bulk.addTo) : dependantDirs).map(dir => (
                         <div className="row" key={dir.directoryId}>
                           <label className="row-main" htmlFor={`sel-${dir.directoryId}`}>
                             <span className="row-label">{dir.label}</span>
@@ -396,6 +415,7 @@ export function FamilyContacts({ identityListsByDirectory,
                             id={`sel-${dir.directoryId}`}
                             type="checkbox"
                             aria-label={dir.label}
+                            disabled={bulk.kind === 'share' && !!bulk.addTo}
                             checked={!!bulk.selected[dir.directoryId]}
                             onChange={e => setBulk(b => b && ({
                               ...b, selected: { ...b.selected, [dir.directoryId]: e.target.checked },
@@ -419,11 +439,12 @@ export function FamilyContacts({ identityListsByDirectory,
                           )}
                         </div>
                       ))}
+                      {bulk.kind === 'share' && <p className="field-hint">New contacts start as Ken. {bulk.addTo ? 'Choose a public key to add this person to the same row.' : 'A name-only copy appears separately. Select a public key to link the family view.'} Shared keys stay unverified.</p>}
                       {sourceFor(row, directories) && <ContactShareFields contact={sourceFor(row, directories)!}
                         value={shareFields ?? defaultShareFields(sourceFor(row, directories)!, true)} onChange={setShareFields} />}
                       <p className="field-hint">{planPreviewText(row, bulk)}</p>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button className="btn btn-primary" disabled={busy || !bulkHasSelection(bulk)}
+                        <button className="btn btn-primary" disabled={busy || !canConfirm(row, bulk)}
                           onClick={() => confirmBulk(row)}>{CONFIRM_LABEL}</button>
                         <button className="btn btn-secondary" onClick={() => setBulk(null)}>{CANCEL_LABEL}</button>
                       </div>

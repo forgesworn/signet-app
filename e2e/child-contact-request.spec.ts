@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import jsQR from 'jsqr';
+import { decodePhoto } from '../src/lib/qr-decode-core';
 import { createIdentityAndUnlock, navigateViaHarness, addDependantViaUi, unlockWithPin, firstDependantId } from './fixtures';
 import { privateRelays } from './helpers/private-relays';
 import { androidAcceptance } from './helpers/android-acceptance';
@@ -39,7 +39,9 @@ test('child asks to connect; the guardian approves one and denies another', asyn
     const pixels = await page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => ({
       width: canvas.width, height: canvas.height, data: Array.from(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data),
     }));
-    uri = jsQR(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height)?.data ?? '';
+    // Read the actual canvas with the same decoder the child app uses.
+    const { results } = await decodePhoto({ ...pixels, data: new Uint8ClampedArray(pixels.data) });
+    uri = results[0]?.text ?? '';
     return uri.startsWith('bunker://');
   }).toBe(true);
 
@@ -51,8 +53,8 @@ test('child asks to connect; the guardian approves one and denies another', asyn
   // Invite creation requires a wss:// relay (the dev default is ws://, filtered
   // out) — the mock intercepts any hostname, so any wss:// string works.
   await friend.evaluate(() => (window as any).__TEST__.setRelayUrl('wss://friend-invite.test'));
-  await friend.keyboard.press('ArrowRight');
-  // The QR card sets up the standing invite on its own; its QR appears once it exists.
+  await friend.getByRole('button', { name: 'Show my QR code' }).click();
+  await friend.getByRole('button', { name: 'Create a reusable QR' }).click();
   await expect(friend.locator('.qr-tabbed .qr-box canvas:visible')).toBeVisible({ timeout: 30_000 });
   await friend.getByRole('button', { name: 'Manage invites', exact: true }).click();
   await expect(friend.getByText('My contact card', { exact: true })).toBeVisible();

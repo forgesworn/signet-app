@@ -1,5 +1,6 @@
 import type { ContactOrigin } from '../lib/contact-origins';
-import type { ContactCheck } from '../lib/contact-checks';
+import { normaliseContactCheck, type ContactCheck } from '../lib/contact-checks';
+import { readHandshakeEvidence } from '../lib/handshake-sigil';
 /**
  * One contact directory, loaded from its operation log.
  *
@@ -251,7 +252,14 @@ export function useContactsV2(opts: UseContactsV2Options): UseContactsV2Result {
         const record = [...applyOperations(currentOps).values()].find(row => row.contactId === params.contactId || row.mergedContactIds?.includes(params.contactId));
         const check = params.value as ContactCheck;
         if (!record || record.lifecycle === 'removed' || !record.identities.some(identity => identity.pubkey === check.identityPubkey)) throw new Error('This key is no longer in the contact.');
-        if (params.existingCheckOnly && !record.checks?.some(old => old.id === check.id && old.ownerIdentityPubkey === check.ownerIdentityPubkey)) throw new Error('This check is no longer available.');
+        const old = record.checks?.find(c => c.id === check.id);
+        if (params.existingCheckOnly && (!old || old.ownerIdentityPubkey !== check.ownerIdentityPubkey)) throw new Error('This check is no longer available.');
+        if (old && old.identityPubkey !== check.identityPubkey) throw new Error('Record a new check for a different key.');
+        // The exchange writes its own evidence. The manual form must never
+        // create, edit or transplant it, even after note sanitisation.
+        if (readHandshakeEvidence(old?.evidence) || readHandshakeEvidence(normaliseContactCheck(check).evidence)) {
+          throw new Error('Only a Handshake can record this evidence.');
+        }
         if ((record.checks?.length ?? 0) >= 128 && !record.checks?.some(old => old.id === check.id)) throw new Error('This contact has 128 check records. Remove an old check before adding another.');
       }
 

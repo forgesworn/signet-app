@@ -132,3 +132,18 @@ describe('child mode on the guardian\'s phone (guardian approval not offered)', 
     expect(screen.queryByText(/Your guardian approves new contacts/)).toBeNull();
   });
 });
+
+it('keeps expiry choices separate for standing and single-use invites', async () => {
+  setup(request());
+  const mode = await screen.findByLabelText('Invite use');
+  const expiry = screen.getByLabelText('Invite expiry');
+  expect(mode).toHaveValue('single-use');
+  expect(expiry).toHaveValue('1');
+  fireEvent.change(mode, { target: { value: 'standing' } });
+  expect(expiry).toHaveValue('0');
+  fireEvent.change(expiry, { target: { value: '30' } });
+  fireEvent.change(mode, { target: { value: 'single-use' } });
+  expect(expiry).toHaveValue('1');
+  fireEvent.change(mode, { target: { value: 'standing' } });
+  expect(expiry).toHaveValue('30');
+});

@@ -1,3 +1,4 @@
+import { Portrait } from './Portrait';
 import { initialFromName, colourFromPubkey } from '../lib/avatar';
 
 /** Badge diameter as a share of the avatar's (spec: about 42%). */
@@ -5,8 +6,7 @@ export const BADGE_SHARE = 0.42;
 /** The ring that separates the badge from the main picture. */
 export const BADGE_RING_PX = 2;
 
-/** A contact's avatar: the resolved image when present, else an initials +
- *  deterministic-gradient fallback so every contact has a visual. With
+/** A contact's avatar: the resolved image when present, else an illustrated fallback so every contact has a visual. With
  *  `badgeUrl` (their picture, under the user's own) a round badge sits in the
  *  bottom-right corner, overlapping the edge, ringed in the card background. */
 export function ContactAvatar({ url, name, pubkey, size, badgeUrl }: {
@@ -43,12 +43,12 @@ export function ContactAvatar({ url, name, pubkey, size, badgeUrl }: {
     <div
       aria-hidden
       style={{
-        width: size, height: size, borderRadius: '50%', background: colourFromPubkey(pubkey),
+        width: size, height: size, borderRadius: '50%', overflow: 'hidden', background: colourFromPubkey(pubkey),
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         color: '#fff', fontWeight: 600, fontSize: Math.round(size * 0.42), lineHeight: 1,
       }}
     >
-      {initialFromName(name)}
+      <Portrait seed={pubkey} initial={initialFromName(name)} />
     </div>
   );
 }

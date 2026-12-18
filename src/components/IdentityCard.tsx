@@ -6,6 +6,7 @@ import type { Badge } from '../lib/known-place-badges';
 import type { ResolvedIdentity } from '../lib/carousel-utils';
 import { encodeNpub, hexToBytes, isValidHexKey } from '../lib/signet';
 import { computeAge } from '../lib/date-utils';
+import { Portrait } from './Portrait';
 import { initialFromName, colourFromPubkey } from '../lib/avatar';
 import { useResolvedAvatar } from '../hooks/useResolvedAvatar';
 import { BACKDROP_PRIVACY_COPY, useCardBackdrop, type BackdropSetResult } from '../hooks/useCardBackdrop';
@@ -33,7 +34,8 @@ export interface KnownPlaceItem {
 }
 
 export interface IdentityCardProps {
-  onHandshake?: (choose: boolean) => void;
+  personaNav?: ReactNode;
+  onHandshake?: () => void;
   row: CarouselRow;
   resolved: ResolvedIdentity;
   childMode: boolean;
@@ -142,7 +144,7 @@ const CHILD_NOTICE_STYLE: CSSProperties = {
   textAlign: 'center',
 };
 
-export function IdentityCard({ onHandshake, row, resolved, childMode, foreign = false, childDormant, childSignerKind, onPairAgain, cachedGuardianName, pairingStatus, readyNotice, photoUrl, proAnchorActive, onProPillTap, knownPlaceItems, placesLocked, onUnlockRequest, onOpenPlace, contactsCount, recentSignInLabel, blurIdentityNames, rowIndex, onRenameActive }: IdentityCardProps) {
+export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode, foreign = false, childDormant, childSignerKind, onPairAgain, cachedGuardianName, pairingStatus, readyNotice, photoUrl, proAnchorActive, onProPillTap, knownPlaceItems, placesLocked, onUnlockRequest, onOpenPlace, contactsCount, recentSignInLabel, blurIdentityNames, rowIndex, onRenameActive }: IdentityCardProps) {
   const isDependant = row.type === 'dependant';
   const isChildCard = isDependant && !childMode;
   const arrows = useCarouselArrows();
@@ -400,6 +402,7 @@ export function IdentityCard({ onHandshake, row, resolved, childMode, foreign = 
           <BrandMark variant="wordmark" tone="on-dark" size={38} />
         </div>
 
+        {personaNav}
         {/* Avatar, name, role label, Pro pill and npub read as one group — and
             share one readability plate when a backdrop is set. */}
         <div className="card-identity">
@@ -441,7 +444,7 @@ export function IdentityCard({ onHandshake, row, resolved, childMode, foreign = 
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
                 ) : (
-                  initial
+                  <Portrait seed={resolved.publicKey} initial={initial} />
                 )}
               </div>
             </div>
@@ -483,7 +486,7 @@ export function IdentityCard({ onHandshake, row, resolved, childMode, foreign = 
 
           {/* ── Role/type label — the role word stays sharp; a dependant's age
               is identifying, so it blurs with the rest of the identity ── */}
-          {canSwitch ? (
+          {canSwitch && !personaNav ? (
             <button
               type="button"
               className="card-type card-type-switch"
@@ -534,6 +537,10 @@ export function IdentityCard({ onHandshake, row, resolved, childMode, foreign = 
             Dependant rows keep their pairing/dormant surfaces instead. ── */}
         {!isDependant && ownerCard && (placesLocked || knownPlaceItems || typeof contactsCount === 'number') && (
           <div className="card-quick">
+            {personaNav && <div className="persona-links">
+              <button type="button" onClick={() => arrows?.jump(3)}>Apps &amp; sites</button>
+              <button type="button" onClick={() => arrows?.jump(4)}>Profile settings</button>
+            </div>}
             {(placesLocked || knownPlaceItems) && (
               <KnownPlacesStrip
                 places={stripPlaces}

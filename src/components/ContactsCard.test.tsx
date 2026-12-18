@@ -35,3 +35,11 @@ it('shows Import following only when the persona has a public profile', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Import following' }));
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('follows', ''));
 });
+
+it('opens the selected contact from the preview with the search intact', async () => {
+  const onOpen = vi.fn(async () => {});
+  render(<ContactsCard name="Persona" contacts={contacts} available onOpen={onOpen} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'friend' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Private friend' }));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith('view', 'friend', contacts[0].contactId));
+});

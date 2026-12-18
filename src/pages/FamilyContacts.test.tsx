@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FamilyContacts } from './FamilyContacts';
 import { buildManagerRows, type ManagerDirectory } from '../lib/contacts-v2-manager-rows';
-import type { EffectiveContact } from '../types';
+import type { AddIdentityValue, EffectiveContact } from '../types';
 import type { FamilyOpRequest } from '../hooks/useFamilyContactsV2';
 import { buildOperation } from '../lib/contacts-v2-mutations';
 import { validateOperation } from '../lib/contacts-v2-reducer';
@@ -87,6 +87,31 @@ describe('FamilyContacts', () => {
     expect(vouch!.directoryId).toBe('dependant:0');
   });
 
+  it('requires a public key for Add here and fills the original row with an unverified copy', async () => {
+    const apply = renderManager();
+    fireEvent.click(screen.getByRole('button', { name: /Dave/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add here' })[0]);
+    expect(screen.getByLabelText('Sam')).toBeChecked();
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    expect(confirm).toBeDisabled();
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(/Public key/));
+    fireEvent.click(confirm);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    const requests = apply.mock.calls[0][0];
+    const add = requests.find(r => r.action === 'add')!;
+    const key = requests.find(r => r.action === 'add-identity')!;
+    expect(add.directoryId).toBe('dependant:0');
+    expect(key).toMatchObject({ directoryId: add.directoryId, contactId: add.contactId,
+      value: { pubkey: DAVE, verification: 'unverified', provenance: 'guardian-share' } });
+    const copy = contact({ directoryId: add.directoryId, contactId: add.contactId,
+      identities: [{ ...directories[0].contacts[0].identities[0], ...(key.value as AddIdentityValue) }] });
+    const updated = directories.map(d => d.directoryId === add.directoryId ? { ...d, contacts: [copy] } : d);
+    const rows = buildManagerRows(updated, { actorPubkey: ME });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].cells[1].present).toBe(true);
+  });
+
   it('offers Add here on an empty cell and Remove here on a filled one', () => {
     renderManager();
     fireEvent.click(screen.getByRole('button', { name: /Dave/ }));
@@ -163,8 +188,11 @@ describe('FamilyContacts', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /Dave/ }));
 
-    // Share branch: Sam + Lily.
+    // Share branch: Sam + Lily, explicitly including the key.
     fireEvent.click(screen.getByRole('button', { name: 'Share with my dependants' }));
+    const shareKey = screen.getByRole('checkbox', { name: /Public key/ });
+    expect(shareKey).not.toBeChecked();
+    fireEvent.click(shareKey);
     fireEvent.click(screen.getByLabelText('Sam'));
     fireEvent.click(screen.getByLabelText('Lily'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));

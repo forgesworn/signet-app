@@ -5,20 +5,17 @@ import { HandshakeButton } from './HandshakeButton';
 const radio = vi.hoisted(() => ({ value: null as null | { nfc: string; bluetooth: string } }));
 vi.mock('../hooks/useRadioStatus', () => ({ useRadioStatus: () => radio.value }));
 afterEach(() => { cleanup(); vi.useRealTimers(); radio.value = null; });
-it('taps start and long presses choose, without a following click starting twice', () => {
-  vi.useFakeTimers(); const start = vi.fn(); render(<HandshakeButton onStart={start} />);
+it('opens the same review once on activation, with no separate long-press action', () => {
+  vi.useFakeTimers();
+  const start = vi.fn();
+  render(<HandshakeButton onStart={start} />);
   const button = screen.getByRole('button', { name: 'Handshake' });
-  fireEvent.click(button); expect(start).toHaveBeenLastCalledWith(false);
-  start.mockClear(); fireEvent.pointerDown(button); vi.advanceTimersByTime(550);
-  fireEvent.pointerUp(button); fireEvent.click(button);
-  expect(start).toHaveBeenCalledExactlyOnceWith(true);
-});
-it('cancelled gestures never start, and keyboard users can open the chooser', () => {
-  vi.useFakeTimers(); const start = vi.fn(); render(<HandshakeButton onStart={start} />);
-  const button = screen.getByRole('button', { name: 'Handshake' });
-  fireEvent.pointerDown(button); fireEvent.pointerCancel(button); vi.advanceTimersByTime(550);
-  fireEvent.click(button); expect(start).not.toHaveBeenCalled();
-  fireEvent.keyDown(button, { key: 'Enter', shiftKey: true }); expect(start).toHaveBeenCalledExactlyOnceWith(true);
+  fireEvent.pointerDown(button);
+  vi.advanceTimersByTime(600);
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.pointerUp(button);
+  fireEvent.click(button);
+  expect(start).toHaveBeenCalledExactlyOnceWith();
 });
 it('shows no radio icons on the web', () => {
   const { container } = render(<HandshakeButton onStart={vi.fn()} />);

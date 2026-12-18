@@ -1,4 +1,4 @@
-import { JigsawIcon } from './JigsawIcon';
+import { HandshakeIcon } from './HandshakeIcon';
 import { JigsawSigil } from './JigsawSigil';
 import { readHandshakeEvidence } from '../lib/handshake-sigil';
 import { HANDSHAKE_COPY } from '../lib/contacts-v2-copy';
@@ -40,17 +40,17 @@ export function ContactChecks({ checks, identities, onRecord, onUpdate, onRemove
       <p>{METHODS[check.method]} · {new Date(check.checkedAt).toLocaleDateString()} · {shortNpub(check.identityPubkey)}</p>
       {check.source && <p>Private source: {SOURCES[check.source]}</p>}
       {readHandshakeEvidence(check.evidence) ? <div className="handshake-mark">
-        <span><JigsawIcon state="joined" />{HANDSHAKE_COPY[({ mutual: 'met', tapped: 'tapped', proven: 'checked' } as const)[readHandshakeEvidence(check.evidence)!.strength]]}</span>
+        <span><HandshakeIcon />{HANDSHAKE_COPY[({ mutual: 'met', tapped: 'tapped', proven: 'checked' } as const)[readHandshakeEvidence(check.evidence)!.strength]]}</span>
         <JigsawSigil digest={readHandshakeEvidence(check.evidence)!.sigil} />
       </div> : check.evidence && <p style={{ whiteSpace: 'pre-wrap' }}>{check.method === 'nip05' ? displayNip05(check.evidence) : check.evidence}</p>}
-      {onUpdate && <button className="btn btn-ghost" disabled={busy} onClick={() => {
+      {onUpdate && !readHandshakeEvidence(check.evidence) && <button className="btn btn-ghost" disabled={busy} onClick={() => {
         setEditing(check); setMethod(check.method); setSource(check.source); setPeer(check.identityPubkey);
         setDate(new Date(check.checkedAt).toISOString().slice(0, 10)); setEvidence(check.evidence ?? '');
       }}>Edit check</button>}
       {onRemove && <button className="btn btn-ghost" disabled={busy} onClick={() => void run(() => onRemove(check.id))}>Remove check</button>}
     </div>)}
     {onRecord && identities.length > 0 && <>
-      <label>Key checked<select className="input" value={peer} onChange={event => setPeer(event.target.value)}>
+      <label>Key checked<select className="input" value={peer} disabled={!!editing} onChange={event => setPeer(event.target.value)}>
         {identities.map(identity => <option key={identity.pubkey} value={identity.pubkey}>{identity.label || shortNpub(identity.pubkey)}</option>)}
       </select></label>
       <label>Check method<select className="input" value={method} onChange={event => setMethod(event.target.value as ContactCheck['method'])}>

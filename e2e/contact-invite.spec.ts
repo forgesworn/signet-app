@@ -10,8 +10,8 @@ test('two identities complete an invite exchange and explicitly compare fixed wo
   await createIdentityAndUnlock(page, { name: 'Invite recipient' });
   await page.evaluate(() => (window as any).__TEST__.setRelayUrl('wss://invite.test'));
   await expect(page.locator('.carousel-viewport')).toBeVisible();
-  await page.keyboard.press('ArrowRight');
-  // The QR card sets up the standing invite on its own; its QR appears once it exists.
+  await page.getByRole('button', { name: 'Show my QR code' }).click();
+  await page.getByRole('button', { name: 'Create a reusable QR' }).click();
   await expect(page.locator('.qr-tabbed .qr-box canvas:visible')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Manage invites', exact: true }).click();
   await expect(page.getByText('My contact card', { exact: true })).toBeVisible();

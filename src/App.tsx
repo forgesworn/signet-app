@@ -2681,6 +2681,10 @@ function AppContent() {
   const contactsIdentityChoices = useMemo(() => identityListsForDisplay(contactsIdentityLists), [contactsIdentityLists]);
   const defaultContactsIdentity = contactsIdentityLists.find(l => l.ownerIdentityPubkey === carousel.activeIdentity.publicKey)?.ownerIdentityPubkey
     ?? contactsIdentityLists[0]?.ownerIdentityPubkey ?? '';
+  // A shortlist lasts only for this unlocked session. Scope every pin to
+  // both keys so another list or a replacement key cannot inherit it.
+  const [meetupPins, setMeetupPins] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setMeetupPins(new Set()); }, [encryptionKey, contactsScope.directoryId, identity?.id]);
   const [contactCardSearch, setContactCardSearch] = useState('');
   // Carousel contacts card "Import following": open the panel on arrival.
   const [contactsOpenFollows, setContactsOpenFollows] = useState(false);
@@ -2689,6 +2693,14 @@ function AppContent() {
   useEffect(() => { setContactsIdentityChoice(null); }, [contactsScope.directoryId, defaultContactsIdentity]);
   const contactsListIdentity = contactsIdentityChoice ?? defaultContactsIdentity;
   const contactsWriteIdentity = contactsListIdentity === 'all' ? defaultContactsIdentity : contactsListIdentity;
+  const pinnedForMeetup = (peer: string) => meetupPins.has(contactsListIdentity + ':' + peer);
+  const toggleMeetupPin = (peer: string) => setMeetupPins(current => {
+    const key = contactsListIdentity + ':' + peer;
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   const pairedContactDirectory = useChildContactDirectory({
     enabled: isPairedChild && !!encryptionKey,
     child: preferences.activeAccountId ?? identity?.id ?? null,
@@ -14017,6 +14029,14 @@ function AppContent() {
     return info ? buildContactCard(choice, info, () => shareContactPhoto(persona)) : Promise.resolve(undefined);
   };
 
+  // A Handshake exchanges with the phone present. The saved record does not
+  // select the peer. Only an unlocked owner list can launch this shortcut.
+  const listCard = encryptionKey && contactsScope.directoryId === 'owner' && !isPairedChild && !childDirect
+    && contactsListIdentity !== 'all' && contactsIdentityLists.some(l => l.ownerIdentityPubkey === contactsListIdentity)
+    ? contactCardInfoFor(identity, contactsListIdentity, { pairedChild: false }) : null;
+  const startListHandshake = listCard ? () => openDependantPage('contact-handshake', null,
+    { persona: contactsListIdentity, choose: true, info: listCard }) : undefined;
+
   // ─── Contact-share avatar: STOP sharing (G1 coarse revocation) ───
   // Clears the stable per-slot key + pointer metadata LOCALLY first (so the
   // revocation can't be blocked by an unreachable relay), then best-effort
@@ -14708,6 +14728,9 @@ function AppContent() {
     return (
       <Layout title={record.displayName} showBack onBack={() => navigateBack()} {...guardianLayoutProps}>
         <ContactDetail
+          pinnedForMeetup={pinnedForMeetup}
+          toggleMeetupPin={toggleMeetupPin}
+          onHandshake={startListHandshake}
           contact={record}
           encryptionKey={encryptionKey}
           relayUrl={preferences.relayUrl ?? DEFAULT_RELAY_URL}
@@ -14961,6 +14984,12 @@ function AppContent() {
         </section>}
         {isPairedChild && <h2>Contacts saved on this device</h2>}
         <ContactsRolodex
+          pinnedForMeetup={pinnedForMeetup}
+          key={contactsScope.directoryId + ':' + contactsListIdentity}
+          inviteService={contactsScope.directoryId === 'owner' && !isPairedChild && !childDirect ? ownerInviteService : undefined}
+          inviteVersion={contactsV2Version}
+          onHandshake={startListHandshake}
+          writeLabel={contactsIdentityChoices.find(l => l.ownerIdentityPubkey === contactsWriteIdentity)?.label}
           {...(() => {
             // Owner scope only; never a dependant scope or a paired-child install.
             if (!identity || isPairedChild || childDirect || contactsScope.directoryId !== 'owner' || !contactsWriteIdentity) return {};
@@ -14991,7 +15020,7 @@ function AppContent() {
           lists={contactsIdentityChoices}
           pendingLinks={contactsV2.records.reduce((n, r) => n + (r.appIntroductions?.filter(i => i.status === 'pending').length ?? 0), 0)}
           selectedList={contactsListIdentity}
-          onSelectList={setContactsIdentityChoice}
+          onSelectList={key => { setContactCardSearch(''); setContactsIdentityChoice(key); }}
           loading={contactsV2.loading}
           // Explicit, consented downloads only — and never on a paired-child install.
           onRefreshPictures={!isPairedChild && !childContactsMode && encryptionKey
@@ -16439,7 +16468,8 @@ function AppContent() {
       {isPairedChild ? childReadyNotice : null}
       <DependantBackdropContext.Provider value={dependantBackdropLookup}>
       <Carousel
-        onHandshake={async (resolved, choose) => {
+        personaHome={!signInChildMode && !isPairedChild && !carousel.childMode && !savedChildMode}
+        onHandshake={async (resolved) => {
           const key = encryptionKey ?? await requestAuth({ purpose: 'unlock-app' });
           if (!key || !resolved.publicKey) return;
           setContactsIdentityChoice(resolved.publicKey);
@@ -16447,7 +16477,7 @@ function AppContent() {
           // The persona exchanging rides on the entry with the scope whose
           // directory it writes to, so back/forward cannot pair them wrongly.
           openDependantPage('contact-handshake', cardPageScopeId(resolved),
-            { persona: resolved.publicKey, choose, info: info ?? { name: '', hasPhoto: false } });
+            { persona: resolved.publicKey, choose: !!info && !isPairedChild, info: info ?? { name: '', hasPhoto: false } });
         }}
         renderInviteCard={(_row, resolved, renderPublicCard) => !signInChildMode && !resolved.isDependant && !isPairedChild && resolved.publicKey
           ? <ContactInviteQRCard key={resolved.publicKey} service={ownerInviteService} identityPubkey={resolved.publicKey}
@@ -16504,13 +16534,19 @@ function AppContent() {
           contacts={!resolved.isDependant && (contactsScope.directoryId === 'owner' || isPairedChild)
             ? contactsV2.effective.filter(contact => contactBelongsToList(contact, resolved.publicKey)) : []}
           followsAvailable={!resolved.isDependant && !isPairedChild && !childDirect && hasPublicNostrProfile(identity, resolved.publicKey)}
-          onOpen={async (action, query) => {
+          ownerKey={resolved.publicKey}
+          onOpen={async (action, query, contactId) => {
             const owner = identity.naturalPerson.publicKey;
             const key = await requestAuth({ purpose: 'manage-family-contacts' });
             if (!key || identityRef.current?.naturalPerson.publicKey !== owner) return;
             setContactsIdentityChoice(resolved.publicKey || null);
             setContactCardSearch(query);
             setContactsOpenFollows(action === 'follows');
+            if (contactId) {
+              setSelectedContactId(contactId);
+              openDependantPage('contact-detail', cardPageScopeId(resolved));
+              return;
+            }
             openDependantPage(action === 'new' ? 'contact-new' : 'contacts', cardPageScopeId(resolved));
           }} />}
         row={carousel.row}

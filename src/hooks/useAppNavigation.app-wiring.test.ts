@@ -53,7 +53,10 @@ describe('App.tsx dependant-scope wiring', () => {
   it('opens the dependant management pages with openDependantPage', () => {
     expect(app).toContain("else if (opts?.dependantId) openDependantPage(p as Page, opts.dependantId);");
     expect(app).toContain("onSelect={(depId) => openDependantPage('settings', depId)}");
-    expect(count(/\bopenDependantPage\(/g)).toBe(10);
+    expect(app).toContain("openDependantPage('contact-detail', cardPageScopeId(resolved));");
+    expect(app).toContain("openDependantPage('contact-handshake', null,");
+    expect(app).toContain("persona: contactsListIdentity, choose: true, info: listCard");
+    expect(count(/\bopenDependantPage\(/g)).toBe(12);
   });
 
   it('pairing from Add Dependant replaces its entry with the pair page, the new card under it', () => {

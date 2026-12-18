@@ -97,13 +97,13 @@ const scan = (data: string) => {
 };
 
 describe('Confirm it\'s them on ContactDetail', () => {
-  it('offers the button on an unconfirmed key only, and says "Not verified" until then', () => {
+  it('offers confirmation when this persona has no check', () => {
     setup(contact());
-    expect(screen.getByText(/Not verified/)).toBeDefined();
+    expect(screen.getByText(/No check yet/)).toBeDefined();
     expect(screen.getByRole('button', { name: "Confirm it's them" })).toBeDefined();
   });
 
-  it('shows the newest check on a confirmed key instead of the button', () => {
+  it('shows the strongest check and allows rechecking a previously confirmed key', () => {
     setup(contact({
       identities: [ident({ verification: 'proven' })],
       checks: [
@@ -111,14 +111,19 @@ describe('Confirm it\'s them on ContactDetail', () => {
         { id: '2'.repeat(32), identityPubkey: OLD, ownerIdentityPubkey: OWNER_LIST, method: 'in-person', checkedAt: thisYear2Oct },
       ],
     }));
-    expect(screen.getByText(/Confirmed in person · 2 Oct/)).toBeDefined();
+    expect(screen.getByText(/Key compared · 2 Oct/)).toBeDefined();
     expect(screen.queryByText(/Not verified/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeDefined();
     expect(screen.queryByRole('button', { name: "Confirm it's them" })).toBeNull();
   });
 
-  it('falls back to the stored verification when a confirmed key has no check', () => {
-    setup(contact({ identities: [ident({ verification: 'mutual' })] }));
-    expect(screen.getByText(/Mutually verified/)).toBeDefined();
+  it('keeps another persona’s verification off the key and the recheck action', () => {
+    setup(contact({ identities: [ident({ verification: 'mutual' })], checks: [
+      { id: '1'.repeat(32), identityPubkey: OLD, ownerIdentityPubkey: 'f'.repeat(64), method: 'words', checkedAt: thisYear2Oct },
+    ] }));
+    expect(screen.queryByText(/Mutually verified|Words matched/)).toBeNull();
+    expect(screen.getByText(/No check yet/)).toBeDefined();
+    expect(screen.getByRole('button', { name: "Confirm it's them" })).toBeDefined();
   });
 
   it('hides the button without a handler or a selected identity list', () => {
@@ -191,12 +196,16 @@ describe('Confirm it\'s them on ContactDetail', () => {
       const r = setup(record);
       open(); scan(npubOf(NEW));
       await screen.findByText("This isn't the key you have for Dave.");
+      expect(screen.getByText(npubOf(NEW))).toBeDefined();
+      expect(screen.getByRole('button', { name: 'Use the new key' })).toHaveProperty('disabled', true);
+      expect(screen.getByRole('button', { name: 'Keep both' })).toHaveProperty('disabled', true);
       return r;
     }
 
     it('Use the new key: adds the scanned key confirmed, checks it, removes the old one', async () => {
       const { ops } = await mismatch();
       expect(ops.addIdentity).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve checked this new key with them' }));
       fireEvent.click(screen.getByRole('button', { name: 'Use the new key' }));
       await screen.findByText('Saved.');
       expect(ops.addIdentity).toHaveBeenCalledWith('c1', { pubkey: NEW, provenance: 'direct', verification: 'proven' }, { refuseMerge: true });
@@ -206,6 +215,7 @@ describe('Confirm it\'s them on ContactDetail', () => {
 
     it('Keep both: adds the scanned key and removes nothing', async () => {
       const { ops } = await mismatch();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve checked this new key with them' }));
       fireEvent.click(screen.getByRole('button', { name: 'Keep both' }));
       await screen.findByText('Saved.');
       expect(ops.addIdentity).toHaveBeenCalledWith('c1', { pubkey: NEW, provenance: 'direct', verification: 'proven' }, { refuseMerge: true });
@@ -215,6 +225,7 @@ describe('Confirm it\'s them on ContactDetail', () => {
     it("The old key isn't theirs: adds the scanned key and removes the old one, with no block option", async () => {
       const { ops } = await mismatch();
       expect(flow().queryByText(/block/i)).toBeNull();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve checked this new key with them' }));
       fireEvent.click(screen.getByRole('button', { name: "The old key isn't theirs" }));
       await screen.findByText('Saved.');
       expect(ops.addIdentity).toHaveBeenCalledTimes(1);
@@ -310,6 +321,7 @@ describe('Confirm it\'s them on ContactDetail', () => {
     it('a write the queue refuses as a merge names the other contact and offers only Back', async () => {
       const { ops } = await mismatch();
       ops.addIdentity.mockRejectedValueOnce(new ConfirmMergeRefusedError({ contactId: 'c9', displayName: 'Bob', state: 'deleted' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve checked this new key with them' }));
       fireEvent.click(screen.getByRole('button', { name: 'Keep both' }));
       expect(await screen.findByText(/That key belongs to Bob, a contact you deleted/)).toBeDefined();
       expect(screen.queryByRole('alert')).toBeNull();
@@ -320,6 +332,7 @@ describe('Confirm it\'s them on ContactDetail', () => {
     it('a failed write shows the error copy and keeps the choices', async () => {
       const { ops } = await mismatch();
       ops.addIdentity.mockRejectedValueOnce(new Error('boom'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'I’ve checked this new key with them' }));
       fireEvent.click(screen.getByRole('button', { name: 'Use the new key' }));
       expect(await screen.findByRole('alert')).toBeDefined();
       expect(screen.getByRole('button', { name: 'Keep both' })).toBeDefined();

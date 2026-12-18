@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
+import { handshakeEvidence } from '../lib/handshake-sigil';
 import { useContactsV2 } from './useContactsV2';
 import * as db from '../lib/db';
 import * as reducer from '../lib/contacts-v2-reducer';
@@ -339,6 +340,15 @@ it('edits an existing check without resurrecting a removed check or rebinding an
   await act(async () => { await result.current.updateCheck(contactId, { ...check, evidence: 'Edited' }); });
   expect(result.current.records[0].checks).toHaveLength(1);
   expect(result.current.records[0].checks![0].evidence).toBe('Edited');
+  const other = 'd'.repeat(64);
+  await act(async () => {
+    await result.current.addIdentity(contactId, { pubkey: other, provenance: 'direct', verification: 'unverified' });
+    await expect(result.current.updateCheck(contactId, { ...check, identityPubkey: other })).rejects.toThrow('different key');
+    const evidence = handshakeEvidence('mutual', 'c'.repeat(64));
+    await expect(result.current.updateCheck(contactId, { ...check, evidence })).rejects.toThrow('Only a Handshake');
+    await expect(result.current.recordCheck(contactId, { ...check, evidence: ' ' + evidence })).rejects.toThrow('Only a Handshake');
+  });
+  expect(result.current.records[0].checks).toEqual([{ ...check, evidence: 'Edited' }]);
   await act(async () => { await result.current.removeCheck(contactId, check.id); });
   await act(async () => { await expect(result.current.updateCheck(contactId, check)).rejects.toThrow('no longer available'); });
   expect(result.current.records[0].checks).toEqual([]);

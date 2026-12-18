@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Carousel } from './Carousel';
 import { CarouselArrowProvider } from './CarouselArrowContext';
 import { resolveActiveIdentity } from '../lib/carousel-utils';
@@ -49,6 +49,45 @@ function setup(row: CarouselRow, col: CarouselColumn, over: Record<string, unkno
 }
 
 afterEach(cleanup);
+
+describe('Persona home', () => {
+  const rows = [guardianPersona, { type: 'dependant', dependant }];
+  it('keeps names hidden until revealed and hands over only the selected child', ({ onTestFinished }) => {
+    // jsdom has the dialog element but does not implement its modal methods.
+    const dialog = HTMLDialogElement.prototype;
+    Object.defineProperties(dialog, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(dialog, 'showModal');
+      Reflect.deleteProperty(dialog, 'close');
+    });
+    const enter = vi.fn();
+    setup(guardianPersona, 0, { rows, childMode: false, stableChildId: null, personaHome: true,
+      blurIdentityNames: true, onEnterChildMode: enter });
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over' }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.queryByText('Hand to Kid')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal names' }));
+    expect(enter).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand to Kid' }));
+    expect(enter).toHaveBeenCalledExactlyOnceWith('kid');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('never renders guardian navigation while child mode holds the carousel', () => {
+    setup(guardianPersona, 0, { rows, personaHome: true });
+    expect(screen.queryByRole('navigation', { name: 'Personas' })).toBeNull();
+    expect(screen.queryByText('Hand over')).toBeNull();
+  });
+
+  it.each([1, 5] as const)('keeps the identity fixed on QR or scanner column %s', col => {
+    setup(guardianPersona, col, { rows, childMode: false, stableChildId: null, personaHome: true });
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(screen.queryByTestId('carousel-incoming-screen')).toBeNull();
+  });
+});
 
 describe('Carousel in child mode: the child\'s own persona card', () => {
   it('col 0 keeps Scan, Handshake, My QR and the backdrop control', () => {
