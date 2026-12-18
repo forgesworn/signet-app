@@ -675,6 +675,17 @@ class SignetNativePlugin : Plugin() {
         }
     }
 
+    /**
+     * "Show scanner details": the phone, the last native scan and the cameras
+     * on offer, as plain text the user reads before copying. No decoded text.
+     */
+    @PluginMethod
+    fun scannerReport(call: PluginCall) {
+        val text = runCatching { app.mysignet.scanner.ScannerDetails.describe(context) }
+            .getOrElse { "Scanner details could not be gathered (${it.javaClass.simpleName})" }
+        call.resolve(JSObject().put("report", text))
+    }
+
     // ── Handshake Bluetooth carrier ───────────────────────────────────────
     //
     // A byte pipe for the handshake screen (see HandshakeNearby). The page

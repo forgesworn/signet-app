@@ -3,6 +3,8 @@ import { CHILD_PERMISSIONS_COPY } from '../lib/child-device-copy';
 import type { SignetIdentity, AppPreferences, Page } from '../types';
 import { ANDROID_APP_URL, isAndroidWeb, isWebBuild } from '../lib/android-promo';
 import { UpdateStatusLine } from '../components/UpdateStatusLine';
+import { ScannerDetails } from '../components/ScannerDetails';
+import { isNativeApp } from '../lib/native';
 import { describeTakedown, EMPTY_DEVICE_WIPE_INVENTORY, type DeviceWipeInventory } from '../lib/device-wipe';
 
 interface Props {
@@ -447,6 +449,11 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </div>
         <UpdateStatusLine webUpdateReady={webUpdateReady} onApplyWebUpdate={onApplyWebUpdate} />
         <div>Open source identity verification</div>
+        {isNativeApp() && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
+            <ScannerDetails tone="muted" />
+          </div>
+        )}
       </div>
     </div>
   );

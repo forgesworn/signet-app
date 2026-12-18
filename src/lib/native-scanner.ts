@@ -9,6 +9,8 @@ import { isNativeApp, SignetNative, type NativeScanResult } from './native';
 export type { NativeScanResult };
 
 let unavailable = false;
+/** This session fell back to the web scanner because the native camera would not start. */
+let fellBackToWeb = false;
 
 /** True in the APK while the native scanner has not proved missing. */
 export function nativeScannerAvailable(): boolean {
@@ -40,6 +42,32 @@ export async function openNativeScanner(opts: { allowPaste: boolean; idleMs: num
   }
 }
 
+/** The native camera would not start, so the web scanner took over. Reported in the scanner details. */
+export function noteWebFallback(): void {
+  fellBackToWeb = true;
+}
+
+export const SCANNER_DETAILS_UNAVAILABLE = 'Scanner details are not available in this version of the app.';
+
+/**
+ * The text behind "Show scanner details". Never throws: a shell without the
+ * method, or a failed call, reads as a short explanation.
+ */
+export async function getScannerReport(): Promise<string> {
+  try {
+    const result = await SignetNative.scannerReport();
+    const report = result && typeof result.report === 'string' ? result.report : null;
+    if (!report) return SCANNER_DETAILS_UNAVAILABLE;
+    const fallback = fellBackToWeb
+      ? 'The native camera did not start this session, so the older web scanner was used.\n\n'
+      : '';
+    return fallback + report;
+  } catch (err) {
+    if (isUnimplemented(err)) return SCANNER_DETAILS_UNAVAILABLE;
+    return 'Scanner details could not be read.';
+  }
+}
+
 /** Close the native scanner if it is open. Never throws. */
 export function closeNativeScanner(): void {
   void SignetNative.cancelScan().catch(() => { /* nothing open, or an old shell */ });
@@ -48,4 +76,5 @@ export function closeNativeScanner(): void {
 /** Tests only. */
 export function resetNativeScannerForTests(): void {
   unavailable = false;
+  fellBackToWeb = false;
 }

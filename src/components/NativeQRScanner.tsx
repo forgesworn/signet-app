@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { closeNativeScanner, openNativeScanner } from '../lib/native-scanner';
+import { closeNativeScanner, noteWebFallback, openNativeScanner } from '../lib/native-scanner';
+import { ScannerDetails } from './ScannerDetails';
 import { useScannerSettings } from './ScannerSettingsContext';
 
 export interface NativeQRScannerProps {
@@ -32,6 +33,8 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
   const settings = useScannerSettings();
   const idleDelayMs = idleMs ?? settings.idleMs;
   const [phase, setPhase] = useState<Phase>('idle');
+  // The user closed a scan without a code: offer the scanner details.
+  const [closedEmpty, setClosedEmpty] = useState(false);
   const openRef = useRef(false);
   const launchedRef = useRef(false);
   const mountedRef = useRef(true);
@@ -45,6 +48,7 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
   const launch = useCallback(async () => {
     if (openRef.current) return;
     openRef.current = true;
+    setClosedEmpty(false);
     setPhase('open');
     const result = await openNativeScanner({ allowPaste, idleMs: idleDelayMs });
     openRef.current = false;
@@ -52,6 +56,7 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
     // No native scanner, or CameraX could not start the camera: the web
     // scanner may still reach it, as it did before the native one existed.
     if (result === 'unavailable' || (result.cancelled && result.reason === 'camera')) {
+      if (result !== 'unavailable') noteWebFallback();
       onUnavailableRef.current();
       return;
     }
@@ -66,7 +71,10 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
     }
     setPhase('idle');
     // Closed by the page itself (or by a newer scanner): not the user's choice.
-    if (result.reason !== 'web' && result.reason !== 'replaced') onCancelRef.current?.();
+    if (result.reason !== 'web' && result.reason !== 'replaced') {
+      setClosedEmpty(true);
+      onCancelRef.current?.();
+    }
   }, [allowPaste, idleDelayMs]);
 
   useEffect(() => {
@@ -133,6 +141,7 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
           {phase === 'error' ? 'Try again' : 'Scan QR code'}
         </button>
       )}
+      {closedEmpty && phase !== 'open' && <ScannerDetails tone="dark" />}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import type { NativeScanResult } from '../lib/native';
 
 const scanQr = vi.fn<(opts: { allowPaste: boolean; idleMs: number }) => Promise<NativeScanResult>>();
 const cancelScan = vi.fn<() => Promise<void>>();
+const scannerReport = vi.fn<() => Promise<{ report: string }>>();
 let native = true;
 
 vi.mock('../lib/native', () => ({
@@ -12,6 +13,7 @@ vi.mock('../lib/native', () => ({
   SignetNative: {
     scanQr: (opts: { allowPaste: boolean; idleMs: number }) => scanQr(opts),
     cancelScan: () => cancelScan(),
+    scannerReport: () => scannerReport(),
     requestCameraPermission: vi.fn().mockResolvedValue({ granted: true }),
   },
 }));
@@ -20,7 +22,7 @@ vi.mock('@forgesworn/qr/camera', () => ({ start: vi.fn(() => ({ stop: vi.fn() })
 
 import { QRScanner } from './QRScanner';
 import { NativeQRScanner, NATIVE_SCANNER_CAMERA_ERROR } from './NativeQRScanner';
-import { resetNativeScannerForTests } from '../lib/native-scanner';
+import { getScannerReport, resetNativeScannerForTests, SCANNER_DETAILS_UNAVAILABLE } from '../lib/native-scanner';
 
 /** A scanQr that stays open until the test settles it. */
 function pending() {
@@ -33,6 +35,7 @@ beforeEach(() => {
   native = true;
   scanQr.mockReset();
   cancelScan.mockReset().mockResolvedValue(undefined);
+  scannerReport.mockReset().mockResolvedValue({ report: 'My Signet scanner details\nEnded: closed after 4.0 s' });
   resetNativeScannerForTests();
 });
 
@@ -158,5 +161,49 @@ describe('NativeQRScanner', () => {
     render(<NativeQRScanner active onScan={vi.fn()} onUnavailable={onUnavailable} />);
     await waitFor(() => expect(onUnavailable).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Scanner details', () => {
+  it('after the user closes a scan without a code, shows the details to read, then copies them', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const settle = pending();
+    render(<NativeQRScanner active onScan={vi.fn()} onUnavailable={vi.fn()} />);
+    expect(screen.queryByTestId('scanner-details-show')).toBeNull();
+    await settle({ cancelled: true, reason: 'closed' });
+    fireEvent.click(screen.getByTestId('scanner-details-show'));
+    expect(await screen.findByTestId('scanner-details-text')).toHaveTextContent('Ended: closed after 4.0 s');
+    expect(writeText).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('scanner-details-copy'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('My Signet scanner details\nEnded: closed after 4.0 s'));
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+  });
+
+  it('is not offered after a read, or after a close the page caused', async () => {
+    let settle = pending();
+    const { rerender } = render(<NativeQRScanner active onScan={vi.fn()} onUnavailable={vi.fn()} />);
+    await settle({ cancelled: true, reason: 'web' });
+    expect(screen.queryByTestId('scanner-details-show')).toBeNull();
+    settle = pending();
+    fireEvent.click(screen.getByTestId('qr-scanner-native-open'));
+    await settle({ cancelled: false, text: 'x', source: 'camera' });
+    rerender(<NativeQRScanner active onScan={vi.fn()} onUnavailable={vi.fn()} />);
+    expect(screen.queryByTestId('scanner-details-show')).toBeNull();
+  });
+
+  it('says when the native camera failed and the web scanner took over', async () => {
+    scanQr.mockResolvedValueOnce({ cancelled: true, reason: 'camera' });
+    render(<QRScanner active onScan={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('qr-scanner-native')).toBeNull());
+    expect(await getScannerReport()).toMatch(/^The native camera did not start this session/);
+  });
+
+  it('explains an older app that has no details, and never throws', async () => {
+    scannerReport.mockRejectedValueOnce(Object.assign(new Error('nope'), { code: 'UNIMPLEMENTED' }));
+    expect(await getScannerReport()).toBe(SCANNER_DETAILS_UNAVAILABLE);
+    scannerReport.mockRejectedValueOnce(new Error('boom'));
+    expect(await getScannerReport()).toBe('Scanner details could not be read.');
+    expect((await getScannerReport()).startsWith('My Signet scanner details')).toBe(true);
   });
 });

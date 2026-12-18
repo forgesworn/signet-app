@@ -3,6 +3,11 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.36.1
+
+- On Android, if the scanner won't read a code, close it and tap "Trouble scanning? Show scanner details" (also at the bottom of Settings). It shows how your phone's camera behaved, with no QR code content and nothing about your keys, so you can copy it and send it to us
+- My Signet no longer asks Google Play services for an emoji font when it starts
+
 ## 0.36.0
 
 - On Android, scanning a QR code opens a new full-screen camera. Tap the code to focus, pinch or use the buttons to zoom, switch to your phone's other lenses (such as 0.5x or 2x) where it has them, and turn on the light
