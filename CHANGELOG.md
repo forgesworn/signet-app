@@ -3,6 +3,16 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.37.0
+
+- Home has a persona bar: step between your personas with the arrows or open the list, and use "Hand over" to put the phone into child mode
+- Swiping between personas keeps each card's layout, and short screens scroll without switching identity
+- Contact key checks now show for the persona you have selected, and "Confirmed in person" reads "Key compared". A Handshake check stays tied to the key it was made with
+- Before a Handshake starts you review what you will share, and Contacts has a "Together now?" view to start one
+- New contact invites are single-use with a one-day expiry by default, and the invite page says what anyone with the link can see
+- When you share a family member's contact into another family list, you choose which public key links them. Shared keys stay unverified
+- The MySignet logo and colours now run through onboarding, unlocking, PIN setup, Settings and venue entry, and the first screens and PIN entry fit small phones
+
 ## 0.36.1
 
 - On Android, if the scanner won't read a code, close it and tap "Trouble scanning? Show scanner details" (also at the bottom of Settings). It shows how your phone's camera behaved, with no QR code content and nothing about your keys, so you can copy it and send it to us
