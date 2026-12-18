@@ -3,6 +3,14 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.36.0
+
+- On Android, scanning a QR code opens a new full-screen camera. Tap the code to focus, pinch or use the buttons to zoom, switch to your phone's other lenses (such as 0.5x or 2x) where it has them, and turn on the light
+- The scanner says when a code is too close to focus or the room is too dark, and buzzes when it has read a code
+- On Home, the Android camera now opens when you tap Scan, not by itself
+- If the new camera can't start on your phone, My Signet uses the previous scanner instead
+- The browser scanner and the camera used to pair a device now read codes in the background, so the screen stays responsive while they look
+
 ## 0.35.4
 
 - My Signet can now pair with sites whose relay asks it to sign in first, which used to fail with "Failed to send connect response". It signs in only as the persona or app endpoint paired through that relay
