@@ -11,6 +11,10 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 internal object QrScanner {
     private var current: QrScannerOverlay? = null
 
+    /** The most recent scan's report, kept after it ends for "Show scanner details". Never decoded text. */
+    @Volatile var lastReport: ScanReport? = null
+        private set
+
     fun open(activity: AppCompatActivity, options: QrScanOptions, onDone: (QrScanOutcome) -> Unit) {
         current?.finish(QrScanOutcome.cancelled("replaced"))
         lateinit var overlay: QrScannerOverlay
@@ -19,6 +23,7 @@ internal object QrScanner {
             onDone(outcome)
         }
         current = overlay
+        lastReport = overlay.report
         overlay.open()
     }
 

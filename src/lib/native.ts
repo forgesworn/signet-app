@@ -93,6 +93,11 @@ export interface SignetNativePlugin {
   /** Close the native scanner if it is open; its pending `scanQr` resolves as cancelled ('web'). */
   cancelScan(): Promise<void>;
   /**
+   * "Show scanner details": the phone, the last native scan and its cameras,
+   * as plain text for the user to read and copy. No decoded text, no keys.
+   */
+  scannerReport(): Promise<{ report: string }>;
+  /**
    * The app that opened the last link (hint only, never a trust input) and
    * the URL it opened. Both null when nothing has launched us with link data.
    */

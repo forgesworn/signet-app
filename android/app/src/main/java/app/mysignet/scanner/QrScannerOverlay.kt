@@ -155,6 +155,8 @@ internal class QrScannerOverlay(
     private var statMax = 0.0
 
     private val openedAt = SystemClock.elapsedRealtime()
+    /** What this scan did, for "Show scanner details". Never decoded text. */
+    internal val report = ScanReport(openedAt)
     @Volatile private var firstFrameLogged = false
     private var presets: List<Float> = emptyList()
     private var draggingSlider = false
@@ -173,6 +175,14 @@ internal class QrScannerOverlay(
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
             afState = result.get(CaptureResult.CONTROL_AF_STATE)
             focusDioptres = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+            runCatching {
+                report.capture(
+                    result.get(CaptureResult.CONTROL_AF_MODE),
+                    afState,
+                    focusDioptres,
+                    if (Build.VERSION.SDK_INT >= 29) result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) else null,
+                )
+            }
         }
     }
 
@@ -196,7 +206,10 @@ internal class QrScannerOverlay(
         future.addListener({
             if (finished) return@addListener
             provider = runCatching { future.get() }.getOrNull()
-            if (provider == null) { finish(QrScanOutcome.cancelled("camera")); return@addListener }
+            if (provider == null) {
+                report.bindError = "camera provider unavailable"
+                finish(QrScanOutcome.cancelled("camera")); return@addListener
+            }
             whenLaidOut { bind() }
         }, ContextCompat.getMainExecutor(activity))
         resetIdle()
@@ -206,6 +219,7 @@ internal class QrScannerOverlay(
     fun finish(outcome: QrScanOutcome) {
         if (finished) return
         finished = true
+        report.end(outcome.reason ?: "read (${outcome.source})", SystemClock.elapsedRealtime())
         removeCallbacks(idleRunnable)
         back.remove()
         activity.lifecycle.removeObserver(lifecycleObserver)
@@ -221,7 +235,7 @@ internal class QrScannerOverlay(
         val selector = when {
             runCatching { p.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) -> CameraSelector.DEFAULT_BACK_CAMERA
             runCatching { p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) -> CameraSelector.DEFAULT_FRONT_CAMERA
-            else -> { finish(QrScanOutcome.cancelled("camera")); return }
+            else -> { report.bindError = "no camera found"; finish(QrScanOutcome.cancelled("camera")); return }
         }
         val pv = preview ?: buildPreview().also { preview = it }
         val an = analysis ?: buildAnalysis().also { analysis = it }
@@ -231,16 +245,21 @@ internal class QrScannerOverlay(
             p.bindToLifecycle(activity, selector, group.build())
         } catch (e: Exception) {
             log("bind failed: ${e.javaClass.simpleName}")
+            report.bindError = e.javaClass.simpleName
             finish(QrScanOutcome.cancelled("camera"))
             return
         }
         camera = cam
         log("bound ${SystemClock.elapsedRealtime() - openedAt} ms after open")
+        report.cameraId = runCatching { Camera2CameraInfo.from(cam.cameraInfo).cameraId }.getOrNull() ?: "?"
+        report.facing = if (selector == CameraSelector.DEFAULT_BACK_CAMERA) "back" else "front"
+        report.boundAfterMs = SystemClock.elapsedRealtime() - openedAt
         lastFocusEventAt = SystemClock.elapsedRealtime()
         backoffMs = QrScanPolicy.REFOCUS_FIRST_MS
         minFocusDioptres = runCatching {
             Camera2CameraInfo.from(cam.cameraInfo).getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
         }.getOrNull()
+        report.minFocusDioptres = minFocusDioptres
         hasFlash = cam.cameraInfo.hasFlashUnit()
         torchButton.visibility = if (hasFlash) View.VISIBLE else View.INVISIBLE
         val zo = Observer<ZoomState> { onZoom(it) }
@@ -330,6 +349,9 @@ internal class QrScannerOverlay(
             if (!firstFrameLogged) {
                 firstFrameLogged = true
                 log("first frame ${now - openedAt} ms after open, ${image.width}x${image.height} rotation ${image.imageInfo.rotationDegrees}")
+                report.firstFrameAfterMs = now - openedAt
+                report.frameSize = "${image.width}x${image.height}"
+                report.rotation = image.imageInfo.rotationDegrees
                 post { meterBox() }
             }
             val c = image.cropRect
@@ -344,6 +366,8 @@ internal class QrScannerOverlay(
             val hits = reader.read(lum, plane.rowStride, region, step)
             val ms = (System.nanoTime() - t0) / 1e6
             stat(now, ms, region, step)
+            report.frame(now, ms)
+            if (!wide) report.light(reader.lastStats.mean, reader.lastStats.sharpness)
             val best = FrameReader.nearest(hits.filter { boxRead.contains(it.centre.x, it.centre.y) }, Spot(box.centreX, box.centreY))
             if (best != null) {
                 delivering = true
@@ -378,12 +402,14 @@ internal class QrScannerOverlay(
         )
         if (hint != shownHint) {
             shownHint = hint
+            report.hint(hint.name)
             post { showHint(hint) }
         }
         if (QrScanPolicy.shouldRefocus(now - lastFocusEventAt, backoffMs, af, stats.sharpness, peakSharpness)) {
             lastFocusEventAt = now
             backoffMs = QrScanPolicy.nextBackoff(backoffMs)
-            post { meter(mask.box.centerX(), mask.box.centerY(), FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, 3) }
+            report.refocusAsked++
+            post { meter(mask.box.centerX(), mask.box.centerY(), FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, 3, tap = false) }
         }
     }
 
@@ -424,13 +450,21 @@ internal class QrScannerOverlay(
 
     // ---- camera controls (main thread) ----
 
-    private fun meter(x: Float, y: Float, flags: Int, cancelAfterSeconds: Long) {
+    /** [tap]: true for a tap, false for an automatic refocus, null for neither (not reported). */
+    private fun meter(x: Float, y: Float, flags: Int, cancelAfterSeconds: Long, tap: Boolean? = null) {
         val cam = camera ?: return
         if (previewView.width == 0) return
         val point = previewView.meteringPointFactory.createPoint(x, y)
         val builder = FocusMeteringAction.Builder(point, flags)
         if (cancelAfterSeconds > 0) builder.setAutoCancelDuration(cancelAfterSeconds, TimeUnit.SECONDS) else builder.disableAutoCancel()
-        runCatching { cam.cameraControl.startFocusAndMetering(builder.build()) }
+        runCatching {
+            val future = cam.cameraControl.startFocusAndMetering(builder.build())
+            if (tap != null) {
+                future.addListener({
+                    report.focusResult(tap, runCatching { future.get().isFocusSuccessful }.getOrNull())
+                }, ContextCompat.getMainExecutor(activity))
+            }
+        }
     }
 
     private fun focusAtTap(x: Float, y: Float) {
@@ -438,7 +472,8 @@ internal class QrScannerOverlay(
         lastFocusEventAt = SystemClock.elapsedRealtime()
         backoffMs = QrScanPolicy.REFOCUS_FIRST_MS
         mask.showFocusRing(x, y)
-        meter(x, y, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, 4)
+        report.taps++
+        meter(x, y, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE, 4, tap = true)
     }
 
     private fun setZoom(ratio: Float, by: String) {
@@ -454,6 +489,9 @@ internal class QrScannerOverlay(
         zoomMax = z.maxZoomRatio
         if (kotlin.math.abs(z.zoomRatio - zoomNow) > 0.01f) log("zoom now %.2f".format(z.zoomRatio))
         zoomNow = z.zoomRatio
+        report.zoomMin = zoomMin
+        report.zoomMax = zoomMax
+        report.zoomUsed(zoomNow)
         if (rangeChanged) buildChips()
         updateChips()
         zoomRow.visibility = if (zoomMax > zoomMin + 0.05f) View.VISIBLE else View.GONE
@@ -463,6 +501,7 @@ internal class QrScannerOverlay(
     private fun toggleTorch() {
         touched()
         val cam = camera ?: return
+        report.torchUsed = true
         runCatching { cam.cameraControl.enableTorch(!torchOn) }
     }
 
@@ -489,6 +528,7 @@ internal class QrScannerOverlay(
     private fun pause() {
         if (finished || paused || delivering) return
         paused = true
+        report.pauses++
         unbind()
         pausedView.text = PAUSED_TEXT
         pausedView.visibility = View.VISIBLE
