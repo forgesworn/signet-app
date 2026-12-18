@@ -73,6 +73,8 @@ describe('PairDependantApp pairing window', () => {
         />,
       );
       await screen.findByTestId('qr');
+      // The window opens in an effect after the code renders: listen only once it is open
+      await waitFor(() => expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true));
       const seenClosed: boolean[] = [];
       const stop = subscribePairingWindows(() => { seenClosed.push(!pairingWindowOpen(endpoint.publicKey, RELAY)); });
       // Past the code's five minutes the next save is still waiting: the window holds
