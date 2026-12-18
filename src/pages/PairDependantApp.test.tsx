@@ -38,7 +38,8 @@ describe('PairDependantApp pairing window', () => {
   it('lets the endpoint key sign in on the relays its code names only while the code is on screen', async () => {
     const { page, endpoint } = renderPage();
     await screen.findByTestId('qr');
-    expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true);
+    // The window opens in an effect after the code renders
+    await waitFor(() => expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true));
     expect(pairingWindowOpen(endpoint.publicKey, FALLBACK)).toBe(true);
     expect(pairingWindowOpen(endpoint.publicKey, 'wss://elsewhere.example')).toBe(false);
     page.unmount();
@@ -48,7 +49,7 @@ describe('PairDependantApp pairing window', () => {
   it('closes the window once the code is used', async () => {
     const { endpoint, pairings } = renderPage();
     await screen.findByTestId('qr');
-    expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true);
+    await waitFor(() => expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true));
     pairings.push({ clientPubkey: 'ab'.repeat(32), label: 'App', pairedAt: 1, relayUrls: [RELAY] });
     await waitFor(() => expect(screen.getByText('Paired')).toBeTruthy(), { timeout: 4000 });
     expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(false);
@@ -73,6 +74,8 @@ describe('PairDependantApp pairing window', () => {
         />,
       );
       await screen.findByTestId('qr');
+      // The window opens in an effect after the code renders: listen only once it is open
+      await waitFor(() => expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true));
       const seenClosed: boolean[] = [];
       const stop = subscribePairingWindows(() => { seenClosed.push(!pairingWindowOpen(endpoint.publicKey, RELAY)); });
       // Past the code's five minutes the next save is still waiting: the window holds
