@@ -16,6 +16,15 @@ on:
 permissions:
   contents: read
 
+# One deploy at a time. A release lands three triggers together (the merge,
+# the release commit's push and the release itself); with no group they ran
+# side by side, and whichever finished last won, even an older one. A running
+# deploy is never cancelled; a newer trigger replaces one still waiting, and
+# every run deploys main as it is when it starts (see the checkout below).
+concurrency:
+  group: deploy-mysignet
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -27,9 +36,13 @@ jobs:
       # private @forgesworn deps (GITHUB_TOKEN can't see other repos).
       # Actions pinned to commit SHA (not floating tags) for supply-chain
       # integrity (security audit 2026-06-15).
+      # A release event would otherwise check out the tagged commit, which main
+      # may have moved past: publishing a release would then put older code on
+      # the site. A release only needs /get republished, so it deploys main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event_name == 'release' && 'main' || '' }}
 
       # Canary is pinned so a Canary change can't block a Signet deploy (canary-kit
       # #138 moved its app to /app/ and stopped every deploy). The regression step
