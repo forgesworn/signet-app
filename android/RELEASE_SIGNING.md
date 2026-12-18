@@ -58,6 +58,32 @@ semver, `versionCode` = major*10000 + minor*100 + patch — see
 `src/lib/app-version.ts`). Bump with `npm version X.Y.Z --no-git-tag-version`,
 never by editing `build.gradle`. `scripts/release.sh` does this for you.
 
+## Dependency checksums
+
+`android/gradle/verification-metadata.xml` holds a SHA-256 for every artefact
+the build downloads: libraries, plugins, and their POM and module files.
+`gradle/wrapper/gradle-wrapper.properties` pins the Gradle distribution's
+SHA-256. A download that does not match fails the build, so a tampered or
+swapped artefact cannot reach an APK unnoticed. Sources and javadoc jars, which
+only the IDE fetches, are trusted without a checksum.
+
+After adding or upgrading an Android dependency, regenerate the file from
+`android/` and review the diff before committing:
+
+```bash
+./gradlew --write-verification-metadata sha256 :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+```
+
+aapt2 comes in one jar per operating system, and Gradle records only the one
+it ran on. CI builds on Linux and releases on macOS, so after an Android Gradle
+plugin upgrade add both the `-linux.jar` and `-osx.jar` entries for the new
+aapt2 version by hand. Take them from Google Maven
+(`https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/<version>/`)
+and check each against its published `.sha1`.
+
+Robolectric downloads its Android runtime jars itself during unit tests. Those
+are outside Gradle's checks, and they never ship.
+
 ## Publishing
 
 One command, run on the machine that holds the keystore:
