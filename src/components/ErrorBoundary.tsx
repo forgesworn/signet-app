@@ -31,6 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
             alignItems: 'center',
             justifyContent: 'center',
             minHeight: '100vh',
+            background: 'var(--brand-surface, var(--bg-primary))',
             padding: '1rem',
           }}
         >
@@ -44,6 +45,7 @@ export class ErrorBoundary extends Component<Props, State> {
               textAlign: 'center',
             }}
           >
+            <p style={{ fontFamily: 'var(--font-display)', color: 'var(--accent-text)', marginBottom: 16 }}>MySignet</p>
             <h1
               style={{
                 fontSize: '1.25rem',

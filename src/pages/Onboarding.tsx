@@ -1,3 +1,4 @@
+import { BrandHeader } from '../components/BrandHeader';
 import { useStagedOnboarding } from '../hooks/useStagedOnboarding';
 
 interface Props {
@@ -49,6 +50,7 @@ export function Onboarding({
   if (stage === 'choice') {
     return (
       <div className="page fade-in" role="main">
+        <BrandHeader />
         <div style={{ textAlign: 'center', marginBottom: 24, marginTop: 12 }}>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 12 }}>
             {mode === 'connect' ? `Connecting ${site} to your Signet` : `Signing in to ${site}`}
@@ -86,6 +88,7 @@ export function Onboarding({
   if (stage === 'returning') {
     return (
       <div className="page fade-in" role="main">
+        <BrandHeader />
         <h1 style={{ marginBottom: 8 }}>Welcome back.</h1>
         <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
           {mode === 'connect'
@@ -108,6 +111,7 @@ export function Onboarding({
   if (stage === 'enter-phrase') {
     return (
       <div className="page fade-in" role="main">
+        <BrandHeader />
         <h1 style={{ marginBottom: 8 }}>Restore from your recovery words</h1>
         <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
           {legacyMode
@@ -164,6 +168,7 @@ export function Onboarding({
   if (stage === 'first-ever') {
     return (
       <div className="page fade-in" role="main">
+        <BrandHeader />
         <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>
           Before you begin
         </p>
@@ -208,6 +213,7 @@ export function Onboarding({
   if (stage === 'first-ever-name') {
     return (
       <div className="page fade-in" role="main">
+        <BrandHeader />
         <h1 style={{ marginBottom: 8 }}>What should {site} call you?</h1>
         <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
           This display name is stored on this device only. You can change it later.

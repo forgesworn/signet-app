@@ -22,13 +22,13 @@ function CountdownArc({ seconds, total }: { seconds: number; total: number }) {
       <circle
         cx="22" cy="22" r={radius}
         fill="none"
-        stroke="rgba(14,42,71,0.14)"
+        stroke="var(--border)"
         strokeWidth="3"
       />
       <circle
         cx="22" cy="22" r={radius}
         fill="none"
-        stroke="#0E2A47"
+        stroke="var(--accent)"
         strokeWidth="3"
         strokeDasharray={circumference}
         strokeDashoffset={offset}
@@ -42,7 +42,7 @@ function CountdownArc({ seconds, total }: { seconds: number; total: number }) {
         dominantBaseline="central"
         fontSize="12"
         fontWeight="600"
-        fill="#596979"
+        fill="var(--text-secondary)"
       >
         {seconds}
       </text>
@@ -71,14 +71,14 @@ export function VenueEntry({ identity, backend, onBack, onNavigatePhoto }: Props
       role="main"
       aria-label="Venue entry pass"
       style={{
-        minHeight: '100vh',
+        minHeight: 'var(--app-vh, 100dvh)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        background: '#ffffff',
-        color: '#1A1A2E',
-        padding: '20px',
+        background: 'var(--brand-surface, var(--bg-primary))',
+        color: 'var(--text-primary)',
+        padding: '64px 20px 24px',
         position: 'relative',
       }}
     >
@@ -92,36 +92,36 @@ export function VenueEntry({ identity, backend, onBack, onNavigatePhoto }: Props
           position: 'absolute',
           top: 16,
           left: 16,
-          color: '#1A1A2E',
+          color: 'var(--text-primary)',
         }}
       >
         &#8249;
       </button>
 
-      <div style={{ textAlign: 'center', marginBottom: 16 }}>
-        <div style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.08em', color: '#9CA3AF', marginBottom: 4, textTransform: 'uppercase' }}>
+      <div style={{ textAlign: 'center', marginBottom: 16, maxWidth: '100%' }}>
+        <div style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.08em', color: 'var(--text-secondary)', marginBottom: 4, textTransform: 'uppercase' }}>
           Venue entry
         </div>
-        <div style={{ fontSize: 18, fontWeight: 600 }}>
+        <div style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 600, overflowWrap: 'anywhere' }}>
           {displayName.slice(0, 100)}
         </div>
       </div>
 
       {/* QR Code */}
-      <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'center' }}>
+      <div className="venue-qr" style={{ marginBottom: 16, display: 'flex', justifyContent: 'center' }}>
         {qrData && (
-          <QRCode data={qrData} size={Math.min(window.innerWidth - 80, 400)} />
+          <QRCode data={qrData} margin={4} size={Math.min(window.innerWidth - 80, 400)} />
         )}
       </div>
 
       {error && (
-        <div style={{ color: '#ef4444', textAlign: 'center', marginTop: 12, fontSize: 14 }}>
+        <div style={{ color: 'var(--danger)', textAlign: 'center', marginTop: 12, fontSize: 14 }}>
           {error}
         </div>
       )}
 
       {/* Generated at timestamp */}
-      <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
+      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
         Generated at {timeStr}
       </div>
 
@@ -138,19 +138,19 @@ export function VenueEntry({ identity, backend, onBack, onNavigatePhoto }: Props
             marginTop: 16,
             maxWidth: 300,
             width: '100%',
-            border: '1px solid #E5E7EB',
+            border: '1px solid var(--border)',
             borderRadius: 8,
             padding: '8px 12px',
             textAlign: 'center',
           }}
         >
-          <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
+          <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 4 }}>
             Payload
           </div>
           <div
             data-testid="qr-payload"
             className="mono"
-            style={{ color: '#9CA3AF', userSelect: 'all', fontSize: '0.68rem', maxHeight: 72, overflowY: 'auto', textAlign: 'left' }}
+            style={{ color: 'var(--text-secondary)', userSelect: 'all', fontSize: '0.68rem', maxHeight: 72, overflowY: 'auto', textAlign: 'left' }}
           >
             {qrData}
           </div>

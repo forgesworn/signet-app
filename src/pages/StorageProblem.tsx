@@ -1,3 +1,4 @@
+import { BrandHeader } from '../components/BrandHeader';
 import type { StorageState } from '../lib/storage-state';
 
 type Problem = 'failed' | Exclude<StorageState, 'ok'>;
@@ -28,6 +29,7 @@ export function StorageProblem({ problem, onReload }: { problem: Problem; onRelo
   const copy = COPY[problem];
   return (
     <div className="fade-in" role="alert" style={{ padding: '32px 20px' }}>
+      <BrandHeader />
       <h1>{copy.title}</h1>
       {copy.body.map(line => (
         <p key={line} style={{ color: 'var(--text-secondary)', lineHeight: 1.6, marginTop: 12 }}>{line}</p>

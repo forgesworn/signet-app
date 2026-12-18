@@ -1,3 +1,4 @@
+import { BrandHeader } from '../components/BrandHeader';
 import { useSecureScreen } from '../hooks/useSecureScreen';
 import { useState, useEffect } from 'react';
 import { useNativeBack } from '../hooks/useNativeBack';
@@ -155,9 +156,10 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
 
   if (step === 'intro') {
     return (
-      <div className="auth-screen" style={fullScreenStyle}>
+      <div className="auth-screen setup-auth" style={fullScreenStyle}>
+        <BrandHeader />
         <div style={{ textAlign: 'center', marginBottom: 40 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-primary)', marginBottom: 16 }}><Icon name="key" size={56} /></div>
+          <div className="setup-symbol"><Icon name="key" size={36} /></div>
           <h1 style={{ marginBottom: 12 }}>Protect your Signet</h1>
           <p style={{ color: 'var(--text-secondary)', maxWidth: 300, margin: '0 auto' }}>
             Your private keys never leave this device unencrypted. Set up a lock so only you can access your identity.
@@ -179,9 +181,10 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
   // --- Choose method ---
   if (step === 'choose') {
     return (
-      <div className="auth-screen" style={fullScreenStyle}>
+      <div className="auth-screen setup-auth" style={fullScreenStyle}>
+        <BrandHeader />
         <div style={{ textAlign: 'center', marginBottom: 40 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-primary)', marginBottom: 16 }}><Icon name="key" size={56} /></div>
+          <div className="setup-symbol"><Icon name="key" size={36} /></div>
           <h1 style={{ marginBottom: 12 }}>How do you want to unlock?</h1>
           <p style={{ color: 'var(--text-secondary)' }}>
             Choose how to protect your Signet identity.
@@ -219,12 +222,13 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
   // --- Biometric in progress ---
   if (step === 'biometric-pending') {
     return (
-      <div className="auth-screen" style={fullScreenStyle}>
+      <div className="auth-screen setup-auth" style={fullScreenStyle}>
+        <BrandHeader />
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 24 }}>
           <div style={{ width: 40, height: 40, border: '3px solid var(--border)', borderTopColor: 'var(--accent)', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
         </div>
         <div style={{ textAlign: 'center' }}>
-          <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-primary)', marginBottom: 16 }}><Icon name="scan" size={56} /></div>
+          <div className="setup-symbol"><Icon name="scan" size={36} /></div>
           <h1 style={{ marginBottom: 12 }}>Set up biometrics</h1>
           <p style={{ color: 'var(--text-secondary)' }}>
             Follow the prompt from your device to register your fingerprint or face.
@@ -238,9 +242,9 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
   if (step === 'pin-entry') {
     const isConfirming = pinPhase === 'confirm';
     return (
-      <div className="auth-screen" style={fullScreenStyle}>
-        <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--text-primary)', marginBottom: 16 }}><Icon name="grid" size={56} /></div>
+      <div className="auth-screen setup-auth" style={fullScreenStyle}>
+        <BrandHeader />
+        <div style={{ textAlign: 'center', marginBottom: 'var(--pin-spacing, 24px)' }}>
           <h1 style={{ marginBottom: 8 }}>
             {isConfirming ? 'Confirm your PIN' : 'Choose a 6-digit PIN'}
           </h1>
@@ -252,7 +256,7 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
         </div>
 
         {/* PIN dots */}
-        <div style={{ display: 'flex', gap: 16, marginBottom: 24 }}>
+        <div style={{ display: 'flex', gap: 16, marginBottom: 'var(--pin-spacing, 24px)' }}>
           {Array.from({ length: 6 }, (_, i) => (
             <div
               key={i}
@@ -274,7 +278,7 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
         )}
 
         {/* Keypad */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, width: '100%', maxWidth: 320 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--pin-spacing, 12px)', width: '100%', maxWidth: 320 }}>
           {keypadRows.map((row, ri) =>
             row.map((key, ki) => {
               if (key === '') {
@@ -286,6 +290,7 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
                     key={`${ri}-${ki}`}
                     onClick={handlePinDelete}
                     disabled={loading}
+                    className="signet-pinpad-key"
                     style={keypadButtonStyle}
                   >
                     ⌫
@@ -297,6 +302,7 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
                   key={`${ri}-${ki}`}
                   onClick={() => handlePinDigit(key)}
                   disabled={loading || currentPinValue.length >= 6}
+                  className="signet-pinpad-key"
                   style={{ ...keypadButtonStyle, fontSize: '1.5rem', fontWeight: 600 }}
                 >
                   {key}
@@ -330,9 +336,10 @@ export function SetupAuth({ encryptionKey, onComplete, mode = 'first-run' }: Pro
   // --- Done ---
   if (step === 'done') {
     return (
-      <div className="auth-screen" style={fullScreenStyle}>
+      <div className="auth-screen setup-auth" style={fullScreenStyle}>
+        <BrandHeader />
         <div style={{ textAlign: 'center', marginBottom: 40 }}>
-          <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--success)', marginBottom: 16 }}><Icon name="checkCircle" size={56} /></div>
+          <div className="setup-symbol is-done"><Icon name="checkCircle" size={36} /></div>
           <h1 style={{ marginBottom: 12 }}>You're protected</h1>
           <p style={{ color: 'var(--text-secondary)' }}>
             Your Signet identity is now locked. Only you can unlock it.
@@ -377,9 +384,9 @@ const fullScreenStyle: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'safe center',
   overflowY: 'auto',
-  background: 'var(--bg-primary)',
+  background: 'var(--brand-surface, var(--bg-primary))',
   zIndex: Z.modal,
-  padding: '24px',
+  padding: 'var(--auth-padding, 24px)',
 };
 
 const errorStyle: React.CSSProperties = {
@@ -393,7 +400,7 @@ const errorStyle: React.CSSProperties = {
 };
 
 const keypadButtonStyle: React.CSSProperties = {
-  height: 64,
+  height: 'var(--pin-key-height, 64px)',
   borderRadius: 'var(--radius)',
   border: '1px solid var(--border)',
   background: 'var(--bg-secondary)',

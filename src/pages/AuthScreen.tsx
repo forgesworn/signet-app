@@ -2,7 +2,7 @@ import { useSecureScreen } from '../hooks/useSecureScreen';
 import { useState, useEffect, useRef } from 'react';
 import { authenticateBiometric, authenticatePIN, getAuthMethod, hasPinFallback } from '../lib/auth';
 import { Z } from '../lib/z-index';
-import { BrandMark } from '../components/BrandMark';
+import { BrandHeader } from '../components/BrandHeader';
 import {
   type PurposeContext,
   type PurposeIcon,
@@ -322,9 +322,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
       <PurposeIconSvg icon={resolved.icon} accentColor={accentColor} />
     </div>
   ) : (
-    <div style={{ marginBottom: 16 }}>
-      <BrandMark variant="stacked" size={72} />
-    </div>
+    <BrandHeader />
   );
 
   // PIN-keypad mode override: when user is in PIN entry, use the more direct
@@ -346,13 +344,13 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
       alignItems: 'center',
       justifyContent: 'safe center',
       overflowY: 'auto',
-      background: 'var(--bg-primary)',
+      background: 'var(--brand-surface, var(--bg-primary))',
       zIndex: Z.auth,
-      padding: '24px',
+      padding: 'var(--auth-padding, 24px)',
       // Halo around the whole overlay for warning/destructive purposes — high-flinch signal.
       boxShadow: borderColor !== 'transparent' ? `inset 0 0 0 4px ${borderColor}` : 'none',
     }}>
-      <div style={{ textAlign: 'center', marginBottom: 40, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <div style={{ width: '100%', textAlign: 'center', marginBottom: 'var(--pin-spacing, 40px)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         {iconBlock}
         <h1 style={{ marginBottom: 8 }}>
           {titleText}
@@ -487,7 +485,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
           </div>
 
           {/* Keypad */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, width: '100%' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--pin-spacing, 12px)', width: '100%' }}>
             {keypadRows.map((row, ri) =>
               row.map((key, ki) => {
                 if (key === '') {
@@ -502,7 +500,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                       disabled={loading}
                       aria-label="Delete"
                       style={{
-                        height: 64,
+                        height: 'var(--pin-key-height, 64px)',
                         borderRadius: 'var(--radius)',
                         border: '1px solid var(--border)',
                         background: 'var(--bg-secondary)',
@@ -525,7 +523,7 @@ export function AuthScreen({ onUnlock, onCancel, purposeContext }: Props) {
                     onClick={() => handlePinDigit(key)}
                     disabled={loading || locked || pin.length >= 6}
                     style={{
-                      height: 64,
+                      height: 'var(--pin-key-height, 64px)',
                       borderRadius: 'var(--radius)',
                       border: '1px solid var(--border)',
                       background: 'var(--bg-secondary)',

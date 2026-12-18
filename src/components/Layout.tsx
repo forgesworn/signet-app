@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { BrandMark } from './BrandMark';
 import { GuardianBanner } from './GuardianBanner';
 import { Z } from '../lib/z-index';
 
@@ -26,7 +27,7 @@ interface Props {
 export function Layout({ title, showBack, onBack, guardianMode, guardianDependantName, guardianActingAs, onExitGuardianMode, onOpenHandoffPicker, children }: Props) {
   const tint = guardianActingAs ? 'var(--guardian-light)' : 'var(--accent-light)';
   return (
-    <div className="layout">
+    <div className="layout" data-guardian={guardianMode || undefined}>
       {/* Header tint pairs with the banner colour: amber for true child-mode
        (acting-as), accent blue for guardian-managing-dep, neutral otherwise. */}
       <header className="layout-header" style={{
@@ -47,6 +48,7 @@ export function Layout({ title, showBack, onBack, guardianMode, guardianDependan
           </button>
         )}
         <h2 className="layout-title" title={title || 'MySignet'} style={{ marginLeft: showBack ? 0 : 4 }}>{title || 'MySignet'}</h2>
+        <BrandMark variant="emblem" size={32} decorative className="layout-emblem" />
       </header>
       {guardianMode && guardianDependantName && onExitGuardianMode && (
         <GuardianBanner

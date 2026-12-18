@@ -206,6 +206,7 @@ import { ANDROID_APP_URL, shouldPromoteAndroidApp, snoozeApkPromo } from './lib/
 import { BackupCard } from './components/BackupCard';
 import { shouldShowBackupNudge, backupNudgeCopy, backupNudgeSnoozeMs } from './lib/backup-nudge';
 import { LegacyGuestNotice } from './components/LegacyGuestNotice';
+import { BrandHeader } from './components/BrandHeader';
 import { UnfinishedSetupNotice } from './components/UnfinishedSetupNotice';
 import { missingLockAction } from './lib/unfinished-setup';
 import { DependantSwitchPicker } from './components/DependantSwitchPicker';
@@ -12272,7 +12273,7 @@ function AppContent() {
   if (identityLoading || prefsLoading) {
     // Waiting on another tab never ends by itself, so say what it waits for.
     if (storageState === 'blocked') return <StorageProblem problem="blocked" onReload={reloadApp} />;
-    return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', color: 'var(--text-secondary)' }}>Loading...</div>;
+    return <div className="brand-loading" role="status"><BrandHeader />Loading...</div>;
   }
 
   // Before onboarding, always: `identity` is null here because it could not be

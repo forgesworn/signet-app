@@ -10,7 +10,7 @@ import { ANDROID_APP_URL, ANDROID_APP_PITCH, isAndroidWeb } from '../lib/android
 import type { PublicProfileBase, PublicProfileConfig } from '../types';
 import { parseRestoreInput, consumeSecretKeyAsNsec, RESTORE_ERROR_COPY } from '../lib/recovery-words';
 import { NSEC_CONFIRM_BACKUP_COPY, NSEC_CONFIRM_FROM_WORDS_COPY } from '../lib/raw-nsec-backup-copy';
-import { BrandMark } from '../components/BrandMark';
+import { BrandHeader, PersonaIllustration } from '../components/BrandHeader';
 import { QRScanner } from '../components/QRScanner';
 import { useScannerSettings } from '../components/ScannerSettingsContext';
 import { PAIR_WITH_GUARDIAN_LABEL } from '../lib/child-device-copy';
@@ -60,6 +60,9 @@ interface Props {
 
 /** Swallows the Android back gesture on a step with no (enabled) Back. */
 const NO_BACK = () => {};
+
+// DesktopFrame supplies the height of the phone, which can be shorter than the window.
+const firstRunStyle = { minHeight: 'var(--app-vh, 100dvh)' };
 
 type Flow = 'welcome' | 'create' | 'signet-restore' | 'nostr-native' | 'import' | 'import-lite' | 'import-nsec' | 'heartwood' | 'nip07';
 type ImportStep = 'phrase' | 'fetching' | 'name-choice' | 'name' | 'done';
@@ -463,51 +466,39 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
   function renderMobile(): ReactNode {
     if (flow === 'welcome') {
       return (
-        <div className="page fade-in" role="main" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: 'calc(var(--app-vh, 100dvh) * 0.8)' }}>
-          <div style={{ textAlign: 'center', marginBottom: 48 }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 36 }}>
-              <BrandMark variant="stacked" size={136} />
-            </div>
-            <p style={{
-              textTransform: 'uppercase', fontSize: '0.72rem', letterSpacing: '0.14em',
-              color: 'var(--text-secondary)', marginBottom: 20,
-            }}>
-              Identity · Sovereignty · Community
-            </p>
-            <h1 style={{ marginBottom: 8, fontSize: '1.4rem' }}>Verified. Not identified.</h1>
+        <div className="page fade-in first-run welcome" role="main" style={firstRunStyle}>
+          <BrandHeader />
+          <div className="welcome-intro">
+            <PersonaIllustration />
+            <h1>Verified. <em>Not identified.</em></h1>
+            <p>Sign in with Nostr, meet people and choose what you share.</p>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="welcome-actions">
             {/* Android web: the app is the preferred route, and installing it
                 before creating saves restoring the Signet into it later. */}
             {isAndroidWeb() && (
-              <div className="card" style={{ borderLeft: '3px solid var(--accent)', padding: '14px 16px', marginBottom: 8 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Best on Android: get the app</div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '0 0 12px' }}>
-                  {ANDROID_APP_PITCH}
-                </p>
-                <a className="btn btn-primary" href={ANDROID_APP_URL} target="_blank" rel="noopener" style={{ display: 'block', textAlign: 'center', textDecoration: 'none' }}>
+              <div className="card android-install">
+                <div>
+                  <strong>Best on Android</strong>
+                  <p>{ANDROID_APP_PITCH}</p>
+                </div>
+                <a className="btn btn-secondary" href={ANDROID_APP_URL} target="_blank" rel="noopener">
                   Get the app
                 </a>
-                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '8px 0 0', textAlign: 'center' }}>
-                  or carry on in the browser below
-                </p>
               </div>
             )}
             <button
               className="btn btn-primary"
-              style={{ fontSize: '1.05rem', padding: '14px 20px' }}
               onClick={() => { setDisplayName(''); setError(''); setFlow('create'); }}
             >
               Create my Signet
             </button>
-            <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem', margin: '-4px 0 4px' }}>
-              under a minute · yours to back up
-            </p>
             <button className="btn btn-secondary" onClick={() => setFlow('signet-restore')}>
               I already have a Signet
             </button>
-            <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: 12 }}>
-              Just want to hold a Nostr key?{' '}
+          </div>
+          <div className="welcome-footer">
+            <p>Just need a Nostr key?{' '}
               <a
                 href="https://lite.mysignet.app"
                 target="_blank"
@@ -518,8 +509,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
               </a>
             </p>
             {!isNativeApp() && !isAndroidWeb() && (
-              <p style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem', margin: 0 }}>
-                On Android?{' '}
+              <p>On Android?{' '}
                 <a href={ANDROID_APP_URL} target="_blank" rel="noopener" style={{ color: 'var(--accent)' }}>
                   Get the app →
                 </a>
@@ -532,41 +522,44 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
 
     if (flow === 'create') {
       return (
-        <div className="page fade-in" role="main" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: 'calc(var(--app-vh, 100dvh) * 0.8)' }}>
-          <h1 style={{ marginBottom: 8 }}>Create my Signet</h1>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
-            This is your anonymous persona. You can add your real identity later, when
-            something needs it.
-          </p>
-          {error && (
-            <div style={{ padding: 8, background: 'var(--danger-light)', borderRadius: 'var(--radius-sm)', marginBottom: 12, color: 'var(--danger)', fontSize: '0.9rem' }}>
-              {error}
-            </div>
-          )}
-          <label className="row-label" htmlFor="persona-name" style={{ fontWeight: 600 }}>
-            What should we call you?
-          </label>
-          <input
-            id="persona-name"
-            className="input"
-            type="text"
-            placeholder="Name or handle"
-            value={displayName}
-            onChange={e => setDisplayName(e.target.value.slice(0, 100))}
-            maxLength={100}
-            autoComplete="off"
-            spellCheck={false}
-            autoFocus
-            style={{ marginTop: 8 }}
-          />
-          <button
-            className="btn btn-primary"
-            onClick={handleCreateComplete}
-            disabled={!displayName.trim() || creating}
-            style={{ marginTop: 16 }}
-          >
-            {creating ? 'Creating…' : 'Continue'}
-          </button>
+        <div className="page fade-in first-run create-signet" role="main" style={firstRunStyle}>
+          <BrandHeader />
+          <div className="create-intro">
+            <PersonaIllustration initial={displayName.trim().match(/^[\p{L}\p{N}]/u)?.[0].toUpperCase()} />
+            <h1>Create my Signet</h1>
+            <p>Start with a Nostr persona. A nickname is enough. You can add your real identity later.</p>
+          </div>
+          <div className="card create-form">
+            {error && (
+              <div style={{ padding: 8, background: 'var(--danger-light)', borderRadius: 'var(--radius-sm)', marginBottom: 12, color: 'var(--danger)', fontSize: '0.9rem' }}>
+                {error}
+              </div>
+            )}
+            <label className="row-label" htmlFor="persona-name" style={{ fontWeight: 600 }}>
+              What should we call you?
+            </label>
+            <input
+              id="persona-name"
+              className="input"
+              type="text"
+              placeholder="Name or handle"
+              value={displayName}
+              onChange={e => setDisplayName(e.target.value.slice(0, 100))}
+              maxLength={100}
+              autoComplete="off"
+              spellCheck={false}
+              autoFocus
+              style={{ marginTop: 8 }}
+            />
+            <button
+              className="btn btn-primary"
+              onClick={handleCreateComplete}
+              disabled={!displayName.trim() || creating}
+              style={{ marginTop: 16 }}
+            >
+              {creating ? 'Creating…' : 'Continue'}
+            </button>
+          </div>
           <button className="btn btn-ghost" onClick={asBack(() => setFlow('welcome'), creating)} style={{ marginTop: 8 }} disabled={creating}>
             Back
           </button>
@@ -577,6 +570,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
     if (flow === 'signet-restore') {
       return (
         <div className="page fade-in" role="main">
+          <BrandHeader />
           <h1 style={{ marginBottom: 8 }}>I already have a Signet</h1>
           <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
             Restore your identity using your backup or an existing signing device.
@@ -627,6 +621,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
     if (flow === 'nostr-native') {
       return (
         <div className="page fade-in" role="main">
+          <BrandHeader />
           <h1 style={{ marginBottom: 8 }}>Already on Nostr?</h1>
           <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
             Connect your existing Nostr identity to Signet.
@@ -655,6 +650,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (importStep === 'phrase') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>
               {legacyImport ? 'Enter your older 12-word backup' : 'Enter your recovery words'}
             </h1>
@@ -699,7 +695,8 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
 
       if (importStep === 'fetching') {
         return (
-          <div className="page fade-in" role="main" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: '60vh', textAlign: 'center' }}>
+          <div className="page fade-in onboarding-progress" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>Restoring your Signet…</h1>
             <p style={{ color: 'var(--text-secondary)' }}>
               Checking the relay for your existing profile.
@@ -711,6 +708,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (importStep === 'name-choice') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>How do you want to appear?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
               This sets your main identity on this device. Choose the one you used before.
@@ -736,6 +734,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (importStep === 'name') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>What should we call you?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>
               {primaryKeypair === 'natural-person'
@@ -771,6 +770,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (liteImportStep === 'phrase') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>Restore from Signet Lite</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
               Use your Lite recovery phrase and identity name to keep the same Nostr account.
@@ -817,6 +817,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (liteImportStep === 'name') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>What should we call you?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
               This name is shown on your migrated Persona. You can change it anytime.
@@ -847,6 +848,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (nsecStep === 'nsec') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>Enter your Nostr private key</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
               Paste your nsec key to import your existing Nostr account into Signet.
@@ -881,6 +883,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (nsecStep === 'fetching') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>Looking for an existing Nostr profile…</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 24 }}>
               Checking Nostr relays for a profile this key already has.
@@ -909,6 +912,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
         const found = !!nsecExisting;
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>{found ? 'Welcome back to Nostr' : 'Importing your Nostr account'}</h1>
             {found && nsecExisting ? (
               <>
@@ -1016,6 +1020,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
     if (flow === 'nip07') {
       return (
         <div className="page fade-in" role="main">
+          <BrandHeader />
           <h1 style={{ marginBottom: 8 }}>Sign with Browser Extension</h1>
           <p style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>
             Your keys stay in your browser extension. Signet will ask it to sign events on your behalf.
@@ -1048,6 +1053,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (heartwoodStep === 'uri') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>Connect your remote signer</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 16 }}>
               Scan the bunker:// QR code from your phone, Heartwood device or other NIP-46 signer, or paste the connection below.
@@ -1093,6 +1099,7 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
       if (heartwoodStep === 'name') {
         return (
           <div className="page fade-in" role="main">
+            <BrandHeader />
             <h1 style={{ marginBottom: 8 }}>What should we call you?</h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>
               This names your persona. Use a name or handle, not your real name.
@@ -1143,7 +1150,8 @@ export function OnboardingApp({ onImport, onImportLiteMnemonic, onImportWithProf
 
       if (heartwoodStep === 'connecting') {
         return (
-          <div className="page fade-in" role="main" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+          <div className="page fade-in onboarding-progress" role="main">
+            <BrandHeader />
             <p style={{ color: 'var(--text-secondary)', fontSize: '1.1rem' }}>Connecting to your signer...</p>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 8 }}>Approve the connection on your signer.</p>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: 8, textAlign: 'center' }}>If your Heartwood asks, press its button to approve. It may ask more than once.</p>

@@ -1,3 +1,4 @@
+import { Icon } from '../components/Icon';
 import { useState } from 'react';
 import { CHILD_PERMISSIONS_COPY } from '../lib/child-device-copy';
 import type { SignetIdentity, AppPreferences, Page } from '../types';
@@ -78,10 +79,10 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
 
   return (
     <div className="fade-in" role="main">
-      {/* D10 — one flush card of row-buttons for the primary navigation items,
-          in the existing order, every onNavigate/condition kept as-is. */}
+      <div className="section-title">Identities</div>
       <div className="card card-flush section">
         <button className="row-button" onClick={() => onNavigate('settings-profile')}>
+          <Icon className="settings-link-icon" name="user" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Profile</span>
             <span className="row-sub">Name, photo, badge tier, where you're known</span>
@@ -90,6 +91,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </button>
 
         <button className="row-button" onClick={() => onNavigate('settings-personas')}>
+          <Icon className="settings-link-icon" name="idCard" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Personas</span>
             <span className="row-sub">Real-name keypair, anonymous keypairs</span>
@@ -102,6 +104,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
             dep → manage them. The carousel-swipe path remains. */}
         {dependantsCount > 0 && (
           <button className="row-button" onClick={() => onNavigate('family-list')}>
+            <Icon className="settings-link-icon" name="users" />
             <span className="row-main">
               <span className="row-label" style={{ fontWeight: 600 }}>Family</span>
               <span className="row-sub">Dependants on this device</span>
@@ -114,10 +117,15 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         )}
 
         {preferences.signingMode !== 'paired-child' && <button className="row-button" onClick={() => onNavigate('bots')}>
+          <Icon className="settings-link-icon" name="grid" />
           <span className="row-main"><span className="row-label">Bots</span><span className="row-sub">Keys and persona ownership</span></span>
           <span className="row-chevron" aria-hidden="true">&rsaquo;</span>
         </button>}
+      </div>
+      <div className="section-title">Access and connections</div>
+      <div className="card card-flush section">
         <button className="row-button" onClick={() => onNavigate('settings-security')}>
+          <Icon className="settings-link-icon" name="key" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Security &amp; Backup</span>
             <span className="row-sub">PIN, biometrics, backup words, sign-in privacy</span>
@@ -127,6 +135,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
 
         {/* A paired child serves nothing, so its page keeps only the camera card. */}
         <button className="row-button" onClick={() => onNavigate('settings-signing')}>
+          <Icon className="settings-link-icon" name="qrScan" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>{preferences.signingMode === 'paired-child' ? 'Scanning' : 'Bunker & Scanning'}</span>
             <span className="row-sub">{preferences.signingMode === 'paired-child' ? 'Camera behaviour' : 'Serve signing requests, camera behaviour'}</span>
@@ -135,6 +144,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </button>
 
         <button className="row-button" onClick={() => onOpenKnownPlaces ? onOpenKnownPlaces() : onNavigate('home')}>
+          <Icon className="settings-link-icon" name="globe" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Where you're known</span>
             <span className="row-sub">Sites and apps this identity has signed in to</span>
@@ -146,6 +156,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </button>
 
         <button className="row-button" onClick={() => onNavigate('connections')}>
+          <Icon className="settings-link-icon" name="link" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Connected apps</span>
             <span className="row-sub">Nostr Connect clients and apps on this phone</span>
@@ -157,6 +168,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </button>
 
         <button className="row-button" onClick={() => onNavigate('companion-apps')}>
+          <Icon className="settings-link-icon" name="devices" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>Companion apps</span>
             <span className="row-sub">Apps with a live copy of your contacts</span>
@@ -168,6 +180,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
         </button>
 
         {preferences.signingMode !== 'paired-child' && preferences.showMyKeep === true && <button className="row-button" onClick={() => onNavigate('my-keep')}>
+          <Icon className="settings-link-icon" name="landmark" />
           <span className="row-main">
             <span className="row-label" style={{ fontWeight: 600 }}>My Keep</span>
             <span className="row-sub">The Keep you have set up at home</span>
@@ -185,6 +198,7 @@ export function SettingsMenu({ preferences, onSetTheme, onDeleteIdentity, device
               key={theme}
               className={`btn ${preferences.theme === theme ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => onSetTheme(theme)}
+              aria-pressed={preferences.theme === theme}
               style={{ flex: 1, padding: '8px 12px', fontSize: '0.85rem' }}
             >
               {theme.charAt(0).toUpperCase() + theme.slice(1)}

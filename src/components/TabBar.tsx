@@ -24,7 +24,7 @@ export function TabBar({ tabs, activeTab, onTab, tint }: Props) {
   // always-dark carousel home shell, instead of following the OS/global theme (which
   // made it render white on a light-mode desktop while the carousel stayed dark).
   return (
-    <nav aria-label="Primary" data-theme="dark" style={container}>
+    <nav className="signet-tabs" aria-label="Primary" data-theme="dark" style={container}>
       {tabs.map(t => {
         const active = t.id === activeTab;
         const item: CSSProperties = {

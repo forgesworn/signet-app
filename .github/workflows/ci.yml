@@ -55,8 +55,8 @@ jobs:
       - name: Install Chromium for backup recovery tests
         run: npx playwright install --with-deps chromium
 
-      - name: Account and credential backup recovery tests
-        run: npx playwright test --project=mobile-chromium --workers=1 --reporter=line e2e/wrapped-account.spec.ts e2e/credential-backup.spec.ts
+      - name: Account recovery and first-run layout tests
+        run: npx playwright test --project=mobile-chromium --workers=1 --reporter=line e2e/wrapped-account.spec.ts e2e/credential-backup.spec.ts e2e/brand.spec.ts
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

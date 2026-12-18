@@ -1,3 +1,4 @@
+import { BrandHeader } from '../components/BrandHeader';
 import { shortNpub } from '../lib/signet';
 /**
  * Paired-child onboarding.
@@ -201,13 +202,14 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
   if (step.kind === 'welcome') {
     // Probing: say so rather than flash the scan buttons and then swap them.
     if (tapEnabled && tapAvailable === null) {
-      return <div className="fade-in" style={{ padding: 24, textAlign: 'center' }}><p style={{ color: 'var(--text-secondary)' }}>{KID.tap.checking}</p></div>;
+      return <div className="fade-in" style={{ padding: 24, textAlign: 'center' }}>{!isRepair && <BrandHeader />}<p style={{ color: 'var(--text-secondary)' }}>{KID.tap.checking}</p></div>;
     }
     const tapping = tapEnabled && tapAvailable === true;
     const why = tapEnabled && tapAvailable === false && nearby.reason && (nearby.reason !== 'unsupported' || isNativeApp())
       ? KID.tap.unavailable[nearby.reason] ?? KID.tap.unavailable.failed : null;
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         <h1 style={{ marginBottom: 12 }}>{isRepair ? 'Re-pair with your guardian' : 'Pair with your guardian'}</h1>
         {tapping ? (
           <>
@@ -248,6 +250,7 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
   if (step.kind === 'capture' && step.mode === 'scan') {
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         <h2 style={{ marginBottom: 12 }}>Scan the code</h2>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: 16 }}>
           Point the camera at the pairing QR on your guardian's phone.
@@ -274,6 +277,7 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
     const canSubmit = pasteDraft.trim().startsWith('bunker://') || (!!onStartDirect && pasteDraft.trim().startsWith('signet-child:'));
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         <h2 style={{ marginBottom: 12 }}>Paste the code</h2>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: 12 }}>
           Your guardian can send you the pairing code — paste it here. It starts with
@@ -327,6 +331,7 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
   if (step.kind === 'confirm') {
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         <h2 style={{ marginBottom: 12 }}>{isRepair ? 'Reconnecting as' : "You're about to sign in as"}</h2>
         <div className="card section" style={{ padding: 20, marginBottom: 20 }}>
           <div style={{ fontSize: '1.25rem', fontWeight: 600, marginBottom: 4 }}>
@@ -371,6 +376,7 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
   if (step.kind === 'confirm-direct') {
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         <h2 style={{ marginBottom: 12 }}>{KID.confirmHeading}</h2>
         <div className="card section" style={{ padding: 20, marginBottom: 20 }}>
           <div style={{ fontSize: '1.25rem', fontWeight: 600, marginBottom: 4 }}>{step.offer.name}</div>
@@ -392,6 +398,7 @@ export function PairChildOnboarding({ onConfirm, onCancel, expectedDependantPubk
   if (step.kind === 'pairing-direct') {
     return (
       <div className="fade-in" style={{ padding: 24, maxWidth: 460, margin: '0 auto' }}>
+        {!isRepair && <BrandHeader />}
         {step.error ? (
           <>
             <p style={{ color: 'var(--danger)', lineHeight: 1.5, marginBottom: 16 }}>{step.error}</p>

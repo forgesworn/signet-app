@@ -1,3 +1,4 @@
+import { BrandHeader } from './BrandHeader';
 import { useState } from 'react';
 
 interface Props {
@@ -31,6 +32,7 @@ export function UnfinishedSetupNotice({ pairedChild, onStartAgain }: Props) {
   if (!confirming) {
     return (
       <div className="fade-in" style={{ padding: '32px 20px' }}>
+        <BrandHeader />
         <h1>Setup wasn't finished</h1>
         <p style={text}>
           What is saved here has no PIN or fingerprint, so it can't be opened. This happens when the app is
@@ -49,6 +51,7 @@ export function UnfinishedSetupNotice({ pairedChild, onStartAgain }: Props) {
   }
   return (
     <div className="fade-in" style={{ padding: '32px 20px' }}>
+      <BrandHeader />
       <h1>Clear this device?</h1>
       <p style={text}>This deletes everything My Signet has saved on this device. You can't undo it.</p>
       <p style={text}>
