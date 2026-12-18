@@ -3,6 +3,14 @@
 Short, user-facing notes for each My Signet release. Zapstore shows the
 section for the version being published (`release_notes` in zapstore.yaml).
 
+## 0.37.1
+
+- Home uses the same layout for your personas, your real identity and your dependants. A dependant's card has its own "Enter" button, so a stray tap no longer opens their account
+- Pairing an app for a family member, or signing in to a site that pairs through a bunker link, now works through relays that ask My Signet to sign in first. The pairing code can change every five minutes without dropping the connection
+- An app reconnecting no longer adds the relay it arrived on to its pairing. An app paired before 0.35.4 that stops answering through a relay like this needs pairing again
+- Removing a pairing stops My Signet signing in as that key on its relay straight away
+- In builds with Keep sharing enabled, closing a room or stopping hosting now says the room's messages are not kept on people's phones
+
 ## 0.37.0
 
 - Home has a persona bar: step between your personas with the arrows or open the list, and use "Hand over" to put the phone into child mode
