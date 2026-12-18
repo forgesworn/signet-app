@@ -120,7 +120,8 @@ Tags `keep`, `grant` (the host's grant) and `room` (the id from a report). No `r
 shut out, the room can't be opened again, and the host may open another. A repeat is answered `applied`; an id the node
 never gave out under that grant is refused `unknown_room`. The answer carries `grant` and `room`, and no `rev`.
 
-Closing a room or withdrawing a grant ends access. It does not delete messages already on people's phones.
+Closing a room or withdrawing a grant ends access. A room on a Keep never keeps its messages on people's phones: after
+it closes, people see them only until they leave that screen.
 
 ### Refusal reasons
 

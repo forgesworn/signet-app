@@ -117,7 +117,7 @@ function RoomRow({ room, title, hostName, busy, onClose }: {
       {asking ? (
         <div style={{ marginTop: 4 }}>
           <p style={{ fontSize: '0.85rem', margin: '0 0 8px' }}>
-            Close {title}? Everyone is shut out and it can’t be opened again. Messages already on people’s phones stay there. {hostName} can still open another.
+            Close {title}? Everyone is shut out and it can’t be opened again. Its messages are not kept on people’s phones. {hostName} can still open another.
           </p>
           <OpenedButtons gap={6}>
             <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: '#fff', background: 'var(--danger-fill)' }}
@@ -200,7 +200,7 @@ function HostRow({ host, now, busy, onChange }: {
       ) : mode === 'stop' && live ? (
         <div style={{ marginTop: 8 }}>
           <p style={{ fontSize: '0.85rem', margin: '0 0 8px' }}>
-            Stop {host.label} hosting? This asks the Keep to close their rooms and shut every guest out straight away. Messages already on people’s phones stay there.
+            Stop {host.label} hosting? This asks the Keep to close their rooms and shut every guest out straight away. Their rooms’ messages are not kept on people’s phones.
           </p>
           <OpenedButtons gap={6}>
             <button className="btn btn-ghost" disabled={busy} style={{ ...smallBtn, color: '#fff', background: 'var(--danger-fill)' }}
