@@ -1,11 +1,4 @@
 /* The owner deck lives inside the same frame as the other wallet screens. */
-.id-card.persona-home {
-  background: none;
-  box-shadow: none;
-  touch-action: pan-y;
-  border-radius: 0;
-}
-.persona-home::before { display: none; }
 .persona-home .card-inner {
   padding: 0;
   gap: clamp(8px, 1.85cqh, 16px);
@@ -16,8 +9,8 @@
 .persona-heading, .persona-nav, .persona-heading button, .persona-count,
 .persona-home .card-type, .home-row { display: flex; align-items: center; }
 .persona-heading { gap: 8px; }
-.persona-nav { flex: 1; gap: 8px; }
-.persona-heading button, .persona-home .card-identity button {
+.persona-heading > img:nth-child(2) { margin-right: auto; }
+.persona-heading button, .persona-home :is(.deck-previous, .deck-next) {
   cursor: pointer;
   justify-content: center;
   min-width: 44px;
@@ -47,7 +40,8 @@
   --thread: #98d1ff;
   position: relative;
   isolation: isolate;
-  flex: 1 0 auto;
+  flex: none;
+  min-height: 39cqh;
   justify-content: center;
   gap: 5px;
   margin: 0;
@@ -75,8 +69,20 @@
 }
 .persona-count { left: 16px; border-radius: 16px; background: #081e3880; padding: 0 10px; }
 .persona-count svg { width: 15px; }
+.persona-home .card-type-switch {
+  color: white;
+  background: #071b32a6;
+  height: 36px;
+  min-height: 36px;
+  padding-inline: 12px;
+  top: 9px;
+}
+.persona-home .card-type-count { color: #dfecff; }
+.persona-home .card-identity:has(.card-type-switch) { padding-top: 54px; }
+.persona-home .card-footer { margin-bottom: 12px; }
+.carousel-viewport:has(.child-banner) .carousel-screen:has(.persona-home) { padding-top: 54px; }
 .persona-home .card-type { right: 18px; text-shadow: 0 1px 4px #062036a8; }
-.persona-home .card-identity button {
+.persona-home :is(.deck-previous, .deck-next) {
   position: absolute;
   top: calc(50% - 48px);
   font-size: 26px;
@@ -85,6 +91,8 @@
 }
 .deck-previous { left: 8%; }
 .deck-next { right: 8%; }
+.persona-details { width: 100%; min-width: 0; }
+.persona-home .card-name-input::placeholder { color: #dfecff; opacity: 1; }
 .persona-home .card-photo-wrap { margin: 0 0 18px; }
 .persona-home .card-photo {
   width: clamp(86px, 15cqh, 122px);
@@ -95,14 +103,15 @@
   box-shadow: 0 0 0 1px #ffffff99, 0 0 0 7px #ffffff1f, 0 6px 28px #09182a66;
 }
 .persona-home .card-name {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   color: #fff;
   margin: 0;
   font-size: clamp(1.35rem, 8cqw, 1.94rem);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -.035em;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 .persona-home .card-npub { font-size: .92rem; letter-spacing: .02em; color: #dfecff; }
 .persona-dots { position: absolute; bottom: 15px; display: flex; gap: 6px; }
@@ -115,7 +124,7 @@
 .persona-home .card-actions .btn-secondary { background: #193955; }
 .persona-home .card-action-tile.btn-secondary svg, .home-row > svg { color: #f1c774; }
 .persona-home .card-actions .handshake-button > svg { width: 30px; }
-.home-rows, .home-handover {
+.home-rows, .home-handover, .home-pairing {
   background: #132f49;
   border-radius: 17px;
   border: 1px solid #ffffff20;
@@ -133,7 +142,7 @@
   cursor: pointer;
 }
 .home-rows button.home-row { background: none; border: 0; }
-.home-rows > * + *:is(.home-row, .home-apps) { border-top: 1px solid #ffffff20; }
+.home-rows > * + :is(button.home-row, .home-apps) { border-top: 1px solid #ffffff20; }
 .home-row small { display: block; margin-top: 4px; font-size: .85rem; font-weight: 400; color: #b9cadd; }
 .home-row > span:last-child { margin-left: auto; color: #b6cadc; font-weight: 400; font-size: 1.3rem; }
 .home-handover { background: #164051; border-color: #72dbcb60; min-height: clamp(48px, 8cqh, 66px); }
@@ -183,15 +192,15 @@
 .has-backdrop .persona-waves { display: none; }
 @container identity-card (max-width: 335px) {
   .persona-heading, .persona-nav { gap: 5px; }
-  .persona-nav img:first-child { height: 29px; }
-  .persona-nav img:nth-child(2) { height: 18px; }
+  .persona-heading > img:first-child { height: 29px; }
+  .persona-heading > img:nth-child(2) { height: 18px; }
   .persona-nav .persona-picker { padding: 0 10px; font-size: .81rem; }
   .home-row { padding: 6px 12px; gap: 9px; font-size: .9rem; }
   .home-apps .kp-strip { width: 91px; right: 26px; }
   .deck-previous { left: 5%; }
   .deck-next { right: 5%; }
 }
-@container identity-card (max-height: 675px) {
+@container identity-card (max-height: 710px) {
   .persona-home .card-inner { gap: 7px; }
   .persona-home .card-identity, .card-stage.has-backdrop .persona-home .card-identity { padding-block: 35px 22px; gap: 2px; }
   .persona-home .card-photo { width: clamp(72px, calc(36cqh - 112px), 106px); }
@@ -199,6 +208,7 @@
   .persona-home .card-name { font-size: 1.34rem; }
   .persona-home .card-npub { font-size: .8rem; margin: 0; }
   .persona-home .card-type, .persona-count { top: 7px; font-size: .68rem; height: 22px; }
+  .persona-home .card-type-switch { height: 32px; min-height: 32px; top: 5px; }
   .persona-dots { bottom: 9px; }
   .persona-home .card-actions .btn { padding: 6px 3px; gap: 3px; min-height: 54px; font-size: .8rem; }
   .home-row { min-height: clamp(45px, calc(14cqh - 27px), 64px); padding-block: 4px; font-size: .88rem; }
@@ -207,11 +217,19 @@
 @container identity-card (max-height: 510px) {
   .persona-home .card-inner { gap: 6px; }
   .persona-home .card-photo { width: 60px; }
-  .persona-home .card-identity, .card-stage.has-backdrop .persona-home .card-identity { padding-block: 31px 18px; }
+  .persona-home .card-identity, .card-stage.has-backdrop .persona-home .card-identity { min-height: 35cqh; padding-block: 31px 18px; }
   .persona-home .card-photo-wrap { margin-bottom: 8px; }
   .persona-home .card-name { font-size: 1.2rem; }
-  .persona-home .card-identity button { top: calc(50% - 42px); }
+  .persona-home :is(.deck-previous, .deck-next) { top: calc(50% - 42px); }
   .persona-home .card-actions .btn { padding-block: 4px; }
   .persona-home .handshake-radios { top: 4px; }
   .home-row { min-height: 44px; padding-block: 3px; }
 }
+
+/* Only the in-card persona indicator belongs on Home. Tool screens keep
+   the horizontal and vertical navigation indicators. */
+.carousel-viewport:has(.persona-home) :is(.nav-dots-h, .nav-dots-v) { display: none; }
+.home-apps[data-blurred] :is(.kp-glyph, .kp-glyph-dot) { visibility: hidden; }
+.home-row > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.persona-home .card-tier-row { position: absolute; top: 12px; left: 14px; }
+.persona-home .card-tier-row button { min-height: 36px; min-width: 44px; }

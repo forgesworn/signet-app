@@ -117,7 +117,7 @@ export function useSwipeGesture({
     const onInteractiveZone = !!el?.closest(INTERACTIVE_ZONE_SELECTOR);
     // Scrollable card bodies own vertical movement; horizontal movement
     // still changes cards, and the contacts header can change personas.
-    const scrollBody = el?.closest<HTMLElement>('.settings-view, .contacts-card-body, .kp-list, .qr-view, .camera-view, .card-inner:has(.persona-nav)');
+    const scrollBody = el?.closest<HTMLElement>('.settings-view, .contacts-card-body, .kp-list, .qr-view, .camera-view, .persona-home .card-inner');
     verticalSwipeBlocked.current = !!scrollBody && (
       scrollBody.matches('.settings-view, .contacts-card-body, .kp-list') || scrollBody.scrollHeight > scrollBody.clientHeight + 1
     );

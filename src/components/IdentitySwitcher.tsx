@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { personaIndices } from './PersonaNav';
 import type { CarouselRow } from '../types';
 import { resolveActiveIdentity } from '../lib/carousel-utils';
 import { initialFromName, colourFromPubkey } from '../lib/avatar';
@@ -30,17 +31,22 @@ export function switcherRowLabel(row: CarouselRow, surface: SwitcherSurface = 'g
  * swiping stays, but the 4px dots on the edge are the only other hint that
  * personas and dependants live above and below the card.
  */
-export function IdentitySwitcher({ rows, current, onPick, onClose, blurIdentityNames, surface = 'guardian' }: {
+export function IdentitySwitcher({ rows, current, onPick, onClose, blurIdentityNames, surface = 'guardian', groupPersonas = false }: {
   rows: CarouselRow[];
   current: number;
   /** Same preference the cards honour: names (and the initial that spells them) render blurred. */
   blurIdentityNames?: boolean;
   /** Which Add card the ring ends in; decides the Add row's label. */
   surface?: SwitcherSurface;
+  groupPersonas?: boolean;
   onPick: (row: number) => void;
   onClose: () => void;
 }) {
   const blurStyle = blurIdentityNames ? { filter: 'blur(6px)', userSelect: 'none' as const } : undefined;
+  // Keep each original index for selection. Dependants and the add command
+  // must not change the count or order shown by the persona arrows.
+  const deck = groupPersonas ? personaIndices(rows) : [];
+  const others = rows.map((_, i) => i).filter(i => !deck.includes(i));
   const sheetRef = useRef<HTMLDivElement | null>(null);
 
   // Focus belongs inside the sheet while it is open: start on the row the
@@ -100,16 +106,18 @@ export function IdentitySwitcher({ rows, current, onPick, onClose, blurIdentityN
     >
       <div className="identity-switcher" ref={sheetRef}>
         <div className="identity-switcher-head">
-          <h2>Your identities</h2>
+          <h2>{deck.length ? `Personas (${deck.length})` : 'Your identities'}</h2>
           <button type="button" aria-label="Close" onClick={onClose}><Icon name="x" size={18} /></button>
         </div>
         <ul className="identity-switcher-list">
-          {rows.map((row, i) => {
+          {[...deck, ...others].map(i => {
+            const row = rows[i];
             const { name, kind } = switcherRowLabel(row, surface);
             const isAdd = row.type === 'add';
             const pubkey = isAdd ? '' : resolveActiveIdentity(row).publicKey;
             return (
               <li key={i}>
+                {deck.length > 0 && i === others[0] && <div className="switcher-more">Other options</div>}
                 <button
                   type="button"
                   className={`identity-switcher-row${i === current ? ' is-current' : ''}`}

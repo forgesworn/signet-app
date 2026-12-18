@@ -137,9 +137,9 @@ describe('IdentityCard — Pro pill', () => {
 });
 
 describe('IdentityCard — dependant pairing status', () => {
-  it('shows "No phone paired — swipe › to settings" when unpaired', () => {
+  it('shows "No phone paired" when unpaired', () => {
     render(<IdentityCard row={dependantRow()} resolved={resolvedLily()} childMode={false} pairingStatus={{ paired: false }} />);
-    expect(screen.getByText(/No phone paired — swipe . to settings/)).toBeDefined();
+    expect(screen.getByText('No phone paired')).toBeDefined();
   });
 
   it('shows "Paired" when paired (no timestamp)', () => {
@@ -306,6 +306,8 @@ describe('IdentityCard — public kind-0 picture', () => {
     renderCard('https://example.com/alice.jpg', { blurIdentityNames: true });
     const blurred = screen.getByLabelText('Tap to reveal identity');
     expect(blurred.style.filter).toContain('blur');
+    expect(blurred.querySelector('img')).toHaveAttribute('alt', '');
+    fireEvent.keyDown(blurred, { key: 'Enter' });
     expect(within(blurred).getByAltText("Alice's image")).toBeDefined();
   });
 });

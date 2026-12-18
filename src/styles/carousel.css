@@ -117,27 +117,11 @@
 /* ─── Identity Card ─── */
 .id-card {
   container: identity-card / size;
-  touch-action: none;
-  border-radius: var(--radius);
-  padding: 0;
-  overflow: hidden;
+  position: relative;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow-lg),
-              0 0 0 1px rgba(250, 247, 237, 0.06) inset;
-  position: relative;
-  background: linear-gradient(160deg, #163350 0%, #0c1f34 40%, #132a44 100%);
-}
-.id-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius);
-  background: linear-gradient(135deg,
-    rgba(201, 169, 98, 0.07) 0%, transparent 40%,
-    transparent 100%);
-  pointer-events: none;
-  z-index: 1;
+  overflow: hidden;
+  touch-action: pan-y;
 }
 
 /* ── Card backdrop: the identity's own wallpaper ── */
@@ -223,31 +207,6 @@
 .card-backdrop-menu button:hover { background: var(--bg-card-alt); }
 .card-backdrop-menu button + button { border-top: 1px solid var(--border); }
 
-.card-band {
-  height: 6px;
-  flex-shrink: 0;
-  position: relative;
-  z-index: 2;
-  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-hover) 50%, var(--accent) 100%);
-}
-
-.card-motto {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-shrink: 0;
-  position: relative;
-  z-index: 2;
-  padding: 10px 16px 0;
-  color: var(--brand-gold);
-  font-size: clamp(8px, 2.5cqw, 10.5px);
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.07em;
-  white-space: nowrap;
-}
-
 .signin-ack-chip {
   position: absolute;
   top: 44px;
@@ -295,16 +254,6 @@
 }
 .card-inner > * { flex-shrink: 0; }
 .card-inner .handshake-button { margin-top: 0; }
-
-.card-brand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  margin-top: -4px;
-}
-/* Emblem and wordmark are the official vectors (wordmark lifted verbatim
-   from the horizontal lockup), set apart and centred as the card's header. */
 
 /* The photo sits a touch higher than the name: breathing room below it. */
 .card-photo-wrap { display: flex; justify-content: center; margin-bottom: 14px; }
@@ -510,9 +459,9 @@
   min-height: 72px;
 }
 .card-actions .handshake-button > svg { width: 24px; height: 24px; }
-.card-actions .handshake-radios { position: absolute; top: 7px; right: 5px; display: inline-flex; flex-direction: column; gap: 1px; }
+.card-actions .handshake-radios { position: absolute; top: 8px; right: 6px; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; }
 .card-actions .handshake-button { position: relative; }
-.card-actions .handshake-radios svg { width: 13px; height: 13px; }
+.card-actions .handshake-radios svg { width: auto; height: 14px; }
 
 .card-npub {
   font-family: var(--font-mono, 'SF Mono', 'Fira Code', 'Courier New', monospace);
@@ -528,11 +477,6 @@
   font-size: 0.78rem;
   color: var(--text-muted);
   letter-spacing: 0.02em;
-}
-.card-hint-child {
-  font-size: 0.82rem;
-  color: var(--warning);
-  font-weight: 700;
 }
 
 /* ─── Mini Identity Badge ─── */
@@ -1534,8 +1478,7 @@
   .contacts-card-state-icon { width: 60px; height: 60px; margin-bottom: 14px; }
 }
 
-/* Fit the identity into its actual card height. It is a swipe surface, not a
-   scroll area; keep every detail and action visible on shorter phones. */
+/* Compact the secondary controls on shorter phones. */
 @container identity-card (max-height: 780px) {
   .card-launcher { max-height: 74px; } /* two rows of the smaller chips below, no sliver of a third */
   .card-inner { padding: 14px 20px 14px; gap: 8px; }
@@ -1546,14 +1489,10 @@
   .kp-chip { padding: 3px 10px 3px 3px; font-size: .78rem; }
   .kp-chip .card-launcher-tile { width: 30px; height: 30px; border-radius: 9px; }
   .kp-chip--more { height: 36px; }
-  .card-brand { margin-top: 0; gap: 14px; }
-  .card-brand img:first-child { height: 44px; }
-  .card-brand img:last-child { height: 28px; }
   .card-photo { width: clamp(72px, 23cqh, 150px); height: clamp(72px, 23cqh, 150px); border-radius: 22px; }
   .card-name { font-size: 1.8rem; overflow-wrap: anywhere; }
 }
 @container identity-card (max-height: 540px) {
-  .card-motto { padding: 8px 12px 0; }
   .card-backdrop-edit { top: 34px; }
   .card-backdrop-note { top: 72px; }
   .card-inner { padding: 10px 16px; gap: 4px; }
@@ -1564,8 +1503,6 @@
   .kp-chip .card-launcher-tile { width: 24px; height: 24px; border-radius: 7px; }
   .kp-chip--more { height: 32px; }
   .card-contacts-pill { padding: 2px 10px; }
-  .card-brand img:first-child { height: 32px; }
-  .card-brand img:last-child { height: 22px; }
   .card-photo { width: 72px; height: 72px; border-radius: 18px; }
   .card-name { font-size: 1.45rem; }
   .card-type { font-size: .72rem; }
@@ -1631,7 +1568,8 @@
 .qr-options { width: 100%; }
 .qr-options .invite-start { margin: auto; max-width: 100%; gap: 8px; padding: 8px 0; }
 .qr-options .btn { padding: 10px 6px; min-height: 44px; }
-.identity-switcher-avatar { overflow: hidden; }
+.identity-switcher-avatar { overflow: hidden; border-radius: 50%; }
+.switcher-more { margin: 12px 10px 4px; font-size: .8rem; font-weight: 600; color: var(--text-secondary); }
 .key-comparison { display: grid; gap: 10px; margin: 12px 0; }
 .key-comparison code { overflow-wrap: anywhere; font-size: .85rem; }
 .key-comparison label { display: flex; gap: 8px; align-items: center; min-height: 44px; }

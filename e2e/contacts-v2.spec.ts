@@ -98,11 +98,15 @@ test.describe('Contacts v2', () => {
     await createIdentityAndUnlock(page);
   });
 
-  test('opens scoped contacts from the five-column carousel and keeps the column between rows', async ({ page }) => {
+  test('opens scoped contacts from the Home carousel and keeps the column between rows', async ({ page }) => {
     await addKeylessContact(page, 'Corner Shop');
     await navigateViaHarness(page, 'home');
     await expect(page.locator('.nav-dots-h .nav-dot')).toHaveCount(6);
-    await page.keyboard.press('ArrowRight');
+    // The harness switches pages before the new card has finished mounting.
+    // Start from a visible Home control once the scoped directory is ready.
+    const contacts = page.getByRole('button', { name: 'Contacts 1 saved' });
+    await expect(contacts).toBeVisible();
+    await contacts.press('ArrowRight');
     await waitForCarouselSettled(page, 'h', 1);
     await page.keyboard.press('ArrowRight');
     await waitForCarouselSettled(page, 'h', 2);

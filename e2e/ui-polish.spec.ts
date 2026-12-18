@@ -41,7 +41,9 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
     await checkFit();
     await swipe(-90);
     await expect(wallet).toHaveAttribute('data-carousel-cell', '1:0');
-    await expect(body.locator('.card-type')).toHaveText(/^Natural Person\d/);
+    await expect(body.locator('.card-type')).toHaveText('Natural Person');
+    await expect(body.getByRole('button', { name: /Personas/ })).toBeVisible();
+    await expect(body.getByRole('button', { name: /My profile/ })).toBeVisible();
     await checkFit();
     await swipe(90);
     await expect(wallet).toHaveAttribute('data-carousel-cell', '0:0');
@@ -152,34 +154,58 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 411, height: 840 }
   });
 }
 
-test('a populated persona keeps its handover and shortcuts in view', async ({ page }) => {
+test('Home keeps one design across a populated deck, personal identity and dependant', async ({ page }) => {
   await page.goto('/');
+  await page.locator('.welcome').waitFor();
   await page.evaluate(async () => {
-    const { createElement: h } = (await import('/node_modules/.vite/deps/react.js')).default;
+    const { createElement: h, useState } = (await import('/node_modules/.vite/deps/react.js')).default;
     const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
-    const { IdentityCard } = await import('/src/components/IdentityCard.tsx');
+    const { Carousel } = await import('/src/components/Carousel.tsx');
+    const { CarouselArrowProvider } = await import('/src/components/CarouselArrowContext.tsx');
+    const { resolveActiveIdentity } = await import('/src/lib/carousel-utils.ts');
     const host = document.createElement('div');
-    host.className = 'carousel-viewport';
-    host.dataset.theme = 'dark';
-    host.style.zIndex = '10000';
+    host.dataset.testid = 'home-fixture';
+    host.style.cssText = 'position:fixed;inset:0;z-index:10000;background:#081b2d';
     document.body.appendChild(host);
-    const publicKey = 'a'.repeat(64);
-    const knownPlaceItems = ['Cedar', 'Kindred', 'North'].map((name, i) => ({
+    const account = (displayName: string, prefix: string) => ({ displayName, publicKey: prefix.repeat(64) });
+    const identity = {
+      id: 'test', primaryKeypair: 'persona', naturalPerson: account('Pat', 'd'), persona: account('Work', 'c'),
+      extraPersonas: [account('Test Persona', 'a'), account('Very long display name that may span several lines', 'b')],
+    };
+    const dependant = {
+      id: 'kid', displayName: 'Kit', primaryKeypair: 'natural-person',
+      naturalPerson: account('Kit', 'e'), persona: account('Kitty', 'f'),
+    };
+    // Keep the personal identity between personas to exercise the picker's row mapping.
+    const rows = [
+      { type: 'persona', identity }, { type: 'natural-person', identity },
+      { type: 'extra-persona', identity, personaIndex: 0 }, { type: 'extra-persona', identity, personaIndex: 1 },
+      { type: 'dependant', dependant }, { type: 'add' },
+    ];
+    const knownPlacesFor = ({ publicKey }: { publicKey: string }) => ['Cedar', 'Kindred', 'North'].map((name, i) => ({
       place: { name, id: name, pubkey: publicKey, placeKey: name, kind: 'sign-in',
         origin: 'https://' + name + '.example', channel: 'browser', signer: 'local',
         firstAt: 1, lastAt: 100 - i, uses: 1, shared: {} },
       badge: { kind: 'heartwood', label: 'Heartwood' },
     }));
-    createRoot(host).render(h('div', { className: 'carousel-screen' }, h(IdentityCard, {
-      row: { type: 'persona', identity: {} },
-      resolved: { displayName: 'Test Persona', displayNameIsSet: true, publicKey, type: 'Persona', isDependant: false },
-      personaNav: { position: 2, count: 3, family: () => {}, disabled: false },
-      childMode: false, knownPlaceItems, contactsCount: 130, onHandshake: () => {},
-    })));
+    function Home() {
+      const [row, setRow] = useState(2);
+      const [animating, onAnimatingChange] = useState(false);
+      const noop = () => {};
+      return h(CarouselArrowProvider, null, h(Carousel, {
+        row, col: 0, rows, activeIdentity: resolveActiveIdentity(rows[row]), animating, onAnimatingChange,
+        onCommit: (next: number) => { setRow(next); onAnimatingChange(false); },
+        onNavigateDeepPage: noop, onQRScanned: noop, onExitChildMode: noop,
+        onEnterChildMode: (id: string) => { host.dataset.entered = id; },
+        childMode: false, childDependant: null, onAddPersona: noop, personaHome: true,
+        contactsCountFor: () => 130, knownPlacesFor, onHandshake: noop, proAnchorActive: true,
+      }));
+    }
+    createRoot(host).render(h(Home));
   });
   const home = page.locator('.persona-home');
   await expect(home.getByText('2 of 3')).toBeVisible();
-  await expect(home.getByRole('button', { name: 'Hand over' })).toBeVisible();
+  await expect(home.getByRole('button', { name: 'Hand over this phone', exact: true })).toBeVisible();
   await expect(home.getByText('130 saved')).toBeVisible();
   await expect(home.getByText('3 entries')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -190,4 +216,54 @@ test('a populated persona keeps its handover and shortcuts in view', async ({ pa
     await expect(home.getByRole('button', { name: /My profile/ })).toBeInViewport({ ratio: 1 });
     await expect(home.getByRole('button', { name: /Cedar/ })).toBeInViewport({ ratio: 1 });
   }
+
+  const checkCard = async (row: number) => {
+    await expect(page.locator('.carousel-viewport')).toHaveAttribute('data-carousel-cell', row + ':0');
+    await expect(home.locator('.persona-heading')).toBeVisible();
+    await expect(home.locator('.persona-waves')).toBeVisible();
+    await expect(page.locator('.card-motto')).toHaveCount(0);
+    await expect(page.locator('.nav-dots-v, .nav-dots-h').first()).toBeHidden();
+  };
+  await home.getByRole('button', { name: 'Previous persona' }).click();
+  await checkCard(0);
+  await expect(home.locator('.card-name')).toHaveText('Work');
+  const pick = async (name: string) => {
+    await home.getByRole('button', { name: /Personas/ }).click();
+    await expect(page.getByRole('heading', { name: 'Personas (3)' })).toBeVisible();
+    await page.locator('.identity-switcher-row').filter({ hasText: name }).click();
+  };
+  const normalHeight = (await home.locator('.card-identity').boundingBox())!.height;
+  await pick('Very long');
+  await checkCard(3);
+  await expect(home.getByText('3 of 3')).toBeVisible();
+  expect((await home.locator('.card-identity').boundingBox())!.height).toBeCloseTo(normalHeight, 0);
+  await expect(home.getByRole('button', { name: /My profile/ })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(home.getByRole('button', { name: /My profile/ })).toBeInViewport({ ratio: 1 });
+  await pick('Pat');
+  await checkCard(1);
+  await expect(home.locator('.home-rows')).toBeVisible();
+  await expect(home.locator('.persona-count')).toHaveCount(0);
+  await expect(home.locator('.card-tier-row button')).toBeVisible();
+  expect(await home.evaluate(el => el.querySelector('.card-tier-row')!.getBoundingClientRect().right
+    < el.querySelector('.card-photo')!.getBoundingClientRect().left)).toBe(true);
+  const heroHeight = (await home.locator('.card-identity').boundingBox())!.height;
+  await home.getByRole('button', { name: 'Hand over this phone' }).click();
+  await expect(page.getByRole('button', { name: 'Hand to Kit' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await pick('Kit');
+  await checkCard(4);
+  await expect(home.locator('.home-rows, .persona-count')).toHaveCount(0);
+  await expect(home.getByRole('button', { name: 'Hand over this phone' })).toHaveCount(0);
+  await expect(home.getByRole('button', { name: /Enter Kit/ })).toBeVisible();
+  await expect(home.getByRole('button', { name: /Phone settings/ })).toBeVisible();
+  expect((await home.locator('.card-identity').boundingBox())!.height).toBeCloseTo(heroHeight, 0);
+  const fixture = page.getByTestId('home-fixture');
+  await home.locator('.card-identity').tap();
+  await expect(fixture).not.toHaveAttribute('data-entered');
+  await home.getByRole('button', { name: /Enter Kit/ }).tap();
+  await expect(fixture).toHaveAttribute('data-entered', 'kid');
+  await pick('Test Persona');
+  await checkCard(2);
+  await expect(home.getByText('2 of 3')).toBeVisible();
 });

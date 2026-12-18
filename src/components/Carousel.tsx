@@ -365,6 +365,8 @@ function renderCard(
           <IdentityCard
             key={identityCardKey(row)}
             personaNav={personaNav}
+            onEnterDependant={row.type === 'dependant' && !props.childMode && !props.isPairedChild && live && !props.animating && !props.swipeLocked
+              ? () => props.onEnterChildMode(row.dependant.id) : undefined}
             row={row}
             onHandshake={props.onHandshake && !foreign ? () => props.onHandshake!(resolved) : undefined}
             foreign={foreign}
@@ -826,16 +828,19 @@ export function Carousel(props: CarouselProps) {
   // Paint the same layout on both sides of the transition. Only the
   // current card accepts input.
   const personaNav = (index: number, column: CarouselColumn, active: boolean): PersonaNavigation | undefined => {
-    if (!isPersonaHome(index, column)) return;
+    if (!props.personaHome || props.childMode || column !== 0) return;
     const personas = personaIndices(rows);
+    const slot = personas.indexOf(index);
+    if (slot < 0 && rows[index]?.type !== 'natural-person' && rows[index]?.type !== 'dependant') return;
     return {
-      position: personas.indexOf(index) + 1,
+      position: slot < 0 ? null : slot + 1,
       count: personas.length,
       disabled: !active || animating || !!swipeLocked,
-      family: family ? () => setHandover(true) : undefined,
+      family: family && (slot >= 0 || rows[index].type === 'natural-person') ? () => setHandover(true) : undefined,
     };
   };
-  const handingOver = handover && personaHome && family && !swipeLocked && !animating;
+  const currentNav = personaNav(row, col, true);
+  const handingOver = handover && !!currentNav?.family && !currentNav.disabled;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   useEffect(() => { setSwitcherOpen(false); setHandover(false); }, [row, col, swipeLocked]);
 
@@ -845,7 +850,9 @@ export function Carousel(props: CarouselProps) {
     // no stale neighbour is left mounted. No-op when nothing was dragged.
     handleSnapBack();
     const currentRow = rows[row];
-    if (currentRow?.type === 'dependant' && !props.childMode && col === 0) {
+    // Guardian Home has an explicit Enter button. A stray tap elsewhere
+    // must not put the phone into a mode that requires a PIN to leave.
+    if (!props.personaHome && currentRow?.type === 'dependant' && !props.childMode && col === 0) {
       props.onEnterChildMode(currentRow.dependant.id);
       return;
     }
@@ -911,7 +918,7 @@ export function Carousel(props: CarouselProps) {
         ref={currentScreenRef}
       >
         {rows[row] && renderCard(rows[row], col, props.activeIdentity, props, row, !animating,
-          personaNav(row, col, true))}
+          currentNav)}
       </div>
 
       {incomingCard && rows[incomingCard.row] && (
@@ -945,6 +952,7 @@ export function Carousel(props: CarouselProps) {
 
       {switcherOpen && (
         <IdentitySwitcher
+          groupPersonas={props.personaHome && !props.childMode && col === 0}
           rows={rows}
           current={row}
           blurIdentityNames={props.blurIdentityNames}

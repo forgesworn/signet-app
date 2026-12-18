@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CarouselRow } from '../types';
-import { BrandMark } from './BrandMark';
 import { useCarouselArrows } from './CarouselArrowContext';
 
 export function personaIndices(rows: CarouselRow[]) {
@@ -8,7 +7,8 @@ export function personaIndices(rows: CarouselRow[]) {
 }
 
 export interface PersonaNavigation {
-  position: number;
+  /** Only the owner’s Nostr personas participate in left/right paging. */
+  position: number | null;
   count: number;
   disabled: boolean;
   family?: () => void;
@@ -23,30 +23,32 @@ function Stack() {
 export function PersonaNav({ position, count, disabled }: PersonaNavigation) {
   const arrows = useCarouselArrows();
   return <nav className="persona-nav" aria-label="Personas">
-    <BrandMark variant="emblem" size={36} tone="on-dark" decorative />
-    <BrandMark variant="wordmark" size={23} tone="on-dark" />
     <button type="button" className="persona-picker" disabled={disabled} onClick={arrows?.openSwitcher} aria-haspopup="dialog">
       <Stack /> Personas
-      {count > 1 && <span className="persona-position">{position} / {count}</span>}
+      {position !== null && count > 1 && <span className="persona-position">{position} / {count}</span>}
     </button>
   </nav>;
 }
 
-export function PersonaDeck({ position, count, disabled }: PersonaNavigation) {
-  const arrows = useCarouselArrows();
-  return <>
+export function PersonaWaves() {
+  return (
     <svg className="persona-waves" viewBox="0 0 360 280" preserveAspectRatio="none" aria-hidden="true">
       {Array.from({ length: 22 }, (_, i) => <path key={i}
         d={`M-10 ${60 + 5*i} C60 ${20 + 7*i} 100 212 201 ${142 + 2*i} S310 ${5 + 8*i} 380 ${79 + 5*i}`} />)}
     </svg>
-    {count > 1 && <span className="persona-count" aria-hidden="true"><Stack />{position} of {count}</span>}
-    {count > 1 && <>
-      <button type="button" disabled={disabled} className="deck-previous" aria-label="Previous persona" onClick={arrows?.left}>‹</button>
-      <button type="button" disabled={disabled} className="deck-next" aria-label="Next persona" onClick={arrows?.right}>›</button>
-      {count <= 12 && <div className="persona-dots" aria-hidden="true">
-        {Array.from({ length: count }, (_, i) => <i key={i} className={position === i + 1 ? 'current' : undefined} />)}
-      </div>}
-    </>}
+  );
+}
+
+export function PersonaDeck({ position, count, disabled }: PersonaNavigation) {
+  const arrows = useCarouselArrows();
+  if (position === null || count < 2) return null;
+  return <>
+    <span className="persona-count" aria-hidden="true"><Stack />{position} of {count}</span>
+    <button type="button" disabled={disabled} className="deck-previous" aria-label="Previous persona" onClick={arrows?.left}>‹</button>
+    <button type="button" disabled={disabled} className="deck-next" aria-label="Next persona" onClick={arrows?.right}>›</button>
+    {count <= 12 && <div className="persona-dots" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => <i key={i} className={position === i + 1 ? 'current' : undefined} />)}
+    </div>}
   </>;
 }
 

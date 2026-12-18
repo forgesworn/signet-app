@@ -66,7 +66,7 @@ describe('Persona home', () => {
     const enter = vi.fn();
     setup(guardianPersona, 0, { rows, childMode: false, stableChildId: null, personaHome: true,
       blurIdentityNames: true, onEnterChildMode: enter });
-    fireEvent.click(screen.getByRole('button', { name: 'Hand over' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over this phone' }));
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(screen.queryByText('Hand to Kid')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Reveal names' }));
@@ -76,10 +76,27 @@ describe('Persona home', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('enters the displayed dependant from their own Home button', () => {
+    const enter = vi.fn();
+    setup(rows[1] as CarouselRow, 0, { childMode: false, stableChildId: null, personaHome: true, onEnterChildMode: enter });
+    fireEvent.click(screen.getByRole('button', { name: /Enter Kid’s account/ }));
+    expect(enter).toHaveBeenCalledExactlyOnceWith('kid');
+  });
+
+  it('keeps both directory shortcuts locked without exposing counts', () => {
+    const unlock = vi.fn();
+    setup(guardianPersona, 0, { childMode: false, stableChildId: null, personaHome: true,
+      placesLocked: true, contactsCountFor: () => 130, onUnlockRequest: unlock });
+    expect(screen.queryByText('130 saved')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Contacts *Unlock to view/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Apps and sites *Unlock to view/ }));
+    expect(unlock).toHaveBeenCalledTimes(2);
+  });
+
   it('never renders guardian navigation while child mode holds the carousel', () => {
     setup(guardianPersona, 0, { rows, personaHome: true });
     expect(screen.queryByRole('navigation', { name: 'Personas' })).toBeNull();
-    expect(screen.queryByText('Hand over')).toBeNull();
+    expect(screen.queryByText('Hand over this phone')).toBeNull();
   });
 
   it.each([1, 5] as const)('keeps the identity fixed on QR or scanner column %s', col => {

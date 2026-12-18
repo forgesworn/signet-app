@@ -1,6 +1,9 @@
 import { nip19 } from 'nostr-tools';
 import { test, expect, Page } from '@playwright/test';
+import { privateRelays } from './helpers/private-relays';
 import { addDependantViaUi, createIdentityAndUnlock, clearDatabase, navigateViaHarness } from './fixtures';
+
+test.beforeEach(async ({ context }) => { await privateRelays().install(context); });
 
 const TEST_PUBKEY = '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
 
@@ -46,10 +49,11 @@ test.describe('Family Management', () => {
     await navigateViaHarness(page, 'contacts');
     await page.getByText('Bob Test').click();
 
-    // Contact detail assertions: the key exchange left a mutually verified
-    // identity on the record, and the Signet Me words are offered.
+    // Typing an npub does not confirm the person controls that key.
+    // The words are available for a separate check with the contact.
     await expect(page.getByRole('heading', { level: 1, name: 'Bob Test' })).toBeVisible();
-    await expect(page.getByText(/Mutually verified/)).toBeVisible();
+    await expect(page.getByText('No key check yet for this identity')).toBeVisible();
+    await expect(page.getByText(/Mutually verified/)).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Signet Me' })).toBeVisible();
   });
 
@@ -124,13 +128,13 @@ test.describe('AddDependant — 3-button success flow', () => {
     // Step down to Lily's dependant card using the keyboard. The ring is
     // persona, visible extras, natural person (once activated), dependants,
     // then add; the real identity is dormant here, so Lily follows the persona.
-    const subtitle = page.getByText(/No phone paired — swipe . to settings/);
+    const subtitle = page.getByText('No phone paired');
     for (let row = 1; row <= 4 && !(await subtitle.isVisible()); row++) {
       await page.keyboard.press('ArrowDown');
       await expect(page.locator('.nav-dots-v .nav-dot').nth(row)).toHaveClass(/active/, { timeout: 5_000 });
     }
 
     // Lily's card should now be in the carousel — pairing status subtitle visible
-    await expect(page.getByText(/No phone paired — swipe . to settings/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('No phone paired')).toBeVisible({ timeout: 10_000 });
   });
 });

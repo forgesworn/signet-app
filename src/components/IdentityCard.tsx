@@ -1,4 +1,4 @@
-import { PersonaNav, PersonaDeck, type PersonaNavigation } from './PersonaNav';
+import { PersonaNav, PersonaDeck, PersonaWaves, type PersonaNavigation } from './PersonaNav';
 import { HandshakeButton } from './HandshakeButton';
 import { useRef, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { CarouselRow } from '../types';
@@ -36,6 +36,7 @@ export interface KnownPlaceItem {
 
 export interface IdentityCardProps {
   personaNav?: PersonaNavigation;
+  onEnterDependant?: () => void;
   onHandshake?: () => void;
   row: CarouselRow;
   resolved: ResolvedIdentity;
@@ -145,7 +146,7 @@ const CHILD_NOTICE_STYLE: CSSProperties = {
   textAlign: 'center',
 };
 
-export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode, foreign = false, childDormant, childSignerKind, onPairAgain, cachedGuardianName, pairingStatus, readyNotice, photoUrl, proAnchorActive, onProPillTap, knownPlaceItems, placesLocked, onUnlockRequest, onOpenPlace, contactsCount, recentSignInLabel, blurIdentityNames, rowIndex, onRenameActive }: IdentityCardProps) {
+export function IdentityCard({ personaNav, onEnterDependant, onHandshake, row, resolved, childMode, foreign = false, childDormant, childSignerKind, onPairAgain, cachedGuardianName, pairingStatus, readyNotice, photoUrl, proAnchorActive, onProPillTap, knownPlaceItems, placesLocked, onUnlockRequest, onOpenPlace, contactsCount, recentSignInLabel, blurIdentityNames, rowIndex, onRenameActive }: IdentityCardProps) {
   const isDependant = row.type === 'dependant';
   const isChildCard = isDependant && !childMode;
   const arrows = useCarouselArrows();
@@ -230,7 +231,7 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
     };
   }, []);
 
-  const handleRevealTap = useCallback((e: React.MouseEvent | React.TouchEvent) => {
+  const handleRevealTap = useCallback((e: React.MouseEvent | React.TouchEvent | React.KeyboardEvent) => {
     if (!blurIdentityNames) return;
     // Prevent the tap from bubbling to the Carousel's tap handler
     // (which would trigger child-mode entry on dependant rows).
@@ -298,6 +299,8 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
   }
 
   const initial = initialFromName(resolved.displayName);
+  // Keep the same palette when a persona is moved or another one is added.
+  const tone = isValidHexKey(resolved.publicKey) ? parseInt(resolved.publicKey.slice(0, 7), 16) % 5 : 0;
   const ownerCard = !isChildCard && !childDormant && !foreign;
   // The role label doubles as the way into the identity switcher once the
   // ring has more than one row; on its own it stays a plain label.
@@ -387,15 +390,11 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
     />
   );
 
+  // The owner’s real identity and Nostr personas share the same destinations.
+  // Child and paired screens keep their own controls and handover restrictions.
+  const ownerHome = ownerCard && !childMode && (!!personaNav || row.type === 'natural-person');
   return (
-    <div className={personaNav ? 'id-card persona-home' : 'id-card'}>
-      {!personaNav && <>
-        <div className="card-band" />
-        <div className="card-motto">
-          <span>MY IDENTITY</span><span> – </span><span>MY SOVEREIGNTY</span><span> – </span><span>MY COMMUNITY</span>
-        </div>
-        {backdropControl}
-      </>}
+    <div className="id-card persona-home">
       {backdropNote && (
         <div className="card-backdrop-note" role="status">{backdropNote}</div>
       )}
@@ -407,20 +406,20 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
         </div>
       )}
       <div className="card-inner">
-        {personaNav ? <div className="persona-heading">
-          <PersonaNav {...personaNav} />
+        <div className="persona-heading">
+          <BrandMark variant="emblem" size={36} tone="on-dark" decorative />
+          <BrandMark variant="wordmark" size={23} tone="on-dark" />
+          {personaNav && <PersonaNav {...personaNav} />}
           {backdropControl}
-        </div> : <div className="card-brand">
-          <BrandMark variant="emblem" tone="on-dark" size={60} decorative />
-          <BrandMark variant="wordmark" tone="on-dark" size={38} />
-        </div>}
+        </div>
         {/* Avatar, name, role label, Pro pill and npub read as one group — and
             share one readability plate when a backdrop is set. */}
-        <div className="card-identity" data-tone={personaNav ? (personaNav.position - 1) % 5 : undefined}>
+        <div className="card-identity" data-tone={tone}>
+          <PersonaWaves />
           {personaNav && <PersonaDeck {...personaNav} />}
           {/* ── Blurred identity area (avatar + name) ── */}
           {/* The role/type label sits outside this wrapper and stays sharp. */}
-          <div
+          <div className="persona-details"
             onClick={blurActive ? handleRevealTap : undefined}
             onTouchEnd={blurActive ? handleRevealTap : undefined}
             style={blurActive ? {
@@ -428,6 +427,14 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
               userSelect: 'none',
               cursor: 'pointer',
               WebkitUserSelect: 'none',
+            } : undefined}
+            role={blurActive ? 'button' : undefined}
+            tabIndex={blurActive ? 0 : undefined}
+            onKeyDown={blurActive ? e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleRevealTap(e);
+              }
             } : undefined}
             aria-label={blurActive ? 'Tap to reveal identity' : undefined}
           >
@@ -448,7 +455,7 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
                 {effectivePhotoUrl ? (
                   <img
                     src={effectivePhotoUrl}
-                    alt={`${resolved.displayName ?? 'Identity'}'s image`}
+                    alt={blurActive ? '' : `${resolved.displayName ?? 'Identity'}'s image`}
                     {...(showingPublicPicture ? {
                       referrerPolicy: 'no-referrer' as const,
                       onError: () => setFailedPictureHref(publicPictureUrl),
@@ -491,7 +498,7 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
                   }}
                 />
               ) : (
-                <div className="card-name">{resolved.displayName}</div>
+                <div className="card-name" title={blurActive ? undefined : resolved.displayName}>{resolved.displayName}</div>
               )}
             </div>
           </div>
@@ -541,13 +548,14 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
           )}
 
           {npubDisplay && (
-            <div className="card-npub">{npubDisplay}</div>
+            <div className="card-npub" aria-hidden={blurActive || undefined} style={blurActive ? { filter: 'blur(6px)', userSelect: 'none' } : undefined}
+              onClick={blurActive ? handleRevealTap : undefined} onTouchEnd={blurActive ? handleRevealTap : undefined}>{npubDisplay}</div>
           )}
         </div>
 
         {/* ── Quick-open: this identity's sign-ins and contacts.
             Dependant rows keep their pairing/dormant surfaces instead. ── */}
-        {!personaNav && !isDependant && ownerCard && (placesLocked || knownPlaceItems || typeof contactsCount === 'number') && (
+        {!ownerHome && !isDependant && ownerCard && (placesLocked || knownPlaceItems || typeof contactsCount === 'number') && (
           <div className="card-quick">
             {places}
             {typeof contactsCount === 'number' && (
@@ -564,21 +572,6 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
                 <span className="card-pill-chevron" aria-hidden="true">&rsaquo;</span>
               </button>
             )}
-          </div>
-        )}
-
-        {pairingStatus && (
-          <div
-            style={{
-              fontSize: '0.75rem',
-              color: 'var(--text-muted)',
-              textAlign: 'center',
-            }}
-          >
-            <Icon name="smartphone" size={12} className="icon-inline" />
-            {pairingStatus.paired
-              ? 'Paired'
-              : 'No phone paired — swipe › to settings'}
           </div>
         )}
 
@@ -669,23 +662,23 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
         )}
 
         {personaNav?.family && (
-          <button type="button" className="home-row home-handover" aria-label="Hand over"
+          <button type="button" className="home-row home-handover"
             disabled={personaNav.disabled} onClick={personaNav.family} aria-haspopup="dialog">
-            <Icon name="users" size={22} />
+            <Icon name="smartphone" size={22} />
             <span>Hand over this phone</span>
             <span aria-hidden="true">›</span>
           </button>
         )}
-        {personaNav && ownerCard && (
+        {ownerHome && (
           <div className="home-rows">
-            {typeof contactsCount === 'number' && (
-              <button type="button" className="home-row" onClick={() => arrows?.jump(2)}>
+            {(placesLocked || typeof contactsCount === 'number') && (
+              <button type="button" className="home-row" onClick={() => placesLocked ? onUnlockRequest?.() : arrows?.jump(2)}>
                 <Icon name="users" size={22} />
-                <span>Contacts<small>{contactsCount === 0 ? 'Add your first contact' : `${contactsCount} saved`}</small></span>
+                <span>Contacts<small>{placesLocked ? 'Unlock to view' : contactsCount === 0 ? 'Add your first contact' : `${contactsCount} saved`}</small></span>
                 <span aria-hidden="true">›</span>
               </button>
             )}
-            <div className="home-apps">
+            <div className="home-apps" data-blurred={blurActive || undefined}>
               <button type="button" className="home-row" onClick={() => placesLocked ? onUnlockRequest?.() : arrows?.jump(3)}>
                 <Icon name="globe" size={22} />
                 <span>Apps and sites<small>{placesLocked ? 'Unlock to view' : stripPlaces.length === 0 ? 'No activity yet' :
@@ -702,21 +695,23 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
           </div>
         )}
 
-        {(isChildCard || childDormant) && (
+        {isChildCard && (personaNav || onEnterDependant) && (
+          <button type="button" className="home-row home-handover" disabled={!onEnterDependant} onClick={onEnterDependant}>
+            <Icon name="user" size={22} />
+            <span>Enter <span style={blurActive ? { filter: 'blur(6px)', userSelect: 'none' } : undefined}>{resolved.displayName}</span>’s account<small>Unlock to return</small></span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
+        {pairingStatus && (
+          <button type="button" className="home-row home-pairing" disabled={personaNav?.disabled} onClick={() => arrows?.jump(4)}>
+            <Icon name="smartphone" size={22} />
+            <span>Phone settings<small>{pairingStatus.paired ? 'Paired' : 'No phone paired'}</small></span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
+        {childDormant && (
           <div className="card-footer">
-            <div className={isChildCard ? 'card-hint-child' : 'card-hint'}>
-              {isChildCard
-                ? (
-                  <>
-                    Tap to enter{' '}
-                    <span style={blurActive ? { filter: 'blur(6px)', userSelect: 'none' } : undefined}>
-                      {resolved.displayName}
-                    </span>
-                    's account
-                  </>
-                )
-                : 'Ask your guardian'}
-            </div>
+            <div className="card-hint">Ask your guardian</div>
           </div>
         )}
       </div>
