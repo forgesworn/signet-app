@@ -531,6 +531,7 @@ import { resolveAuditVisibility } from './lib/audit-visibility';
 import { markRecentRestore, hasRecentRestore, clearRecentRestore } from './lib/recent-restore';
 import { buildConnectedClientFromNostrConnect, parseNostrConnectURI, sendConnectResponse } from './lib/nip46';
 import { withPairingRelay } from './lib/pairing-relays';
+import { deliverWithLinkWindow, linkPairingWindow, type LinkPairingWindow, type PairingWindow } from './lib/pairing-windows';
 import { parseCallback, buildCallbackRedirect } from './lib/nostrconnect-callback';
 import { checkAutonomy } from './lib/autonomy-gate';
 import { setRelays as setRelayServiceRelays, getRelayUrl as getRelayServiceUrl, connectRelay, DEFAULT_RELAY_URL, defaultRelays, publishEvent, subscribeEvents } from './lib/relay-service';
@@ -1556,6 +1557,8 @@ function AppContent() {
     appName: string;
     signingPubkey: string;
     expiresAt: number;
+    /** Lets `signingPubkey` sign in on the relays the link names while it is open (pairing-windows.ts). */
+    pairingWindow?: PairingWindow;
   }>>(new Map());
 
   /** State for the relay-mode in-app acknowledgement screen. */
@@ -10449,6 +10452,8 @@ function AppContent() {
         // Pubkey of a transient serving route this approval installed, so a
         // delivery lost to a Deny can tear it down again.
         let installedRouteToken: number | null = null;
+        // The one-time bunker link this approval minted, likewise.
+        let mintedAuthPairing: { secret: string; pairingWindow: LinkPairingWindow } | null = null;
         // A44: a direct child hands no bunker (nothing would serve it).
         let remoteBunkerUri: string | undefined;
         if (signInLinkIo) {
@@ -10521,15 +10526,28 @@ function AppContent() {
             const candidate = buildAuthFlowBunkerUrl(authEvent.pubkey, relaysForBunker, pairingSecret);
             if (candidate) {
               const ttlMs = 5 * 60 * 1000;  // 5-minute pairing window
+              const expiresAt = Date.now() + ttlMs;
+              // On a relay that asks for AUTH before any read, the consumer's
+              // connect reaches this phone only if the persona signs in there.
+              // It has no pairing yet, so the link has a window: while it is
+              // open the persona may sign in on the relays the link names. It
+              // stays closed until the response carrying the link is
+              // delivered, after this approval is claimed (see doPublish).
+              const pairingWindow = linkPairingWindow(authEvent.pubkey, relaysForBunker, expiresAt);
               pendingAuthPairingsRef.current.set(pairingSecret, {
                 origin: pendingAuthRequest.origin,
                 appName: siteName.slice(0, 64),
                 signingPubkey: authEvent.pubkey.toLowerCase(),
-                expiresAt: Date.now() + ttlMs,
+                expiresAt,
+                pairingWindow,
               });
+              mintedAuthPairing = { secret: pairingSecret, pairingWindow };
               const now = Date.now();
               for (const [k, v] of pendingAuthPairingsRef.current) {
-                if (v.expiresAt < now) pendingAuthPairingsRef.current.delete(k);
+                if (v.expiresAt < now) {
+                  pendingAuthPairingsRef.current.delete(k);
+                  v.pairingWindow?.close();
+                }
               }
               bunkerUri = candidate;
             }
@@ -10563,9 +10581,14 @@ function AppContent() {
         const capturedPostUrl = pendingPostUrl;
 
         // Denied, withdrawn or replaced while signing: deliver nothing, and
-        // take down any serving route armed for this approval.
+        // take down any serving route armed for this approval, and the link
+        // minted for it with its pairing window.
         if (!claimAuthDelivery(request)) {
           if (installedRouteToken !== null) clearNostrConnectTransientRouteByToken(installedRouteToken);
+          if (mintedAuthPairing) {
+            pendingAuthPairingsRef.current.delete(mintedAuthPairing.secret);
+            mintedAuthPairing.pairingWindow.close();
+          }
           return;
         }
         signInLinkDelivered = true;
@@ -10600,8 +10623,8 @@ function AppContent() {
         // Heartwood. Only a wrap that failed is attempted again on retry.
         let wrappedResponse: import('signet-protocol').NostrEvent | null = null;
 
-        /** Publish (or re-publish on retry) and update ack state accordingly. */
-        const doPublish = async () => {
+        /** Publish (or re-publish on retry) and update ack state accordingly; true once the consumer has it. */
+        const publishOnce = async (): Promise<boolean> => {
           if (!wrappedResponse) {
             wrappedResponse = await wrapAuthResponse(capturedResponse, capturedBackend, sessionPubkey);
           }
@@ -10670,6 +10693,14 @@ function AppContent() {
             });
             navigateReplace('relay-auth-ack');
           }
+          return ok;
+        };
+        // The link's window opens for the delivery only (the consumer cannot
+        // have the link before it), and closes again if the delivery fails; a
+        // retry from the ack screen opens it for what is left of the link.
+        const linkWindow = mintedAuthPairing?.pairingWindow;
+        const doPublish = async (): Promise<void> => {
+          await deliverWithLinkWindow(linkWindow, publishOnce);
         };
 
         await doPublish();

@@ -72,7 +72,7 @@ describe('Part B: the child\'s relay-mode sign-in wiring (App.tsx)', () => {
   });
 
   it('the wrap is built once, through the same backend, and reused by every retry', () => {
-    const publish = between(approve, 'const doPublish = async () => {', 'await doPublish();');
+    const publish = between(approve, 'const publishOnce = async (): Promise<boolean> => {', 'await doPublish();');
     expect([...publish.matchAll(/wrapAuthResponse\(/g)]).toHaveLength(1);
     expect(publish).toMatch(/if \(!wrappedResponse\) \{\s*wrappedResponse = await wrapAuthResponse\(capturedResponse, capturedBackend, sessionPubkey\);/);
     expect(approve).toContain('const capturedBackend = selectedBackend;');
