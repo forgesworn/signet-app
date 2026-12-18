@@ -68,10 +68,13 @@ swapped artefact cannot reach an APK unnoticed. Sources and javadoc jars, which
 only the IDE fetches, are trusted without a checksum.
 
 After adding or upgrading an Android dependency, regenerate the file from
-`android/` and review the diff before committing:
+`android/` and review the diff before committing. Use an empty Gradle cache:
+a warm one skips metadata files that a fresh CI runner still downloads and
+checks.
 
 ```bash
-./gradlew --write-verification-metadata sha256 :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+rm -rf /tmp/gradle-cold
+GRADLE_USER_HOME=/tmp/gradle-cold ./gradlew --write-verification-metadata sha256 :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
 ```
 
 aapt2 comes in one jar per operating system, and Gradle records only the one
