@@ -17,7 +17,7 @@ import type { DependantIdentity, TrustedAppEndpoint, TrustedAppPairing } from '.
 import { TRUSTED_APP_PAIRING_CAP } from '../types';
 import { QRCode } from '../components/QRCode';
 import { buildPairingURI, generatePairingSecret } from '../lib/pairing-uri';
-import { openPairingWindow } from '../lib/pairing-windows';
+import { openPairingWindow, PAIRING_WINDOW_HANDOVER_MS } from '../lib/pairing-windows';
 
 const PAIRING_SECRET_TTL_MS = 5 * 60 * 1000;
 
@@ -218,10 +218,14 @@ export function PairDependantApp({
   // While a code is on screen, the endpoint key it names may sign in on the
   // relays it names (pairing-windows.ts): on a relay that asks for AUTH before
   // any read, the app's connect reaches this phone only then. The window lasts
-  // as long as this code is offered and closes when the code is used, replaced
-  // or runs out, or the page is left. Once the app locks, the next code waits
-  // behind a PIN prompt and opens none, so a page left open after a lock signs
-  // in for at most the rest of the code on screen.
+  // as long as this code is offered, plus a handover (PAIRING_WINDOW_HANDOVER_MS)
+  // while the next code is saved: the next code is saved only once this one
+  // has run out, and a window that closed with it would drop the sign-in and
+  // sign in again at every rotation. The next code's window opens as this one
+  // closes, in the same render. It closes when the code is used or replaced,
+  // the handover runs out, or the page is left. Once the app locks, the next
+  // code waits behind a PIN prompt and opens none, so a page left open after a
+  // lock signs in for at most the rest of the code on screen and the handover.
   const windowRelays = [relayUrl, ...(fallbackRelayUrls ?? [])].join('\n');
   useEffect(() => {
     if (stage.kind !== 'ready') return;
@@ -229,7 +233,7 @@ export function PairDependantApp({
     const pairingWindow = openPairingWindow(
       stage.endpoint.publicKey,
       relays,
-      PAIRING_SECRET_TTL_MS - (Date.now() - stage.secretIssuedAt),
+      PAIRING_SECRET_TTL_MS - (Date.now() - stage.secretIssuedAt) + PAIRING_WINDOW_HANDOVER_MS,
     );
     return () => pairingWindow.close();
   }, [stage, windowRelays]);

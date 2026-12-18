@@ -14,11 +14,26 @@
 import { normaliseRelay } from './signer-relay-recovery';
 
 /**
- * A window's longest life: the five minutes a pairing secret is offered for
- * (the redirect sign-in's bunker link, the dependant app pairing code). No
- * window is open for longer, whatever its caller asks.
+ * The five minutes a pairing secret is offered for (the redirect sign-in's
+ * bunker link, the dependant app pairing code), and a window's default life.
  */
 export const PAIRING_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * How long a code's window may outlive the code while the next one is being
+ * saved. The dependant app pairing page saves its next code only once the
+ * current one has run out, and the save may wait on a PIN prompt; a window
+ * that closed with the code would drop the endpoint's relay sign-in and sign
+ * in again at every rotation. A save that never completes leaves the window
+ * open for this long past the code, and no longer.
+ */
+export const PAIRING_WINDOW_HANDOVER_MS = 60 * 1000;
+
+/**
+ * A window's longest life: one code and its handover. No window is open for
+ * longer, whatever its caller asks.
+ */
+export const PAIRING_WINDOW_LONGEST_MS = PAIRING_WINDOW_MS + PAIRING_WINDOW_HANDOVER_MS;
 
 export interface PairingWindow {
   /** Close the window now. Closing it again does nothing. */
@@ -53,12 +68,12 @@ function notify(): void {
 const closed: OpenedPairingWindow = { close() {}, renew: () => false };
 
 function lifeOf(lifetimeMs: number): number {
-  return Math.min(Number.isFinite(lifetimeMs) ? lifetimeMs : 0, PAIRING_WINDOW_MS);
+  return Math.min(Number.isFinite(lifetimeMs) ? lifetimeMs : 0, PAIRING_WINDOW_LONGEST_MS);
 }
 
 /**
  * Open a window for `pubkey` on `relays` for `lifetimeMs` (at most
- * PAIRING_WINDOW_MS). Entries that are not relay URLs are ignored; with no
+ * PAIRING_WINDOW_LONGEST_MS). Entries that are not relay URLs are ignored; with no
  * relay, no valid key or no time left, nothing opens.
  */
 export function openPairingWindow(pubkey: string, relays: readonly string[], lifetimeMs: number = PAIRING_WINDOW_MS): OpenedPairingWindow {
