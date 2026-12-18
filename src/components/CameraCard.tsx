@@ -3,6 +3,7 @@ import type { ResolvedIdentity } from '../lib/carousel-utils';
 import { MiniIdBadge } from './MiniIdBadge';
 import { QRScanner } from './QRScanner';
 import { useScannerSettings } from './ScannerSettingsContext';
+import { nativeScannerAvailable } from '../lib/native-scanner';
 
 /** How long the card must stay live before the camera starts. */
 export const CAMERA_AUTOSTART_DELAY_MS = 200;
@@ -22,6 +23,10 @@ interface Props {
 
 export function CameraCard({ resolved, onQRScanned, live = false }: Props) {
   const { autoStart } = useScannerSettings();
+  // APK: the camera is the native full-screen scanner, so it opens on a tap
+  // only; swiping past the card must never throw a camera over the screen.
+  // Paste a link lives inside that scanner.
+  const native = nativeScannerAvailable();
   const [scannerActive, setScannerActive] = useState(false);
   // Set after a successful scan so a still-live card does not restart itself.
   const [scanDone, setScanDone] = useState(false);
@@ -40,13 +45,13 @@ export function CameraCard({ resolved, onQRScanned, live = false }: Props) {
       setPasteOpen(false);
       return;
     }
-    if (scanDone || !autoStart) return;
+    if (scanDone || !autoStart || native) return;
     const timer = setTimeout(() => {
       setScanError(null);
       setScannerActive(true);
     }, CAMERA_AUTOSTART_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [live, scanDone, autoStart]);
+  }, [live, scanDone, autoStart, native]);
 
   const handleStartScan = useCallback(() => {
     setScanError(null);
@@ -65,6 +70,16 @@ export function CameraCard({ resolved, onQRScanned, live = false }: Props) {
       () => {},
     );
   }, [onQRScanned]);
+
+  if (scannerActive && native) {
+    return (
+      <div className="camera-view camera-view--live">
+        <div className="cam-live-scanner">
+          <QRScanner onScan={handleScan} active={scannerActive} fill allowPaste onCancel={() => setScannerActive(false)} />
+        </div>
+      </div>
+    );
+  }
 
   if (scannerActive) {
     return (

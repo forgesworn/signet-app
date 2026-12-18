@@ -84,6 +84,15 @@ export interface SignetNativePlugin {
   requestBatteryExemption(): Promise<void>;
   requestCameraPermission(): Promise<{ granted: boolean }>;
   /**
+   * The full-screen native QR scanner (CameraX over the WebView). Resolves
+   * with the decoded text, or `cancelled` and why. The text is untrusted:
+   * the caller validates it exactly as a web-scanned code. Use through
+   * `native-scanner.ts`.
+   */
+  scanQr(opts: { allowPaste: boolean; idleMs: number }): Promise<NativeScanResult>;
+  /** Close the native scanner if it is open; its pending `scanQr` resolves as cancelled ('web'). */
+  cancelScan(): Promise<void>;
+  /**
    * The app that opened the last link (hint only, never a trust input) and
    * the URL it opened. Both null when nothing has launched us with link data.
    */
@@ -112,6 +121,10 @@ export interface SignetNativePlugin {
   /** A request's caller went away (task swiped, or the shell's own timeout fired); drop it unanswered. */
   addListener(eventName: 'nip55Withdrawn', listener: (event: { id: string }) => void): Promise<PluginListenerHandle>;
 }
+
+export type NativeScanResult =
+  | { cancelled: false; text: string; source: 'camera' | 'paste' }
+  | { cancelled: true; reason: 'closed' | 'back' | 'background' | 'replaced' | 'web' | 'permission' | 'camera' };
 
 export interface NativeImageFetchResult {
   ok: boolean;

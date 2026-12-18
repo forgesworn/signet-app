@@ -4,6 +4,8 @@ import { start as startCamera, type Camera } from '@forgesworn/qr/camera';
 import { pickNearestCentre, qrBoxRegion, QR_MAX_DECODE_SIDE } from '../lib/qr-scan-geometry';
 import { DEFAULT_SCANNER_IDLE_SECONDS } from '../lib/scanner-settings';
 import { useScannerSettings } from './ScannerSettingsContext';
+import { NativeQRScanner } from './NativeQRScanner';
+import { nativeScannerAvailable } from '../lib/native-scanner';
 
 export { pickNearestCentre, qrBoxRegion, qrDecodeSize } from '../lib/qr-scan-geometry';
 
@@ -17,6 +19,10 @@ interface Props {
   bottomInset?: number;
   /** Idle switch-off delay in ms. Overrides the user's Camera setting; mostly for tests. */
   idleMs?: number;
+  /** APK only: offer Paste inside the native scanner, for screens that already accept a pasted link. */
+  allowPaste?: boolean;
+  /** APK only: the user closed the native scanner without a code. */
+  onCancel?: () => void;
 }
 
 /** Minimum gap between the end of one decode and the start of the next. */
@@ -63,7 +69,18 @@ export function qrNextZoom(
  * a `zoom` capability, shows a zoom slider so a user can pull a QR on a far-off
  * screen closer without moving the phone.
  */
-export function QRScanner({ onScan, active, compact = false, fill = false, bottomInset = 0, idleMs }: Props) {
+export function QRScanner(props: Props) {
+  // Chosen once per mount. In the APK the camera is the native full-screen
+  // scanner (sharper focus, real tap-to-focus and pinch); the browser keeps
+  // the web viewfinder, as does an APK whose shell lacks the native method.
+  const [native] = useState(nativeScannerAvailable);
+  const [fellBack, setFellBack] = useState(false);
+  const fallBack = useCallback(() => setFellBack(true), []);
+  if (native && !fellBack) return <NativeQRScanner {...props} onUnavailable={fallBack} />;
+  return <WebQRScanner {...props} />;
+}
+
+function WebQRScanner({ onScan, active, compact = false, fill = false, bottomInset = 0, idleMs }: Props) {
   const settings = useScannerSettings();
   const idleDelayMs = idleMs ?? settings.idleMs;
   const rootRef = useRef<HTMLDivElement | null>(null);

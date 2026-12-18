@@ -100,6 +100,13 @@ dependencies {
     implementation project(':capacitor-cordova-android-plugins')
 
     implementation "androidx.biometric:biometric:1.1.0"
+    // Native QR scanner (QrScanner*.kt): AndroidX CameraX only, no Play services or ML Kit.
+    implementation "androidx.camera:camera-core:$cameraxVersion"
+    implementation "androidx.camera:camera-camera2:$cameraxVersion"
+    implementation "androidx.camera:camera-lifecycle:$cameraxVersion"
+    implementation "androidx.camera:camera-view:$cameraxVersion"
+    // The ForgeSworn QR decoder (pure Kotlin, Maven Central).
+    implementation "io.github.forgesworn:qr:$forgeswornQrVersion"
     implementation "com.squareup.okhttp3:okhttp:4.12.0"
 }
 

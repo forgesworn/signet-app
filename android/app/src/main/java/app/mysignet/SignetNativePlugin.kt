@@ -620,6 +620,61 @@ class SignetNativePlugin : Plugin() {
         call.resolve(JSObject().put("granted", granted))
     }
 
+    // ── Native QR scanner ─────────────────────────────────────────────────
+    //
+    // A full-screen CameraX scanner laid over the WebView (scanner/QrScannerOverlay).
+    // It returns the decoded text only: the page validates every payload.
+    // `cancelled` with a reason: closed, back, background, replaced, web,
+    // permission or camera.
+    @PluginMethod
+    fun scanQr(call: PluginCall) {
+        if (getPermissionState("camera") == com.getcapacitor.PermissionState.GRANTED) {
+            openScanner(call)
+        } else {
+            requestPermissionForAlias("camera", call, "scanQrPermCallback")
+        }
+    }
+
+    @PermissionCallback
+    fun scanQrPermCallback(call: PluginCall) {
+        if (getPermissionState("camera") == com.getcapacitor.PermissionState.GRANTED) openScanner(call)
+        else call.resolve(JSObject().put("cancelled", true).put("reason", "permission"))
+    }
+
+    private fun openScanner(call: PluginCall) {
+        val host = activity
+        if (host == null) { call.reject("No activity to show the scanner in"); return }
+        val options = app.mysignet.scanner.QrScanOptions(
+            allowPaste = call.getBoolean("allowPaste", false) == true,
+            idleMs = (call.getInt("idleMs") ?: 20_000).toLong().coerceIn(5_000L, 600_000L),
+        )
+        host.runOnUiThread {
+            if (host.isFinishing || host.isDestroyed) {
+                call.resolve(JSObject().put("cancelled", true).put("reason", "background")); return@runOnUiThread
+            }
+            app.mysignet.scanner.QrScanner.open(host, options) { outcome ->
+                val result = JSObject()
+                if (outcome.text != null) {
+                    result.put("cancelled", false).put("text", outcome.text).put("source", outcome.source)
+                } else {
+                    result.put("cancelled", true).put("reason", outcome.reason)
+                }
+                call.resolve(result)
+            }
+        }
+    }
+
+    /** The page no longer wants a code (the screen moved on, or locked): close the scanner if open. */
+    @PluginMethod
+    fun cancelScan(call: PluginCall) {
+        val host = activity
+        if (host == null) { call.resolve(); return }
+        host.runOnUiThread {
+            app.mysignet.scanner.QrScanner.cancel("web")
+            call.resolve()
+        }
+    }
+
     // ── Handshake Bluetooth carrier ───────────────────────────────────────
     //
     // A byte pipe for the handshake screen (see HandshakeNearby). The page

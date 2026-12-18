@@ -4,13 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedIdentity } from '../lib/carousel-utils';
 
 // Capture the props the card hands the scanner so tests can drive a scan.
-let scannerProps: { active: boolean; onScan: (d: string) => void; fill?: boolean } | null = null;
+type ScannerProps = { active: boolean; onScan: (d: string) => void; fill?: boolean; allowPaste?: boolean; onCancel?: () => void };
+let scannerProps: ScannerProps | null = null;
 vi.mock('./QRScanner', () => ({
-  QRScanner: (props: { active: boolean; onScan: (d: string) => void; fill?: boolean }) => {
+  QRScanner: (props: ScannerProps) => {
     scannerProps = props;
     return <div data-testid="qr-scanner" data-active={String(props.active)} />;
   },
 }));
+let nativeScanner = false;
+vi.mock('../lib/native-scanner', () => ({ nativeScannerAvailable: () => nativeScanner }));
 vi.mock('./MiniIdBadge', () => ({ MiniIdBadge: () => null }));
 
 import { CameraCard, CAMERA_AUTOSTART_DELAY_MS } from './CameraCard';
@@ -20,6 +23,7 @@ const resolved = { displayName: 'Sam', displayNameIsSet: true, publicKey: 'a'.re
 
 beforeEach(() => {
   scannerProps = null;
+  nativeScanner = false;
 });
 
 afterEach(() => {
@@ -161,5 +165,41 @@ describe('CameraCard with auto-start off', () => {
 
     fireEvent.click(document.querySelector('.viewfinder')!);
     expect(screen.getByTestId('qr-scanner')).toHaveAttribute('data-active', 'true');
+  });
+});
+
+describe('CameraCard in the APK (native scanner)', () => {
+  beforeEach(() => { nativeScanner = true; });
+
+  it('never opens the camera just because the card is live', () => {
+    vi.useFakeTimers();
+    render(<CameraCard resolved={resolved} onQRScanned={vi.fn()} live />);
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(screen.queryByTestId('qr-scanner')).toBeNull();
+    expect(document.querySelector('.viewfinder')).not.toBeNull();
+  });
+
+  it('opens on a tap, with Paste inside the scanner rather than on the card', () => {
+    render(<CameraCard resolved={resolved} onQRScanned={vi.fn()} live />);
+    fireEvent.click(document.querySelector('.viewfinder')!);
+    expect(screen.getByTestId('qr-scanner')).toHaveAttribute('data-active', 'true');
+    expect(scannerProps?.allowPaste).toBe(true);
+    expect(screen.queryByText('Paste a link')).toBeNull();
+  });
+
+  it('goes back to the card when the scanner is closed without a code', () => {
+    render(<CameraCard resolved={resolved} onQRScanned={vi.fn()} live />);
+    fireEvent.click(document.querySelector('.viewfinder')!);
+    act(() => { scannerProps?.onCancel?.(); });
+    expect(screen.queryByTestId('qr-scanner')).toBeNull();
+    expect(document.querySelector('.viewfinder')).not.toBeNull();
+  });
+
+  it('hands a read code to the handler', async () => {
+    const onQRScanned = vi.fn();
+    render(<CameraCard resolved={resolved} onQRScanned={onQRScanned} live />);
+    fireEvent.click(document.querySelector('.viewfinder')!);
+    act(() => { scannerProps?.onScan('npub1x'); });
+    await waitFor(() => expect(onQRScanned).toHaveBeenCalledWith('npub1x'));
   });
 });
