@@ -50,10 +50,12 @@ export interface TrustedAppPairing {
   /** Updated by useBunkerServer per request. */
   lastSeenAt?: number;
   /**
-   * Relays this app's `connect` arrived on. On a relay that asks for AUTH,
-   * the listener signs in as the app endpoint key only when a pairing names
-   * that relay. Absent on pairings saved before relays were recorded: those
-   * sign in nowhere. See pairing-relays.ts.
+   * Relays this app's pairing `connect` arrived on: each one that carried
+   * the one-time pairing secret and bound. A repeat `connect` from the paired
+   * app adds none. On a relay that asks for AUTH, the listener signs in as
+   * the app endpoint key only when a pairing names that relay. Absent on
+   * pairings saved before relays were recorded: those sign in nowhere. See
+   * pairing-relays.ts.
    */
   relayUrls?: string[];
   /**

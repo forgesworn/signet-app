@@ -21,7 +21,7 @@ import { forgetContactInviteVaultCache } from './contact-invite-vault-cache';
 import { contactOpRowDigest, readContactOpsSnapshot, writeContactOpsSnapshot } from './contact-ops-snapshot';
 import { forgetSyncCacheKeys } from './sync-decrypt-cache';
 import { isValidRelayUrl } from './relay-url';
-import { pairingUsesRelay, withPairingRelay } from './pairing-relays';
+import { withPairingRelay } from './pairing-relays';
 import { getStorageState, setStorageState } from './storage-state';
 import { parseAppPermission, type ChildRulesPayload } from './child-rules-wire';
 import { liftDependantPublicProfileConfig } from './lift-public-profile-config';
@@ -2253,8 +2253,10 @@ async function writeDependantRecord(dependant: DependantIdentity, encryptionKey:
       }
     : undefined;
   // App-bunker endpoint — symmetric encryption for the transport
-  // private key + the in-flight pairing secret. The pairings array is
-  // public-pubkey + label/origin/timestamps only, so it stays in the clear.
+  // private key + the in-flight pairing secret. The pairings array holds no
+  // secret, so it stays in the clear: per app, its public client pubkey,
+  // label, origin, timestamps, role (`kind`) and the relays it was paired
+  // through (`relayUrls`, where the listener may sign in as the endpoint).
   const encAppEndpoint = dependant.appBunkerEndpoint
     ? {
         ...dependant.appBunkerEndpoint,
@@ -2538,7 +2540,9 @@ export function deleteDependant(pubkey: string, encryptionKey?: string): Promise
 //
 // All helpers below load/save through the existing dependant CRUD path so
 // the privateKey + pairingSecret stay encrypted-at-rest. The `pairings`
-// array is clear (only public pubkey, label, origin, timestamps).
+// array is in the clear and holds no secret: per app, its public client
+// pubkey, label, origin, timestamps, role (`kind`) and the relays it was
+// paired through (`relayUrls`).
 
 /**
  * Load the dependant record (decrypted) for the helpers below. Throws if
@@ -2619,6 +2623,23 @@ export function clearAppBunkerPairingSecret(
   });
 }
 
+const appBunkerPairingListeners = new Set<() => void>();
+
+/**
+ * Hear of each change to a dependant's app pairings (one paired, bound again
+ * or removed), once it is written. In memory only. The bunker listener signs in
+ * to a relay as an app endpoint only while one of its pairings names that
+ * relay, and uses this to drop the sign-in when the last such pairing goes.
+ */
+export function subscribeAppBunkerPairings(listener: () => void): () => void {
+  appBunkerPairingListeners.add(listener);
+  return () => { appBunkerPairingListeners.delete(listener); };
+}
+
+function notifyAppBunkerPairingsChanged(): void {
+  for (const listener of appBunkerPairingListeners) listener();
+}
+
 /**
  * Compute the next pairings array for a successful app-route bind.
  * Throws `Error('pairing slot limit reached')` if the new pairing would
@@ -2679,7 +2700,7 @@ export function addAppBunkerPairing(
       appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: nextPairings },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+  }).then(notifyAppBunkerPairingsChanged);
 }
 
 /**
@@ -2713,7 +2734,7 @@ export function addAppBunkerPairingAndClearSecret(
       },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+  }).then(notifyAppBunkerPairingsChanged);
 }
 
 /** Remove a pairing by clientPubkey. No-op if not present. */
@@ -2724,16 +2745,17 @@ export function removeAppBunkerPairing(
 ): Promise<void> {
   return runDependantWrite(async () => {
     const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-    if (!dep.appBunkerEndpoint) return;
+    if (!dep.appBunkerEndpoint) return false;
     const lcClient = clientPubkey.toLowerCase();
     const next = dep.appBunkerEndpoint.pairings.filter(p => p.clientPubkey.toLowerCase() !== lcClient);
-    if (next.length === dep.appBunkerEndpoint.pairings.length) return;
+    if (next.length === dep.appBunkerEndpoint.pairings.length) return false;
     const updated: DependantIdentity = {
       ...dep,
       appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
     };
     await writeDependantRecord(updated, encryptionKey);
-  });
+    return true;
+  }).then(removed => { if (removed) notifyAppBunkerPairingsChanged(); });
 }
 
 /** Read-only view of pairings for a dependant. */
@@ -2743,35 +2765,6 @@ export async function listAppBunkerPairings(
 ): Promise<TrustedAppPairing[]> {
   const dep = await loadDependantOrThrow(dependantId, encryptionKey);
   return dep.appBunkerEndpoint?.pairings ? [...dep.appBunkerEndpoint.pairings] : [];
-}
-
-/**
- * Record that a paired app's `connect` arrived on `relayUrl` (see
- * pairing-relays.ts). No-op when the pairing is missing or already names it.
- */
-export function addAppBunkerPairingRelay(
-  dependantId: string,
-  clientPubkey: string,
-  relayUrl: string,
-  encryptionKey: string,
-): Promise<void> {
-  return runDependantWrite(async () => {
-    const dep = await loadDependantOrThrow(dependantId, encryptionKey);
-    if (!dep.appBunkerEndpoint) return;
-    const lcClient = clientPubkey.toLowerCase();
-    const existing = dep.appBunkerEndpoint.pairings.find(p => p.clientPubkey.toLowerCase() === lcClient);
-    if (!existing || pairingUsesRelay(existing.relayUrls, relayUrl)) return;
-    const relayUrls = withPairingRelay(existing.relayUrls, relayUrl);
-    if (!relayUrls.length) return;
-    const next = dep.appBunkerEndpoint.pairings.map(p =>
-      p.clientPubkey.toLowerCase() === lcClient ? { ...p, relayUrls } : p,
-    );
-    const updated: DependantIdentity = {
-      ...dep,
-      appBunkerEndpoint: { ...dep.appBunkerEndpoint, pairings: next },
-    };
-    await writeDependantRecord(updated, encryptionKey);
-  });
 }
 
 /** Bump lastSeenAt for an existing pairing. No-op if missing. */
@@ -4055,28 +4048,6 @@ export async function saveConnectedClient(client: ConnectedClient): Promise<void
   }
   await db.put('connectedClients', client);
   notifyConnectedClientsChanged();
-}
-
-/**
- * Record that a connected client's requests arrive on `relayUrl` (see
- * pairing-relays.ts), touching nothing else. No-op when the client is gone or
- * already names that relay.
- */
-export async function addConnectedClientRelay(clientPubkey: string, relayUrl: string): Promise<void> {
-  const db = await getDB();
-  if (!db.objectStoreNames.contains('connectedClients')) return;
-  const tx = db.transaction('connectedClients', 'readwrite');
-  const existing: ConnectedClient | undefined = await tx.store.get(clientPubkey);
-  let changed = false;
-  if (existing && !pairingUsesRelay(existing.relayUrls, relayUrl)) {
-    const relayUrls = withPairingRelay(existing.relayUrls, relayUrl);
-    if (relayUrls.length) {
-      await tx.store.put({ ...existing, relayUrls });
-      changed = true;
-    }
-  }
-  await tx.done;
-  if (changed) notifyConnectedClientsChanged();
 }
 
 /**
