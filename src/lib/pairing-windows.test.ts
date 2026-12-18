@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deliverWithLinkWindow, linkPairingWindow, openPairingWindow, pairingWindowOpen, PAIRING_WINDOW_MS, subscribePairingWindows } from './pairing-windows';
+import { deliverWithLinkWindow, linkPairingWindow, openPairingWindow, pairingWindowOpen, PAIRING_WINDOW_HANDOVER_MS, PAIRING_WINDOW_LONGEST_MS, PAIRING_WINDOW_MS, subscribePairingWindows } from './pairing-windows';
 
 const KEY = 'ab'.repeat(32);
 const RELAY = 'wss://relay.example/-/relay';
@@ -28,12 +28,24 @@ describe('pairing windows', () => {
     const seen = vi.fn();
     const stop = subscribePairingWindows(seen);
     openPairingWindow(KEY, [RELAY], 60 * 60 * 1000);
-    vi.advanceTimersByTime(PAIRING_WINDOW_MS - 1);
+    vi.advanceTimersByTime(PAIRING_WINDOW_LONGEST_MS - 1);
     expect(pairingWindowOpen(KEY, RELAY)).toBe(true);
     vi.advanceTimersByTime(1);
     expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
     expect(seen).toHaveBeenCalledTimes(2);
     stop();
+  });
+
+  it('lasts one code by default, and at most one code and a one-minute handover', () => {
+    expect(PAIRING_WINDOW_MS).toBe(5 * 60 * 1000);
+    expect(PAIRING_WINDOW_HANDOVER_MS).toBe(60 * 1000);
+    expect(PAIRING_WINDOW_LONGEST_MS).toBe(PAIRING_WINDOW_MS + PAIRING_WINDOW_HANDOVER_MS);
+    vi.useFakeTimers();
+    openPairingWindow(KEY, [RELAY]);
+    vi.advanceTimersByTime(PAIRING_WINDOW_MS - 1);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(pairingWindowOpen(KEY, RELAY)).toBe(false);
   });
 
   it('opens nothing without a relay, a key or time left', () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { decrypt, encrypt, getConversationKey } from 'nostr-tools/nip44';
@@ -13,6 +13,10 @@ import { ConnectWithdrawnError, deliverConnectApproval } from '../lib/connect-de
 import { openPairingWindow, pairingWindowOpen } from '../lib/pairing-windows';
 import * as db from '../lib/db';
 import { deleteConnectedClient, getConnectedClient, saveConnectedClient } from '../lib/db';
+import { PairDependantApp } from '../pages/PairDependantApp';
+import type { DependantIdentity } from '../types';
+
+vi.mock('../components/QRCode', () => ({ QRCode: ({ data }: { data: string }) => <div data-testid="qr" data-uri={data} /> }));
 
 const RELAY_URL = 'wss://signer-relay.example/-/relay';
 const OTHER_RELAY = 'wss://other-relay.example';
@@ -535,6 +539,28 @@ describe('a sign-in goes when its pairing goes', () => {
     expect(AuthRelaySocket.instances).toHaveLength(2);
   });
 
+  it('keeps the socket when the key gets a new window while its old one was being read as closed', async () => {
+    const endpoint = localRoute();
+    const owner = localRoute();
+    await pairedClient(owner.pubkey);
+    const signs = vi.spyOn(endpoint.backend, 'signEvent');
+    const ownerSigns = vi.spyOn(owner.backend, 'signEvent');
+    const first = openPairingWindow(endpoint.pubkey, [RELAY_URL]);
+    renderServer([{ ...endpoint, dependantId: 'd'.repeat(64), routeKind: 'app' }, owner], { appPairingsEncryptionKey: UNLOCK_KEY });
+    await waitFor(() => expect(relaySocket().lanes.size).toBe(2));
+    await settle();
+    // The old window closes and the next opens in the same tick: the close is
+    // read across an await, during which the new window lands
+    act(() => {
+      first.close();
+      openPairingWindow(endpoint.pubkey, [RELAY_URL]);
+    });
+    await settle();
+    expect(AuthRelaySocket.instances).toHaveLength(1);
+    expect(signs.mock.calls.filter(c => (c[0] as UnsignedEvent).kind === 22242)).toHaveLength(1);
+    expect(ownerSigns.mock.calls.filter(c => (c[0] as UnsignedEvent).kind === 22242)).toHaveLength(1);
+  });
+
   it('keeps the socket when the key still has another pairing on this relay', async () => {
     const owner = localRoute();
     const { clientPubkey } = await pairedClient(owner.pubkey);
@@ -754,6 +780,70 @@ describe('a bunker link on a relay that requires AUTH', () => {
     expect(first.readyState).toBe(AuthRelaySocket.CLOSED);
     expect(relaySocket().of('AUTH')).toHaveLength(0);
     expect(relaySocket().lanes.size).toBe(0);
+  });
+});
+
+describe('a dependant app pairing code rotating on an open page', () => {
+  const CODE_LIFE_MS = 5 * 60 * 1000;
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('keeps the endpoint signed in across rotations whose save waits: no new socket, no second sign-in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const endpoint = localRoute();
+    const other = localRoute();
+    const signs = vi.spyOn(endpoint.backend, 'signEvent');
+    const otherSigns = vi.spyOn(other.backend, 'signEvent');
+    // An endpoint with no pairing yet: only the page's window lets it sign in
+    const dependantId = 'd'.repeat(64);
+    renderServer([{ ...endpoint, dependantId, routeKind: 'app' }, other]);
+
+    // The first code saves at once; each later save waits (behind a prompt, say)
+    const pendingSaves: Array<() => void> = [];
+    let saves = 0;
+    const page = render(
+      <PairDependantApp
+        dependant={{ id: dependantId, displayName: 'Alice' } as DependantIdentity}
+        relayUrl={RELAY_URL}
+        bunkerServerEnabled
+        ensureAppBunkerEndpoint={async () => ({ publicKey: endpoint.pubkey, privateKey: '1'.repeat(64), createdAt: 1, pairings: [] })}
+        setAppBunkerPairingSecret={() => {
+          saves += 1;
+          return saves === 1 ? Promise.resolve() : new Promise<void>(resolve => { pendingSaves.push(resolve); });
+        }}
+        listAppBunkerPairings={async () => []}
+        removeAppBunkerPairing={async () => {}}
+        requestAuth={async () => 'unlocked'}
+        onBack={() => {}}
+      />,
+    );
+    await screen.findByTestId('qr');
+    await waitFor(() => expect(relaySocket().lanes.get(endpoint.pubkey)).toBeTruthy());
+    const ws = relaySocket();
+    expect(authPubkeys(ws)).toEqual([endpoint.pubkey]);
+
+    for (let rotation = 0; rotation < 2; rotation++) {
+      const code = screen.getByTestId('qr').getAttribute('data-uri');
+      // The code runs out; the next one is still being saved
+      await act(async () => { await vi.advanceTimersByTimeAsync(CODE_LIFE_MS + 2000); });
+      expect(pendingSaves).toHaveLength(rotation + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(AuthRelaySocket.instances).toHaveLength(1);
+      await act(async () => { pendingSaves[rotation](); });
+      await waitFor(() => expect(screen.getByTestId('qr').getAttribute('data-uri')).not.toBe(code));
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(AuthRelaySocket.instances).toHaveLength(1);
+    expect(ws.readyState).toBe(AuthRelaySocket.OPEN);
+    expect(signs.mock.calls.filter(c => (c[0] as UnsignedEvent).kind === 22242)).toHaveLength(1);
+    expect(otherSigns).not.toHaveBeenCalled();
+
+    // Leaving the page takes the sign-in back
+    page.unmount();
+    await waitFor(() => expect(AuthRelaySocket.instances).toHaveLength(2));
+    await waitFor(() => expect(relaySocket().of('REQ')).toHaveLength(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(relaySocket().of('AUTH')).toHaveLength(0);
   });
 });
 

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 
 vi.mock('../components/QRCode', () => ({ QRCode: ({ data }: { data: string }) => <div data-testid="qr" data-uri={data} /> }));
 
 import { PairDependantApp } from './PairDependantApp';
-import { pairingWindowOpen } from '../lib/pairing-windows';
+import { PAIRING_WINDOW_HANDOVER_MS, pairingWindowOpen, subscribePairingWindows } from '../lib/pairing-windows';
 import type { DependantIdentity, TrustedAppEndpoint, TrustedAppPairing } from '../types';
 
 const RELAY = 'wss://relay.example';
@@ -52,5 +52,40 @@ describe('PairDependantApp pairing window', () => {
     pairings.push({ clientPubkey: 'ab'.repeat(32), label: 'App', pairedAt: 1, relayUrls: [RELAY] });
     await waitFor(() => expect(screen.getByText('Paired')).toBeTruthy(), { timeout: 4000 });
     expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(false);
+  });
+
+  it('stops signing in a handover after its code runs out when the next code is never saved', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const endpoint: TrustedAppEndpoint = { publicKey: getPublicKey(generateSecretKey()), privateKey: '1'.repeat(64), createdAt: 1, pairings: [] };
+      let saves = 0;
+      render(
+        <PairDependantApp
+          dependant={{ id: 'e'.repeat(64), displayName: 'Alice' } as DependantIdentity}
+          relayUrl={RELAY}
+          bunkerServerEnabled
+          ensureAppBunkerEndpoint={async () => endpoint}
+          setAppBunkerPairingSecret={() => { saves += 1; return saves === 1 ? Promise.resolve() : new Promise<void>(() => {}); }}
+          listAppBunkerPairings={async () => []}
+          removeAppBunkerPairing={async () => {}}
+          requestAuth={async () => 'unlocked'}
+          onBack={() => {}}
+        />,
+      );
+      await screen.findByTestId('qr');
+      const seenClosed: boolean[] = [];
+      const stop = subscribePairingWindows(() => { seenClosed.push(!pairingWindowOpen(endpoint.publicKey, RELAY)); });
+      // Past the code's five minutes the next save is still waiting: the window holds
+      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 2000); });
+      expect(saves).toBe(2);
+      expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(true);
+      // Then it ends: an unattended page signs in for no longer than one code and the handover
+      await act(async () => { await vi.advanceTimersByTimeAsync(PAIRING_WINDOW_HANDOVER_MS); });
+      expect(pairingWindowOpen(endpoint.publicKey, RELAY)).toBe(false);
+      expect(seenClosed).toEqual([true]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
