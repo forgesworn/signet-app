@@ -78,6 +78,20 @@ describe('QRScanner in the APK', () => {
     await waitFor(() => expect(screen.queryByTestId('qr-scanner-native')).toBeNull());
     expect(document.querySelector('video')).not.toBeNull();
   });
+
+  it('falls back to the web scanner when the native camera will not start', async () => {
+    scanQr.mockResolvedValueOnce({ cancelled: true, reason: 'camera' });
+    render(<QRScanner active onScan={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('qr-scanner-native')).toBeNull());
+    expect(document.querySelector('video')).not.toBeNull();
+  });
+
+  it('keeps the native scanner, with a retry, when permission is refused', async () => {
+    scanQr.mockResolvedValueOnce({ cancelled: true, reason: 'permission' });
+    render(<QRScanner active onScan={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(NATIVE_SCANNER_CAMERA_ERROR);
+    expect(screen.getByTestId('qr-scanner-native')).toBeInTheDocument();
+  });
 });
 
 describe('NativeQRScanner', () => {
@@ -138,9 +152,11 @@ describe('NativeQRScanner', () => {
     expect(screen.getByTestId('qr-scanner-native-open')).toHaveTextContent('Scan QR code');
   });
 
-  it('treats a failed bridge call as a camera failure', async () => {
+  it('hands a failed bridge call to the web scanner', async () => {
     scanQr.mockRejectedValueOnce(new Error('boom'));
-    render(<NativeQRScanner active onScan={vi.fn()} onUnavailable={vi.fn()} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(NATIVE_SCANNER_CAMERA_ERROR);
+    const onUnavailable = vi.fn();
+    render(<NativeQRScanner active onScan={vi.fn()} onUnavailable={onUnavailable} />);
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -12,7 +12,7 @@ export interface NativeQRScannerProps {
   allowPaste?: boolean;
   /** The user closed the scanner without a code. */
   onCancel?: () => void;
-  /** This shell has no native scanner: show the web one instead. */
+  /** No native scanner here, or its camera would not start: show the web one instead. */
   onUnavailable: () => void;
 }
 
@@ -49,7 +49,9 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
     const result = await openNativeScanner({ allowPaste, idleMs: idleDelayMs });
     openRef.current = false;
     if (!mountedRef.current) return;
-    if (result === 'unavailable') {
+    // No native scanner, or CameraX could not start the camera: the web
+    // scanner may still reach it, as it did before the native one existed.
+    if (result === 'unavailable' || (result.cancelled && result.reason === 'camera')) {
       onUnavailableRef.current();
       return;
     }
@@ -58,7 +60,7 @@ export function NativeQRScanner({ onScan, active, compact = false, fill = false,
       onScanRef.current(result.text);
       return;
     }
-    if (result.reason === 'permission' || result.reason === 'camera') {
+    if (result.reason === 'permission') {
       setPhase('error');
       return;
     }
