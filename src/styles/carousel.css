@@ -497,7 +497,7 @@
 }
 .card-actions > * { flex: 1; min-width: 0; }
 /* Large tappable tiles: icon above label, equal thirds. The HandshakeButton
-   keeps its own markup (jigsaw + radios) but adopts the same shape here. */
+   keeps its own markup (hands and radio status) but adopts the same shape here. */
 .card-action-tile,
 .card-actions .handshake-button {
   display: inline-flex;
@@ -509,8 +509,8 @@
   font-size: 0.88rem;
   min-height: 72px;
 }
-.card-actions .handshake-button svg:first-child { width: 24px; height: 24px; }
-.card-actions .handshake-radios { position: absolute; top: 6px; right: 8px; display: inline-flex; gap: 3px; }
+.card-actions .handshake-button > svg { width: 24px; height: 24px; }
+.card-actions .handshake-radios { position: absolute; top: 7px; right: 5px; display: inline-flex; flex-direction: column; gap: 1px; }
 .card-actions .handshake-button { position: relative; }
 .card-actions .handshake-radios svg { width: 13px; height: 13px; }
 
@@ -1598,28 +1598,7 @@
   .nav-dot { transition: none; }
 }
 
-.persona-nav, .persona-links, .exchange-identity {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.persona-nav button, .persona-links button {
-  color: #eef5ff;
-  font-size: .83rem;
-  font-weight: 600;
-  border: 1px solid #ffffff30;
-  background: #0a1c31cc;
-  border-radius: 24px;
-  min-height: 44px;
-  padding: 0 12px;
-  cursor: pointer;
-}
-.persona-nav button[aria-label] { width: 44px; font-size: 24px; }
-.persona-nav .persona-picker { color: #f2cf87; }
-.persona-picker small { margin-inline: 3px; font-variant-numeric: tabular-nums; }
-.persona-links { order: 3; }
-.persona-links button { background: transparent; border: 0; color: #bed4ec; }
+.exchange-identity { display: flex; align-items: center; justify-content: center; }
 .handover[open], .invite-start {
   display: flex;
   flex-direction: column;
@@ -1633,19 +1612,6 @@
 .handover[open] { margin: auto; background: var(--bg-card); border: 1px solid var(--border); }
 .handover::backdrop { background: #03101bba; }
 .exchange-identity { background: #132a44; border-radius: 14px; padding: 14px; gap: 16px; color: #fff; margin-bottom: 16px; overflow-wrap: anywhere; }
-.id-card:has(.persona-nav) { touch-action: pan-y; }
-.card-inner:has(.persona-nav) { overflow-y: auto; touch-action: pan-y; overscroll-behavior-y: contain; }
-.card-inner:has(.persona-nav) .card-photo { width: clamp(72px, 19cqh, 164px); height: clamp(72px, 19cqh, 164px); }
-@container identity-card (max-width: 335px) {
-  .persona-nav { gap: 3px; }
-  .persona-nav button { padding: 0 6px; font-size: .76rem; }
-}
-@container identity-card (max-height: 640px) {
-  .card-inner:has(.persona-nav) .card-brand { display: none; }
-  .card-inner:has(.persona-nav) .card-photo { width: 74px; height: 74px; }
-  .card-inner:has(.persona-nav) .card-launcher { max-height: 42px; }
-}
-
 .people-filters, .people-actions { display: flex; gap: 6px; margin: 10px 0; }
 .people-filters { overflow-x: auto; }
 .people-filters button { white-space: nowrap; min-height: 44px; }

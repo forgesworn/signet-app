@@ -1,0 +1,217 @@
+/* The owner deck lives inside the same frame as the other wallet screens. */
+.id-card.persona-home {
+  background: none;
+  box-shadow: none;
+  touch-action: pan-y;
+  border-radius: 0;
+}
+.persona-home::before { display: none; }
+.persona-home .card-inner {
+  padding: 0;
+  gap: clamp(8px, 1.85cqh, 16px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+.persona-heading, .persona-nav, .persona-heading button, .persona-count,
+.persona-home .card-type, .home-row { display: flex; align-items: center; }
+.persona-heading { gap: 8px; }
+.persona-nav { flex: 1; gap: 8px; }
+.persona-heading button, .persona-home .card-identity button {
+  cursor: pointer;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 24px;
+  border: 1px solid #ffffff38;
+  background: #0b213b80;
+  color: var(--text-primary);
+}
+.persona-heading .persona-picker {
+  margin-left: auto;
+  padding: 0 14px;
+  gap: 7px;
+  font-weight: 600;
+  font-size: .9rem;
+  background: #f3cf7710;
+  border-color: #f3cf7766;
+  color: #f5cd79;
+}
+.persona-position { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.persona-heading .card-backdrop-edit { position: relative; inset: auto; }
+.persona-heading .card-backdrop-menu { top: 48px; }
+.persona-heading .card-backdrop-menu button { border: 0; border-radius: 0; height: auto; min-height: 44px; justify-content: start; }
+.persona-home .card-identity {
+  --beam: #487cae;
+  --base: #152e57;
+  --thread: #98d1ff;
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 auto;
+  justify-content: center;
+  gap: 5px;
+  margin: 0;
+  padding: 48px 12px 34px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: radial-gradient(ellipse 95% 94% at 48% 4%, var(--beam), transparent), var(--base);
+  box-shadow: inset 0 0 0 1px #d5ebff48, inset 0 2px 2px #ffffff20;
+}
+.persona-home [data-tone="1"] { --beam: #317f85; --base: #0a3745; --thread: #9befdf; }
+.persona-home [data-tone="2"] { --beam: #7465ad; --base: #28254f; --thread: #d7c3ff; }
+.persona-home [data-tone="3"] { --beam: #96506b; --base: #482744; --thread: #fcbac7; }
+.persona-home [data-tone="4"] { --beam: #916442; --base: #472835; --thread: #fdcb8e; }
+.persona-waves { position: absolute; inset: 0; width: 100%; height: 84%; z-index: -1; fill: none; stroke: var(--thread); opacity: .4; stroke-width: .8; }
+.persona-count, .persona-home .card-type {
+  position: absolute;
+  top: 14px;
+  height: 28px;
+  gap: 5px;
+  color: white;
+  font-size: .75rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .055em;
+}
+.persona-count { left: 16px; border-radius: 16px; background: #081e3880; padding: 0 10px; }
+.persona-count svg { width: 15px; }
+.persona-home .card-type { right: 18px; text-shadow: 0 1px 4px #062036a8; }
+.persona-home .card-identity button {
+  position: absolute;
+  top: calc(50% - 48px);
+  font-size: 26px;
+  line-height: 1;
+  z-index: 1;
+}
+.deck-previous { left: 8%; }
+.deck-next { right: 8%; }
+.persona-home .card-photo-wrap { margin: 0 0 18px; }
+.persona-home .card-photo {
+  width: clamp(86px, 15cqh, 122px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 4px solid #122b47;
+  box-shadow: 0 0 0 1px #ffffff99, 0 0 0 7px #ffffff1f, 0 6px 28px #09182a66;
+}
+.persona-home .card-name {
+  color: #fff;
+  margin: 0;
+  font-size: clamp(1.35rem, 8cqw, 1.94rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.persona-home .card-npub { font-size: .92rem; letter-spacing: .02em; color: #dfecff; }
+.persona-dots { position: absolute; bottom: 15px; display: flex; gap: 6px; }
+.persona-dots i { height: 6px; width: 6px; border-radius: 6px; background: #ffffff5e; }
+.persona-dots .current { width: 19px; background: #f5c96e; }
+
+.persona-home .card-actions { margin: 0; }
+.persona-home .card-actions .btn { border-radius: 16px; font-size: clamp(.8rem, 4cqw, .96rem); }
+.persona-home .card-actions .btn-primary { background: #f3ca78; }
+.persona-home .card-actions .btn-secondary { background: #193955; }
+.persona-home .card-action-tile.btn-secondary svg, .home-row > svg { color: #f1c774; }
+.persona-home .card-actions .handshake-button > svg { width: 30px; }
+.home-rows, .home-handover {
+  background: #132f49;
+  border-radius: 17px;
+  border: 1px solid #ffffff20;
+  overflow: hidden;
+}
+.home-row {
+  width: 100%;
+  text-align: left;
+  color: #f8fbff;
+  gap: 14px;
+  padding: 6px 16px;
+  min-height: clamp(52px, 9.5cqh, 78px);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.home-rows button.home-row { background: none; border: 0; }
+.home-rows > * + *:is(.home-row, .home-apps) { border-top: 1px solid #ffffff20; }
+.home-row small { display: block; margin-top: 4px; font-size: .85rem; font-weight: 400; color: #b9cadd; }
+.home-row > span:last-child { margin-left: auto; color: #b6cadc; font-weight: 400; font-size: 1.3rem; }
+.home-handover { background: #164051; border-color: #72dbcb60; min-height: clamp(48px, 8cqh, 66px); }
+.home-handover > svg { color: #87e1cd; }
+.persona-home button:hover:not(:disabled) { filter: brightness(1.15); }
+.persona-home button:focus-visible { outline-offset: -3px; }
+
+/* Keep direct links to recent places beside their row, including badge and accessible name. */
+.home-apps { position: relative; }
+.home-apps .kp-strip {
+  position: absolute;
+  right: 36px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(42%, 144px);
+  justify-content: flex-end;
+  --kp-rows: 1;
+  gap: 3px;
+}
+.home-apps .kp-chip {
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  max-width: none;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  justify-content: center;
+  overflow: visible;
+}
+.home-apps .kp-chip:not(.kp-chip--hidden) { position: relative; }
+.home-apps .card-launcher-label { display: none; }
+.home-apps .kp-chip .card-launcher-tile { height: 32px; width: 32px; border-radius: 50%; }
+.home-apps .kp-glyph:not(.kp-glyph-dot) { position: absolute; right: 0; bottom: 0; border-radius: 4px; background: #0a1c31; padding: 1px; }
+
+.home-apps .kp-glyph-dot { position: absolute; right: 3px; bottom: 4px; }
+.card-stage.has-backdrop .persona-home .card-npub { color: #dfecff; }
+.card-stage.has-backdrop .persona-home { border-radius: var(--radius); }
+.card-stage.has-backdrop .persona-home .card-inner { padding: 8px; }
+.card-stage.has-backdrop .persona-home .card-identity {
+  background: linear-gradient(#061a32a1, #061a3233 42%, #061a32d6 82%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 48px 12px 34px;
+}
+.has-backdrop .persona-waves { display: none; }
+@container identity-card (max-width: 335px) {
+  .persona-heading, .persona-nav { gap: 5px; }
+  .persona-nav img:first-child { height: 29px; }
+  .persona-nav img:nth-child(2) { height: 18px; }
+  .persona-nav .persona-picker { padding: 0 10px; font-size: .81rem; }
+  .home-row { padding: 6px 12px; gap: 9px; font-size: .9rem; }
+  .home-apps .kp-strip { width: 91px; right: 26px; }
+  .deck-previous { left: 5%; }
+  .deck-next { right: 5%; }
+}
+@container identity-card (max-height: 675px) {
+  .persona-home .card-inner { gap: 7px; }
+  .persona-home .card-identity, .card-stage.has-backdrop .persona-home .card-identity { padding-block: 35px 22px; gap: 2px; }
+  .persona-home .card-photo { width: clamp(72px, calc(36cqh - 112px), 106px); }
+  .persona-home .card-photo-wrap { margin-bottom: 10px; }
+  .persona-home .card-name { font-size: 1.34rem; }
+  .persona-home .card-npub { font-size: .8rem; margin: 0; }
+  .persona-home .card-type, .persona-count { top: 7px; font-size: .68rem; height: 22px; }
+  .persona-dots { bottom: 9px; }
+  .persona-home .card-actions .btn { padding: 6px 3px; gap: 3px; min-height: 54px; font-size: .8rem; }
+  .home-row { min-height: clamp(45px, calc(14cqh - 27px), 64px); padding-block: 4px; font-size: .88rem; }
+  .home-row small { font-size: .74rem; margin-top: 1px; }
+}
+@container identity-card (max-height: 510px) {
+  .persona-home .card-inner { gap: 6px; }
+  .persona-home .card-photo { width: 60px; }
+  .persona-home .card-identity, .card-stage.has-backdrop .persona-home .card-identity { padding-block: 31px 18px; }
+  .persona-home .card-photo-wrap { margin-bottom: 8px; }
+  .persona-home .card-name { font-size: 1.2rem; }
+  .persona-home .card-identity button { top: calc(50% - 42px); }
+  .persona-home .card-actions .btn { padding-block: 4px; }
+  .persona-home .handshake-radios { top: 4px; }
+  .home-row { min-height: 44px; padding-block: 3px; }
+}

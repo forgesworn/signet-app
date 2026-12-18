@@ -151,3 +151,43 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 411, height: 840 }
     expect(fit.clearance).toBeGreaterThanOrEqual(9);
   });
 }
+
+test('a populated persona keeps its handover and shortcuts in view', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const { createElement: h } = (await import('/node_modules/.vite/deps/react.js')).default;
+    const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
+    const { IdentityCard } = await import('/src/components/IdentityCard.tsx');
+    const host = document.createElement('div');
+    host.className = 'carousel-viewport';
+    host.dataset.theme = 'dark';
+    host.style.zIndex = '10000';
+    document.body.appendChild(host);
+    const publicKey = 'a'.repeat(64);
+    const knownPlaceItems = ['Cedar', 'Kindred', 'North'].map((name, i) => ({
+      place: { name, id: name, pubkey: publicKey, placeKey: name, kind: 'sign-in',
+        origin: 'https://' + name + '.example', channel: 'browser', signer: 'local',
+        firstAt: 1, lastAt: 100 - i, uses: 1, shared: {} },
+      badge: { kind: 'heartwood', label: 'Heartwood' },
+    }));
+    createRoot(host).render(h('div', { className: 'carousel-screen' }, h(IdentityCard, {
+      row: { type: 'persona', identity: {} },
+      resolved: { displayName: 'Test Persona', displayNameIsSet: true, publicKey, type: 'Persona', isDependant: false },
+      personaNav: { position: 2, count: 3, family: () => {}, disabled: false },
+      childMode: false, knownPlaceItems, contactsCount: 130, onHandshake: () => {},
+    })));
+  });
+  const home = page.locator('.persona-home');
+  await expect(home.getByText('2 of 3')).toBeVisible();
+  await expect(home.getByRole('button', { name: 'Hand over' })).toBeVisible();
+  await expect(home.getByText('130 saved')).toBeVisible();
+  await expect(home.getByText('3 entries')).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [[320, 568], [360, 740], [390, 844], [411, 840]]) {
+    await page.setViewportSize({ width, height });
+    const body = home.locator('.card-inner');
+    await expect.poll(() => body.evaluate(el => Math.max(el.scrollHeight - el.clientHeight, el.scrollWidth - el.clientWidth))).toBeLessThanOrEqual(1);
+    await expect(home.getByRole('button', { name: /My profile/ })).toBeInViewport({ ratio: 1 });
+    await expect(home.getByRole('button', { name: /Cedar/ })).toBeInViewport({ ratio: 1 });
+  }
+});

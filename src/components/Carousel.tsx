@@ -19,7 +19,7 @@ import { useRegisterCarouselArrows } from './CarouselArrowContext';
 import { computeArrowState } from '../lib/carousel-arrows';
 import { childModeBannerAction } from '../lib/child-mode-sign-in';
 import type { PictureCrop } from '../lib/picture-crop';
-import { PersonaNav, Handover, personaIndices } from './PersonaNav';
+import { type PersonaNavigation, Handover, personaIndices } from './PersonaNav';
 
 interface CarouselProps {
   personaHome?: boolean;
@@ -314,7 +314,7 @@ function renderCard(
   rowIndex: number,
   /** The card the user is looking at and not mid-transition. The incoming neighbour is never live. */
   live: boolean,
-  personaNav?: ReactNode,
+  personaNav?: PersonaNavigation,
 ): ReactNode {
   // Persistent "+ Add" prompt at the bottom of the ring. Non-columnar —
   // all columns render the same card. Variants:
@@ -825,9 +825,16 @@ export function Carousel(props: CarouselProps) {
   const family = rows.some(r => r.type === 'dependant');
   // Paint the same layout on both sides of the transition. Only the
   // current card accepts input.
-  const personaNav = (index: number, column: CarouselColumn, active: boolean) =>
-    isPersonaHome(index, column) && <PersonaNav rows={rows} row={index}
-      disabled={!active || animating || !!swipeLocked} family={family ? () => setHandover(true) : undefined} />;
+  const personaNav = (index: number, column: CarouselColumn, active: boolean): PersonaNavigation | undefined => {
+    if (!isPersonaHome(index, column)) return;
+    const personas = personaIndices(rows);
+    return {
+      position: personas.indexOf(index) + 1,
+      count: personas.length,
+      disabled: !active || animating || !!swipeLocked,
+      family: family ? () => setHandover(true) : undefined,
+    };
+  };
   const handingOver = handover && personaHome && family && !swipeLocked && !animating;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   useEffect(() => { setSwitcherOpen(false); setHandover(false); }, [row, col, swipeLocked]);

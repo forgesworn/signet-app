@@ -1,3 +1,4 @@
+import { PersonaNav, PersonaDeck, type PersonaNavigation } from './PersonaNav';
 import { HandshakeButton } from './HandshakeButton';
 import { useRef, useState, useEffect, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { CarouselRow } from '../types';
@@ -34,7 +35,7 @@ export interface KnownPlaceItem {
 }
 
 export interface IdentityCardProps {
-  personaNav?: ReactNode;
+  personaNav?: PersonaNavigation;
   onHandshake?: () => void;
   row: CarouselRow;
   resolved: ResolvedIdentity;
@@ -317,75 +318,84 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
     )
     : resolved.type;
 
-  return (
-    <div className="id-card">
-      {/* The backdrop itself is painted by CardStage behind every card of
-          this identity; this card only hosts the customise control. */}
-      <div className="card-band" />
-      <div className="card-motto">
-        <span>MY IDENTITY</span>
-        <span> – </span>
-        <span>MY SOVEREIGNTY</span>
-        <span> – </span>
-        <span>MY COMMUNITY</span>
-      </div>
-      {canEditBackdrop && (
-        <div className="card-backdrop-edit" ref={backdropEditRef}>
-          <input
-            ref={backdropInputRef}
-            type="file"
-            accept="image/*"
-            style={{ display: 'none' }}
-            onChange={e => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              setBackdropMenuOpen(false);
-              if (!file) return;
-              void backdrop.set(file).then(result => { showBackdropNote(backdropSetNote(result, backdrop.link)); });
-            }}
-          />
-          <button
-            type="button"
-            className="card-backdrop-btn"
-            aria-label="Customise card backdrop"
-            aria-expanded={backdrop.url ? backdropMenuOpen : undefined}
-            onClick={e => {
-              e.stopPropagation();
-              if (backdrop.url) setBackdropMenuOpen(open => !open);
-              else openBackdropPicker();
-            }}
-          >
-            <Icon name="image" size={16} />
+  const backdropControl = canEditBackdrop && (
+    <div className="card-backdrop-edit" ref={backdropEditRef}>
+      <input
+        ref={backdropInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={e => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          setBackdropMenuOpen(false);
+          if (!file) return;
+          void backdrop.set(file).then(result => { showBackdropNote(backdropSetNote(result, backdrop.link)); });
+        }}
+      />
+      <button
+        type="button"
+        className="card-backdrop-btn"
+        aria-label="Customise card backdrop"
+        aria-expanded={backdrop.url ? backdropMenuOpen : undefined}
+        onClick={e => {
+          e.stopPropagation();
+          if (backdrop.url) setBackdropMenuOpen(open => !open);
+          else openBackdropPicker();
+        }}
+      >
+        <Icon name="image" size={16} />
+      </button>
+      {backdropMenuOpen && backdrop.url && (
+        <div className="card-backdrop-menu" role="menu" onClick={e => e.stopPropagation()}>
+          <button type="button" role="menuitem" onClick={() => { setBackdropMenuOpen(false); openBackdropPicker(); }}>
+            Change image
           </button>
-          {backdropMenuOpen && backdrop.url && (
-            <div className="card-backdrop-menu" role="menu" onClick={e => e.stopPropagation()}>
-              <button type="button" role="menuitem" onClick={() => { setBackdropMenuOpen(false); openBackdropPicker(); }}>
-                Change image
-              </button>
-              {backdrop.link && backdrop.unsent && (
-                <button type="button" role="menuitem" onClick={() => {
-                  setBackdropMenuOpen(false);
-                  const link = backdrop.link;
-                  if (!link) return;
-                  void backdrop.retrySend().then(result => {
-                    showBackdropNote(result.ok
-                      ? BACKDROP_COPY.dependantPrivacy(link.name)
-                      : BACKDROP_COPY.notSent(link.name, result.reason, link.sent));
-                  });
-                }}>
-                  {`Send to ${backdrop.link.name}'s phone`}
-                </button>
-              )}
-              {/* The guardian's picture is theirs to remove, not the child's. */}
-              {backdrop.source !== 'guardian' && !backdrop.removeBlocked && (
-                <button type="button" role="menuitem" onClick={() => { setBackdropMenuOpen(false); void backdrop.clear(); }}>
-                  Remove
-                </button>
-              )}
-            </div>
+          {backdrop.link && backdrop.unsent && (
+            <button type="button" role="menuitem" onClick={() => {
+              setBackdropMenuOpen(false);
+              const link = backdrop.link;
+              if (!link) return;
+              void backdrop.retrySend().then(result => {
+                showBackdropNote(result.ok
+                  ? BACKDROP_COPY.dependantPrivacy(link.name)
+                  : BACKDROP_COPY.notSent(link.name, result.reason, link.sent));
+              });
+            }}>
+              {`Send to ${backdrop.link.name}'s phone`}
+            </button>
+          )}
+          {/* The guardian's picture is theirs to remove, not the child's. */}
+          {backdrop.source !== 'guardian' && !backdrop.removeBlocked && (
+            <button type="button" role="menuitem" onClick={() => { setBackdropMenuOpen(false); void backdrop.clear(); }}>
+              Remove
+            </button>
           )}
         </div>
       )}
+    </div>
+  );
+  const places = (placesLocked || knownPlaceItems) && (
+    <KnownPlacesStrip
+      places={stripPlaces}
+      badges={p => stripBadges.get(p.id) ?? null}
+      iconFor={p => stripIcons.get(p.id) ?? null}
+      locked={!!placesLocked}
+      onUnlock={() => onUnlockRequest?.()}
+      onOpenPlace={id => { if (id) onOpenPlace?.(id); arrows?.jump(3); }}
+      blur={blurActive}
+    />
+  );
+
+  return (
+    <div className={personaNav ? 'id-card persona-home' : 'id-card'}>
+      {!personaNav && <>
+        <div className="card-band" />
+        <div className="card-motto">
+          <span>MY IDENTITY</span><span> – </span><span>MY SOVEREIGNTY</span><span> – </span><span>MY COMMUNITY</span>
+        </div>
+        {backdropControl}
+      </>}
       {backdropNote && (
         <div className="card-backdrop-note" role="status">{backdropNote}</div>
       )}
@@ -397,15 +407,17 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
         </div>
       )}
       <div className="card-inner">
-        <div className="card-brand">
+        {personaNav ? <div className="persona-heading">
+          <PersonaNav {...personaNav} />
+          {backdropControl}
+        </div> : <div className="card-brand">
           <BrandMark variant="emblem" tone="on-dark" size={60} decorative />
           <BrandMark variant="wordmark" tone="on-dark" size={38} />
-        </div>
-
-        {personaNav}
+        </div>}
         {/* Avatar, name, role label, Pro pill and npub read as one group — and
             share one readability plate when a backdrop is set. */}
-        <div className="card-identity">
+        <div className="card-identity" data-tone={personaNav ? (personaNav.position - 1) % 5 : undefined}>
+          {personaNav && <PersonaDeck {...personaNav} />}
           {/* ── Blurred identity area (avatar + name) ── */}
           {/* The role/type label sits outside this wrapper and stays sharp. */}
           <div
@@ -535,23 +547,9 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
 
         {/* ── Quick-open: this identity's sign-ins and contacts.
             Dependant rows keep their pairing/dormant surfaces instead. ── */}
-        {!isDependant && ownerCard && (placesLocked || knownPlaceItems || typeof contactsCount === 'number') && (
+        {!personaNav && !isDependant && ownerCard && (placesLocked || knownPlaceItems || typeof contactsCount === 'number') && (
           <div className="card-quick">
-            {personaNav && <div className="persona-links">
-              <button type="button" onClick={() => arrows?.jump(3)}>Apps &amp; sites</button>
-              <button type="button" onClick={() => arrows?.jump(4)}>Profile settings</button>
-            </div>}
-            {(placesLocked || knownPlaceItems) && (
-              <KnownPlacesStrip
-                places={stripPlaces}
-                badges={p => stripBadges.get(p.id) ?? null}
-                iconFor={p => stripIcons.get(p.id) ?? null}
-                locked={!!placesLocked}
-                onUnlock={() => onUnlockRequest?.()}
-                onOpenPlace={id => { if (id) onOpenPlace?.(id); arrows?.jump(3); }}
-                blur={blurActive}
-              />
-            )}
+            {places}
             {typeof contactsCount === 'number' && (
               <button
                 type="button"
@@ -667,6 +665,40 @@ export function IdentityCard({ personaNav, onHandshake, row, resolved, childMode
                 My QR
               </button>
             )}
+          </div>
+        )}
+
+        {personaNav?.family && (
+          <button type="button" className="home-row home-handover" aria-label="Hand over"
+            disabled={personaNav.disabled} onClick={personaNav.family} aria-haspopup="dialog">
+            <Icon name="users" size={22} />
+            <span>Hand over this phone</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
+        {personaNav && ownerCard && (
+          <div className="home-rows">
+            {typeof contactsCount === 'number' && (
+              <button type="button" className="home-row" onClick={() => arrows?.jump(2)}>
+                <Icon name="users" size={22} />
+                <span>Contacts<small>{contactsCount === 0 ? 'Add your first contact' : `${contactsCount} saved`}</small></span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+            <div className="home-apps">
+              <button type="button" className="home-row" onClick={() => placesLocked ? onUnlockRequest?.() : arrows?.jump(3)}>
+                <Icon name="globe" size={22} />
+                <span>Apps and sites<small>{placesLocked ? 'Unlock to view' : stripPlaces.length === 0 ? 'No activity yet' :
+                  `${stripPlaces.length} ${stripPlaces.length === 1 ? 'entry' : 'entries'}`}</small></span>
+                <span aria-hidden="true">›</span>
+              </button>
+              {!placesLocked && stripPlaces.length > 0 && places}
+            </div>
+            <button type="button" className="home-row" onClick={() => arrows?.jump(4)}>
+              <Icon name="user" size={22} />
+              <span>My profile<small>Picture and public key</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
           </div>
         )}
 

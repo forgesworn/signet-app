@@ -16,6 +16,7 @@ import './styles/qr-scanner.css';
 import './styles/desktop-frame.css';
 import './styles/known-places.css';
 import './styles/brand.css';
+import './styles/persona-home.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

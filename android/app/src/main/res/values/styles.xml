@@ -13,6 +13,8 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- Capacitor paints the system bar insets with the window colour. -->
+        <item name="android:windowBackground">#081B2D</item>
     </style>
 
 
