@@ -7,6 +7,9 @@ const destroy = vi.fn();
 const isNativeApp = vi.fn(() => false);
 const requestCameraPermission = vi.fn();
 
+// These cover the web viewfinder, which the APK keeps only when its shell has
+// no native scanner (see NativeQRScanner.test.tsx for the native path).
+vi.mock('../lib/native-scanner', () => ({ nativeScannerAvailable: () => false }));
 vi.mock('../lib/native', () => ({
   isNativeApp: () => isNativeApp(),
   SignetNative: { requestCameraPermission: () => requestCameraPermission() },
